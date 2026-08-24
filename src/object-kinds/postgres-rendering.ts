@@ -40,6 +40,13 @@ export interface PostgresRenameRendering {
   readonly sql: string;
 }
 
+export interface PostgresNamespaceRelocation {
+  readonly fromNamespace: string;
+  readonly toNamespace: string;
+  readonly includeOwnedRelations: boolean;
+  readonly sql: string;
+}
+
 export interface PostgresPropertyRendering {
   readonly preDrop?: string;
   readonly immediate?: string;
@@ -49,6 +56,13 @@ export interface PostgresPropertyRendering {
 
 export interface PostgresObjectRendering<ObjectType extends DatabaseObject> {
   readonly sortRank: number;
+  /** The PostgreSQL relation name occupied by this object, when it has one. */
+  relationName?(object: ObjectType): string;
+  namespaceRelocation?(
+    base: ObjectType,
+    target: ObjectType,
+    context: PostgresRenderingContext,
+  ): PostgresNamespaceRelocation;
   inlineOrder?(object: ObjectType): number;
   inlineDefinition?(
     object: ObjectType,
@@ -190,6 +204,7 @@ function constraintPolicy<ObjectType extends
   | UniqueConstraintObject>(sortRank: number): PostgresObjectRendering<ObjectType> {
   return {
     sortRank,
+    relationName: (object) => object.name,
     inlineOrder: () => 0,
     inlineDefinition: (object, context) => constraintDefinition(object, context),
     fullSchema: () => undefined,
@@ -239,6 +254,15 @@ function indexDrop(object: IndexObject, context: PostgresRenderingContext): stri
 
 export const tablePostgres: PostgresObjectRendering<TableObject> = {
   sortRank: 0,
+  relationName: (object) => object.name,
+  namespaceRelocation: (base, target) => ({
+    fromNamespace: base.namespace,
+    toNamespace: target.namespace,
+    includeOwnedRelations: true,
+    sql: `ALTER TABLE ${qualified(base.namespace, target.name)}\n  SET SCHEMA ${quote(
+      target.namespace,
+    )};`,
+  }),
   fullSchema: (object, context) => ({
     phase: 10,
     sql: `CREATE TABLE ${qualified(object.namespace, object.name)} (\n${context
@@ -265,13 +289,7 @@ export const tablePostgres: PostgresObjectRendering<TableObject> = {
     )};`,
   }),
   propertyChanged: (base, target, change) => {
-    if (change.property === "namespace") {
-      return {
-        immediate: `ALTER TABLE ${qualified(base.namespace, target.name)}\n  SET SCHEMA ${quote(
-          target.namespace,
-        )};`,
-      };
-    }
+    if (change.property === "namespace") return {};
     if (change.property === "columnIds") {
       return sameIds(base.columnIds, target.columnIds)
         ? {
@@ -386,6 +404,7 @@ export const foreignKeyPostgres: PostgresObjectRendering<ForeignKeyObject> = {
 
 export const indexPostgres: PostgresObjectRendering<IndexObject> = {
   sortRank: 5,
+  relationName: (object) => object.name,
   fullSchema: (object, context) => ({ phase: 30, sql: indexCreation(object, context) }),
   added: indexCreation,
   removed: (object, context) =>

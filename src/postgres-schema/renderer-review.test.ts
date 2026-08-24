@@ -474,6 +474,97 @@ test("rejects an invalid rename target before migration SQL emission", () => {
   });
 });
 
+test("rejects a transient schema-address swap", () => {
+  const first = id("table_first");
+  const firstId = id("column_first_id");
+  const second = id("table_second");
+  const secondId = id("column_second_id");
+  const base = schema(
+    table(first, "a", [firstId]),
+    column(firstId, first, "id", 0),
+    table(second, "a", [secondId], "sales"),
+    column(secondId, second, "id", 0, "sales"),
+  );
+  const target = schema(
+    table(first, "a", [firstId], "sales"),
+    column(firstId, first, "id", 0, "sales"),
+    table(second, "a", [secondId]),
+    column(secondId, second, "id", 0),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-rendering",
+        reason: "transient-schema-collision",
+        objectIds: [first, second],
+      },
+    ],
+  });
+});
+
+test("moves a namespace chain from its free destination backward", () => {
+  const first = id("table_first");
+  const firstId = id("column_first_id");
+  const second = id("table_second");
+  const secondId = id("column_second_id");
+  const base = schema(
+    table(first, "a", [firstId]),
+    column(firstId, first, "id", 0),
+    table(second, "a", [secondId], "sales"),
+    column(secondId, second, "id", 0, "sales"),
+  );
+  const target = schema(
+    table(first, "a", [firstId], "sales"),
+    column(firstId, first, "id", 0, "sales"),
+    table(second, "a", [secondId], "archive"),
+    column(secondId, second, "id", 0, "archive"),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "sales"."a"
+  SET SCHEMA "archive";
+
+ALTER TABLE "public"."a"
+  SET SCHEMA "sales";
+`,
+  });
+});
+
+test("uses post-rename names while ordering namespace occupancy", () => {
+  const first = id("table_first");
+  const firstId = id("column_first_id");
+  const second = id("table_second");
+  const secondId = id("column_second_id");
+  const base = schema(
+    table(first, "a", [firstId]),
+    column(firstId, first, "id", 0),
+    table(second, "b", [secondId], "sales"),
+    column(secondId, second, "id", 0, "sales"),
+  );
+  const target = schema(
+    table(first, "b", [firstId], "sales"),
+    column(firstId, first, "id", 0, "sales"),
+    table(second, "b", [secondId], "archive"),
+    column(secondId, second, "id", 0, "archive"),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."a"
+  RENAME TO "b";
+
+ALTER TABLE "sales"."b"
+  SET SCHEMA "archive";
+
+ALTER TABLE "public"."b"
+  SET SCHEMA "sales";
+`,
+  });
+});
+
 test("composes PostgreSQL rendering from the supplied object-kind handlers", () => {
   const users = id("table_users");
   const email = id("column_email");

@@ -16,6 +16,7 @@ import {
   postgresObjectComparator,
   type UnsupportedRenderingProblem,
 } from "./renderer";
+import type { DatabaseObject } from "../semantic-engine/model";
 
 export type MigrationRenderingProblem = SemanticProblem | UnsupportedRenderingProblem;
 
@@ -116,6 +117,147 @@ function planRenames(
   return { ok: true, statements };
 }
 
+interface RelationState {
+  readonly objectId: ObjectId;
+  readonly namespace: string;
+  readonly name: string;
+}
+
+interface NamespaceRelocationPlan {
+  readonly objectId: ObjectId;
+  readonly fromNamespace: string;
+  readonly toNamespace: string;
+  readonly relationIds: ReadonlySet<ObjectId>;
+  readonly sql: string;
+}
+
+function relationNameAfterRenames(
+  base: DatabaseObject,
+  diff: SemanticDiff,
+  registry: ObjectKindRegistry,
+  recreateFromBaseIds: ReadonlySet<ObjectId>,
+): string | undefined {
+  const baseName = handlerFor(registry, base).postgres.relationName?.(base);
+  if (baseName === undefined || recreateFromBaseIds.has(base.id)) return baseName;
+  const target = diff.target.objects[base.id];
+  return target === undefined
+    ? baseName
+    : handlerFor(registry, target).postgres.relationName?.(target) ?? baseName;
+}
+
+function relationKey(namespace: string, name: string): string {
+  return JSON.stringify([namespace, name]);
+}
+
+function planNamespaceRelocations(
+  properties: readonly PropertyChange[],
+  diff: SemanticDiff,
+  registry: ObjectKindRegistry,
+  context: ReturnType<typeof createPostgresRenderingContext>,
+  recreateFromBaseIds: ReadonlySet<ObjectId>,
+):
+  | { readonly ok: true; readonly statements: readonly string[] }
+  | { readonly ok: false; readonly problem: UnsupportedRenderingProblem } {
+  const relationStates = new Map<ObjectId, RelationState>();
+  const occupied = new Map<string, Set<ObjectId>>();
+  for (const object of Object.values(diff.base.objects)) {
+    const name = relationNameAfterRenames(
+      object,
+      diff,
+      registry,
+      recreateFromBaseIds,
+    );
+    if (name === undefined) continue;
+    const state = { objectId: object.id, namespace: object.namespace, name };
+    relationStates.set(object.id, state);
+    const key = relationKey(state.namespace, state.name);
+    const occupants = occupied.get(key) ?? new Set<ObjectId>();
+    occupants.add(object.id);
+    occupied.set(key, occupants);
+  }
+
+  const plans: NamespaceRelocationPlan[] = [];
+  for (const change of properties) {
+    if (change.property !== "namespace") continue;
+    const base = diff.base.objects[change.objectId]!;
+    const target = diff.target.objects[change.objectId]!;
+    const relocation = handlerFor(
+      registry,
+      target,
+    ).postgres.namespaceRelocation?.(base as typeof target, target, context);
+    if (relocation === undefined) continue;
+
+    const relationIds = new Set<ObjectId>([change.objectId]);
+    if (relocation.includeOwnedRelations) {
+      for (const object of Object.values(diff.base.objects)) {
+        if (
+          "parentId" in object &&
+          object.parentId === change.objectId &&
+          relationStates.has(object.id)
+        ) {
+          relationIds.add(object.id);
+        }
+      }
+    }
+    plans.push({ objectId: change.objectId, ...relocation, relationIds });
+  }
+
+  const pending = new Map(plans.map((plan) => [plan.objectId, plan]));
+  const statements: string[] = [];
+  while (pending.size > 0) {
+    const ready = [...pending.values()]
+      .filter((plan) =>
+        [...plan.relationIds].every((relationId) => {
+          const state = relationStates.get(relationId);
+          if (state === undefined) return true;
+          const destination = occupied.get(
+            relationKey(plan.toNamespace, state.name),
+          );
+          return (
+            destination === undefined ||
+            [...destination].every((occupant) => plan.relationIds.has(occupant))
+          );
+        }),
+      )
+      .sort((left, right) => compareIds(left.objectId, right.objectId));
+
+    if (ready.length === 0) {
+      return {
+        ok: false,
+        problem: unsupported(
+          "transient-schema-collision",
+          [...pending.keys()].sort(compareIds),
+        ),
+      };
+    }
+
+    const plan = ready[0]!;
+    statements.push(plan.sql);
+    for (const relationId of plan.relationIds) {
+      const state = relationStates.get(relationId);
+      if (state === undefined) continue;
+      const sourceKey = relationKey(state.namespace, state.name);
+      const source = occupied.get(sourceKey);
+      source?.delete(relationId);
+      if (source?.size === 0) occupied.delete(sourceKey);
+    }
+    for (const relationId of plan.relationIds) {
+      const state = relationStates.get(relationId);
+      if (state === undefined) continue;
+      const destinationKey = relationKey(plan.toNamespace, state.name);
+      const destination = occupied.get(destinationKey) ?? new Set<ObjectId>();
+      destination.add(relationId);
+      occupied.set(destinationKey, destination);
+      relationStates.set(relationId, {
+        ...state,
+        namespace: plan.toNamespace,
+      });
+    }
+    pending.delete(plan.objectId);
+  }
+  return { ok: true, statements };
+}
+
 export function renderMigration(
   diff: SemanticDiff,
   registry: ObjectKindRegistry = objectKindRegistry,
@@ -175,6 +317,16 @@ export function renderMigration(
     context,
   );
   if (!renamePlan.ok) return { ok: false, problems: [renamePlan.problem] };
+  const namespaceRelocationPlan = planNamespaceRelocations(
+    properties,
+    diff,
+    registry,
+    context,
+    recreateFromBaseIds,
+  );
+  if (!namespaceRelocationPlan.ok) {
+    return { ok: false, problems: [namespaceRelocationPlan.problem] };
+  }
 
   const problems: UnsupportedRenderingProblem[] = [];
   const immediate: string[] = [];
@@ -228,6 +380,7 @@ export function renderMigration(
   );
   const statements = [
     ...renamePlan.statements,
+    ...namespaceRelocationPlan.statements,
     ...immediate,
     ...orderedPreDrops.map(({ sql }) => sql),
     ...removalStatements,
