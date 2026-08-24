@@ -185,7 +185,7 @@ Commit: `chore: scaffold Doppler web application`
 - Create: `src/semantic-engine/model.test.ts`
 - Create: `src/semantic-engine/index.ts`
 
-- [ ] **Step 1: Write a failing canonical-address test**
+- [x] **Step 1: Write a failing canonical-address test**
 
 ```ts
 import { objectAddress, objectId, type SchemaSnapshot } from "./index";
@@ -206,13 +206,13 @@ test("derives a column address through its owning table", () => {
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/semantic-engine/model.test.ts`
 
 Expected: FAIL because the public model does not exist.
 
-- [ ] **Step 3: Implement branded IDs and the six-kind union**
+- [x] **Step 3: Implement branded IDs and the six-kind union**
 
 Define branded string types for `ObjectId`, `RevisionId`, `BranchId`, `ProjectId`, `ProposalId`, and `ConflictId`. Define `TableObject`, `ColumnObject`, `PrimaryKeyObject`, `UniqueConstraintObject`, `ForeignKeyObject`, and `IndexObject` as a discriminated `DatabaseObject` union. References must use `ObjectId`; no semantic reference stores a name.
 
@@ -229,13 +229,13 @@ export type SemanticProblem =
   | { kind: "invalid-reference"; objectId: ObjectId; referencedId: ObjectId };
 ```
 
-`objectAddress` walks ownership parents, detects missing parents and cycles, and returns `SemanticResult<string[]>` containing namespace plus owner names in deterministic order.
+`validateSchemaSnapshot` performs the complete deterministic identity, ownership, namespace, column-order, constraint/index/foreign-key reference, and semantic-address pass, returning an opaque deeply readonly `ValidatedSchemaSnapshot`. `objectAddress` accepts only that trusted type, walks the requested ownership path, and returns `SemanticResult<readonly string[]>` containing namespace plus owner names in deterministic order. The validator and address resolver share one address-parts policy.
 
-- [ ] **Step 4: Add model invariant tests**
+- [x] **Step 4: Add model invariant tests**
 
 Cover a table address, an owned constraint address, a missing parent, and an ownership cycle. Verify that `objectAddress` returns a discriminated result for invalid state rather than throwing.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run: `pnpm test src/semantic-engine/model.test.ts && pnpm build`
 
