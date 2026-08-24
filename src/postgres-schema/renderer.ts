@@ -75,15 +75,47 @@ function ownObject(
     : undefined;
 }
 
+const postgresIdentifierEncoder = new TextEncoder();
+const maxPostgresIdentifierBytes = 63;
+
+function isRenderablePostgresIdentifier(identifier: string): boolean {
+  return (
+    identifier.length > 0 &&
+    !identifier.includes("\0") &&
+    postgresIdentifierEncoder.encode(identifier).length <=
+      maxPostgresIdentifierBytes
+  );
+}
+
+export function invalidPostgresIdentifierObjectIds(
+  ...snapshots: readonly ValidatedSchemaSnapshot[]
+): readonly ObjectId[] {
+  const invalidIds = new Set<ObjectId>();
+  for (const snapshot of snapshots) {
+    for (const object of Object.values(snapshot.objects)) {
+      if (
+        !isRenderablePostgresIdentifier(object.namespace) ||
+        !isRenderablePostgresIdentifier(object.name)
+      ) {
+        invalidIds.add(object.id);
+      }
+    }
+  }
+  return [...invalidIds].sort(compareText);
+}
+
 export function createPostgresRenderingContext(input: {
   readonly base?: ValidatedSchemaSnapshot;
   readonly target: ValidatedSchemaSnapshot;
   readonly registry: ObjectKindRegistry;
   readonly addedIds?: ReadonlySet<ObjectId>;
   readonly removedIds?: ReadonlySet<ObjectId>;
+  readonly recreateFromBaseIds?: ReadonlySet<ObjectId>;
 }): PostgresRenderingContext {
   const addedIds = input.addedIds ?? new Set<ObjectId>();
   const removedIds = input.removedIds ?? new Set<ObjectId>();
+  const recreateFromBaseIds =
+    input.recreateFromBaseIds ?? new Set<ObjectId>();
   const object = (snapshot: ValidatedSchemaSnapshot, objectId: ObjectId) => {
     const value = ownObject(snapshot, objectId);
     if (!value) throw new Error("Validated rendering input must contain its object");
@@ -106,6 +138,7 @@ export function createPostgresRenderingContext(input: {
     target: input.target,
     addedIds,
     removedIds,
+    recreateFromBaseIds,
     object,
     owner,
     currentOwner: (value) => {
@@ -170,6 +203,21 @@ export function renderSnapshot(
 ): RenderSnapshotResult {
   const validated = validateSchemaSnapshotWithRegistry(snapshot, registry);
   if (!validated.ok) return validated;
+  const invalidIdentifierIds = invalidPostgresIdentifierObjectIds(
+    validated.value,
+  );
+  if (invalidIdentifierIds.length > 0) {
+    return {
+      ok: false,
+      problems: [
+        {
+          kind: "unsupported-rendering",
+          reason: "invalid-postgres-identifier",
+          objectIds: invalidIdentifierIds,
+        },
+      ],
+    };
+  }
   const graph = buildDependencyGraph(validated.value, registry);
   if (!graph.ok) return graph;
   const creationOrder = graph.value.creationOrder();

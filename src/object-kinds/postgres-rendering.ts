@@ -22,6 +22,7 @@ export interface PostgresRenderingContext {
   readonly target: ValidatedSchemaSnapshot;
   readonly addedIds: ReadonlySet<ObjectId>;
   readonly removedIds: ReadonlySet<ObjectId>;
+  readonly recreateFromBaseIds: ReadonlySet<ObjectId>;
   object(snapshot: ValidatedSchemaSnapshot, objectId: ObjectId): DatabaseObject;
   owner(
     snapshot: ValidatedSchemaSnapshot,
@@ -204,11 +205,14 @@ function constraintPolicy<ObjectType extends
       ownedRenameIdentity(object, context, "CONSTRAINT"),
     renamed: (base, target, context) =>
       ownedRename(base, target, context, "CONSTRAINT"),
-    propertyChanged: (_base, target, change, context) =>
+    propertyChanged: (base, target, change, context) =>
       change.property === "namespace"
         ? {}
         : {
-            preDrop: constraintDrop(target, context),
+            preDrop: constraintDrop(
+              context.recreateFromBaseIds.has(target.id) ? base : target,
+              context,
+            ),
             deferredAdd: constraintAddition(target, context),
           },
   };
@@ -368,11 +372,14 @@ export const foreignKeyPostgres: PostgresObjectRendering<ForeignKeyObject> = {
     ownedRenameIdentity(object, context, "CONSTRAINT"),
   renamed: (base, target, context) =>
     ownedRename(base, target, context, "CONSTRAINT"),
-  propertyChanged: (_base, target, change, context) =>
+  propertyChanged: (base, target, change, context) =>
     change.property === "namespace"
       ? {}
       : {
-          preDrop: constraintDrop(target, context),
+          preDrop: constraintDrop(
+            context.recreateFromBaseIds.has(target.id) ? base : target,
+            context,
+          ),
           deferredAdd: constraintAddition(target, context),
         },
 };
@@ -395,11 +402,14 @@ export const indexPostgres: PostgresObjectRendering<IndexObject> = {
       target.name,
     )};`,
   }),
-  propertyChanged: (_base, target, change, context) =>
+  propertyChanged: (base, target, change, context) =>
     change.property === "namespace"
       ? {}
       : {
-          preDrop: indexDrop(target, context),
+          preDrop: indexDrop(
+            context.recreateFromBaseIds.has(target.id) ? base : target,
+            context,
+          ),
           deferredAdd: indexCreation(target, context),
         },
 };

@@ -342,6 +342,138 @@ test("orders a rename chain from its free destination backward", () => {
   }
 });
 
+test("finishes owner rename chains before renaming owned objects", () => {
+  const firstTable = id("table_first");
+  const secondTable = id("table_second");
+  const ownedColumn = id("column_owned");
+  const otherColumn = id("column_other");
+  const base = schema(
+    table(firstTable, "a", [ownedColumn]),
+    column(ownedColumn, firstTable, "x", 0),
+    table(secondTable, "b", [otherColumn]),
+    column(otherColumn, secondTable, "z", 0),
+  );
+  const target = schema(
+    table(firstTable, "b", [ownedColumn]),
+    column(ownedColumn, firstTable, "y", 0),
+    table(secondTable, "c", [otherColumn]),
+    column(otherColumn, secondTable, "z", 0),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."b"
+  RENAME TO "c";
+
+ALTER TABLE "public"."a"
+  RENAME TO "b";
+
+ALTER TABLE "public"."b"
+  RENAME COLUMN "x" TO "y";
+`,
+  });
+});
+
+test("moves constraints and indexes by dropping their current address then adding the target", () => {
+  const source = id("table_source");
+  const sourceId = id("column_source_id");
+  const sourceUnique = id("column_source_unique");
+  const sourceRef = id("column_source_ref");
+  const destination = id("table_destination");
+  const destinationId = id("column_destination_id");
+  const destinationUnique = id("column_destination_unique");
+  const destinationRef = id("column_destination_ref");
+  const referenced = id("table_referenced");
+  const referencedId = id("column_referenced_id");
+  const pk = id("pk_moved");
+  const uq = id("unique_moved");
+  const fk = id("fk_moved");
+  const idx = id("index_moved");
+  const base = schema(
+    table(source, "source", [sourceId, sourceUnique, sourceRef]),
+    column(sourceId, source, "id", 0),
+    column(sourceUnique, source, "code", 1),
+    column(sourceRef, source, "referenced_id", 2),
+    table(destination, "destination", [destinationId, destinationUnique, destinationRef], "sales"),
+    column(destinationId, destination, "id", 0, "sales"),
+    column(destinationUnique, destination, "code", 1, "sales"),
+    column(destinationRef, destination, "referenced_id", 2, "sales"),
+    table(referenced, "referenced", [referencedId]),
+    column(referencedId, referenced, "id", 0),
+    unique(id("referenced_unique"), referenced, "referenced_id_key", [referencedId]),
+    { id: pk, kind: "primary-key", namespace: "public", name: "source_pkey", parentId: source, columnIds: [sourceId] },
+    unique(uq, source, "source_code_key", [sourceUnique]),
+    foreignKey(fk, source, "source_referenced_fkey", [sourceRef], referenced, [referencedId]),
+    index(idx, source, "source_code_idx", [sourceUnique]),
+  );
+  const target = schema(
+    ...Object.values(base.objects).filter(
+      (object) => ![pk, uq, fk, idx].includes(object.id),
+    ),
+    { id: pk, kind: "primary-key", namespace: "sales", name: "destination_pkey", parentId: destination, columnIds: [destinationId] },
+    unique(uq, destination, "destination_code_key", [destinationUnique], "sales"),
+    foreignKey(fk, destination, "destination_referenced_fkey", [destinationRef], referenced, [referencedId], "sales"),
+    { id: idx, kind: "index", namespace: "sales", name: "destination_code_idx", parentId: destination, columnIds: [destinationUnique], unique: false },
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  expect(rendered.value).not.toContain("RENAME CONSTRAINT");
+  expect(rendered.value).not.toContain("RENAME INDEX");
+  expect(rendered.value).toContain('ALTER TABLE "public"."source"\n  DROP CONSTRAINT "source_pkey"');
+  expect(rendered.value).toContain('ALTER TABLE "public"."source"\n  DROP CONSTRAINT "source_code_key"');
+  expect(rendered.value).toContain('ALTER TABLE "public"."source"\n  DROP CONSTRAINT "source_referenced_fkey"');
+  expect(rendered.value).toContain('DROP INDEX "public"."source_code_idx"');
+  expect(rendered.value).toContain('ALTER TABLE "sales"."destination"\n  ADD CONSTRAINT "destination_pkey"');
+  expect(rendered.value).toContain('ALTER TABLE "sales"."destination"\n  ADD CONSTRAINT "destination_code_key"');
+  expect(rendered.value).toContain('ALTER TABLE "sales"."destination"\n  ADD CONSTRAINT "destination_referenced_fkey"');
+  expect(rendered.value).toContain('CREATE INDEX "destination_code_idx"\n  ON "sales"."destination"');
+});
+
+test.each([
+  { label: "empty", name: "" },
+  { label: "NUL", name: "bad\0name" },
+  { label: "overlong", name: "é".repeat(32) },
+])("rejects $label PostgreSQL identifiers before snapshot SQL emission", ({ name }) => {
+  const invalidTable = id("table_invalid_identifier");
+  expect(postgresSchema.renderSnapshot(schema(table(invalidTable, name, [])))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-rendering",
+        reason: "invalid-postgres-identifier",
+        objectIds: [invalidTable],
+      },
+    ],
+  });
+});
+
+test("rejects an invalid rename target before migration SQL emission", () => {
+  const users = id("table_users");
+  const email = id("column_email");
+  const base = schema(
+    table(users, "users", [email]),
+    column(email, users, "email", 0),
+  );
+  const target = schema(
+    table(users, "users", [email]),
+    column(email, users, "", 0),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-rendering",
+        reason: "invalid-postgres-identifier",
+        objectIds: [email],
+      },
+    ],
+  });
+});
+
 test("composes PostgreSQL rendering from the supplied object-kind handlers", () => {
   const users = id("table_users");
   const email = id("column_email");

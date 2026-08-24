@@ -12,6 +12,7 @@ import {
 } from "../semantic-engine";
 import {
   createPostgresRenderingContext,
+  invalidPostgresIdentifierObjectIds,
   postgresObjectComparator,
   type UnsupportedRenderingProblem,
 } from "./renderer";
@@ -86,7 +87,9 @@ function planRenames(
     const ready = [...pending.values()]
       .filter((plan) => {
         const occupant = occupied.get(JSON.stringify([plan.scope, plan.to]));
-        return occupant === undefined || occupant === plan.objectId;
+        if (occupant !== undefined && occupant !== plan.objectId) return false;
+        const target = diff.target.objects[plan.objectId]!;
+        return !("parentId" in target && pending.has(target.parentId));
       })
       .sort((left, right) =>
         compareObjects(
@@ -117,6 +120,18 @@ export function renderMigration(
   diff: SemanticDiff,
   registry: ObjectKindRegistry = objectKindRegistry,
 ): RenderMigrationResult {
+  const invalidIdentifierIds = invalidPostgresIdentifierObjectIds(
+    diff.base,
+    diff.target,
+  );
+  if (invalidIdentifierIds.length > 0) {
+    return {
+      ok: false,
+      problems: [
+        unsupported("invalid-postgres-identifier", invalidIdentifierIds),
+      ],
+    };
+  }
   const baseGraph = buildDependencyGraph(diff.base, registry);
   if (!baseGraph.ok) return baseGraph;
   const targetGraph = buildDependencyGraph(diff.target, registry);
@@ -138,6 +153,11 @@ export function renderMigration(
   const properties = diff.changes.filter(
     (change): change is PropertyChange => change.kind === "property-changed",
   );
+  const recreateFromBaseIds = new Set(
+    properties
+      .filter((change) => change.property === "parentId")
+      .map((change) => change.objectId),
+  );
   const addedIds = new Set(additions.map((change) => change.objectId));
   const removedIds = new Set(removals.map((change) => change.objectId));
   const context = createPostgresRenderingContext({
@@ -146,8 +166,14 @@ export function renderMigration(
     registry,
     addedIds,
     removedIds,
+    recreateFromBaseIds,
   });
-  const renamePlan = planRenames(renames, diff, registry, context);
+  const renamePlan = planRenames(
+    renames.filter((change) => !recreateFromBaseIds.has(change.objectId)),
+    diff,
+    registry,
+    context,
+  );
   if (!renamePlan.ok) return { ok: false, problems: [renamePlan.problem] };
 
   const problems: UnsupportedRenderingProblem[] = [];
