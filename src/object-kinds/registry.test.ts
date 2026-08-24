@@ -278,7 +278,7 @@ describe("object-kind registry", () => {
     ]);
   });
 
-  test("rejects an ownership dependency whose target is not a table", () => {
+  test("leaves direct-owner validation to the structural boundary", () => {
     const index = {
       id: objectId("index_wrong_owner_kind"),
       kind: "index",
@@ -291,13 +291,7 @@ describe("object-kind registry", () => {
 
     expect(
       objectKindRegistry.index.validateDependencies(index, snapshot),
-    ).toEqual([
-      {
-        kind: "invalid-reference",
-        objectId: index.id,
-        referencedId: primaryKeyCustomers,
-      },
-    ]);
+    ).toEqual([]);
   });
 
   test("rejects a column dependency owned by another table", () => {

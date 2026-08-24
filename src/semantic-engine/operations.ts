@@ -1,5 +1,7 @@
-import type { ObjectKindHandler } from "../object-kinds/handlers";
-import type { ObjectKindRegistry } from "../object-kinds/registry";
+import {
+  handlerFor,
+  type ObjectKindRegistry,
+} from "../object-kinds/registry";
 import {
   compareSchemaSnapshots,
   type CompareSnapshotsInput,
@@ -7,7 +9,6 @@ import {
 } from "./compare";
 import type { ObjectId } from "./ids";
 import {
-  validateSchemaSnapshot,
   type ColumnObject,
   type DatabaseObject,
   type IndexObject,
@@ -16,9 +17,9 @@ import {
   type TableObject,
   type ValidatedSchemaSnapshot,
 } from "./model";
+import { validateSchemaSnapshotWithRegistry } from "./validate";
 import type {
   InvalidSchemaOperationReason,
-  SemanticProblem,
   SemanticResult,
 } from "./result";
 
@@ -75,13 +76,6 @@ function ownObject(
     : undefined;
 }
 
-function handlerFor<ObjectType extends DatabaseObject>(
-  registry: ObjectKindRegistry,
-  object: ObjectType,
-): ObjectKindHandler<ObjectType> {
-  return registry[object.kind] as ObjectKindHandler<ObjectType>;
-}
-
 function missingObject<T>(objectId: ObjectId): SemanticResult<T> {
   return {
     ok: false,
@@ -126,39 +120,10 @@ function acceptedOperation(
   operation: SchemaOperation,
   candidate: SchemaSnapshot,
 ): SemanticResult<AppliedOperation> {
-  const validated = validateSchemaSnapshot(candidate);
+  const validated = validateSchemaSnapshotWithRegistry(candidate, registry);
 
   if (!validated.ok) {
     return validated;
-  }
-
-  const handlerProblems: SemanticProblem[] = [];
-
-  for (const registryId of Object.keys(candidate.objects).sort()) {
-    const object = ownObject(candidate, registryId as ObjectId)!;
-    const handler = handlerFor(registry, object);
-    handlerProblems.push(...handler.validateProperties(object));
-    handlerProblems.push(...handler.validateDependencies(object, candidate));
-
-    const seenReferences = new Set<ObjectId>();
-    for (const referencedId of handler.referencedIds(object)) {
-      if (seenReferences.has(referencedId)) {
-        continue;
-      }
-
-      seenReferences.add(referencedId);
-      if (!ownObject(candidate, referencedId)) {
-        handlerProblems.push({
-          kind: "invalid-reference",
-          objectId: object.id,
-          referencedId,
-        });
-      }
-    }
-  }
-
-  if (handlerProblems.length > 0) {
-    return { ok: false, problems: handlerProblems };
   }
 
   return {

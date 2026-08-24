@@ -98,14 +98,49 @@ function validateColumnDependencies(
   return problems;
 }
 
-function validateTableOwner(
-  objectId: ObjectId,
-  ownerId: ObjectId,
+function validateTableColumnList(
+  table: TableObject,
   snapshot: SchemaSnapshot,
 ): readonly SemanticProblem[] {
-  return ownObject(snapshot, ownerId)?.kind === "table"
+  const problems: SemanticProblem[] = [];
+
+  for (const [position, columnId] of table.columnIds.entries()) {
+    const listedObject = ownObject(snapshot, columnId);
+
+    if (!listedObject) {
+      problems.push(invalidAddress(columnId, "listed-column-missing"));
+    } else if (listedObject.kind !== "column") {
+      problems.push(invalidAddress(columnId, "listed-child-not-column"));
+    } else if (listedObject.parentId !== table.id) {
+      problems.push(
+        invalidAddress(columnId, "listed-column-parent-mismatch"),
+      );
+    } else if (
+      table.columnIds.indexOf(columnId) !== position &&
+      listedObject.position !== position
+    ) {
+      problems.push(invalidAddress(columnId, "column-position-mismatch"));
+    }
+  }
+
+  return problems;
+}
+
+function validateColumnMembership(
+  column: ColumnObject,
+  snapshot: SchemaSnapshot,
+): readonly SemanticProblem[] {
+  const owner = ownObject(snapshot, column.parentId);
+  if (owner?.kind !== "table") return [];
+
+  const position = owner.columnIds.indexOf(column.id);
+  if (position === -1) {
+    return [invalidAddress(column.id, "column-not-listed")];
+  }
+
+  return position === column.position
     ? []
-    : [invalidReference(objectId, ownerId)];
+    : [invalidAddress(column.id, "column-position-mismatch")];
 }
 
 function hasDuplicates(ids: readonly ObjectId[]): boolean {
@@ -237,13 +272,7 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
 
     return [invalidAddress(object.id, "duplicate-table-column")];
   },
-  validateDependencies: (object, snapshot) =>
-    validateColumnDependencies(
-      object.id,
-      object.id,
-      object.columnIds,
-      snapshot,
-    ),
+  validateDependencies: validateTableColumnList,
   applyOperation: (object, operation) => {
     if (!object && operation.kind === "add-table") {
       return applied(operation.table);
@@ -269,8 +298,7 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
     ...scalarPropertyDelta("position", base.position, target.position),
   ],
   validateProperties: () => [],
-  validateDependencies: (object, snapshot) =>
-    validateTableOwner(object.id, object.parentId, snapshot),
+  validateDependencies: validateColumnMembership,
   applyOperation: (object, operation) => {
     if (!object && operation.kind === "add-column") {
       return applied(operation.column);
@@ -322,15 +350,13 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
   ],
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
-  validateDependencies: (object, snapshot) => [
-    ...validateTableOwner(object.id, object.parentId, snapshot),
-    ...validateColumnDependencies(
+  validateDependencies: (object, snapshot) =>
+    validateColumnDependencies(
       object.id,
       object.parentId,
       object.columnIds,
       snapshot,
     ),
-  ],
   applyOperation: (object, operation) =>
     commonExistingOperation(object, operation) ?? {
       status: "not-applicable",
@@ -349,15 +375,13 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
     ],
     validateProperties: (object) =>
       validateColumnIdList(object.id, object.columnIds),
-    validateDependencies: (object, snapshot) => [
-      ...validateTableOwner(object.id, object.parentId, snapshot),
-      ...validateColumnDependencies(
+    validateDependencies: (object, snapshot) =>
+      validateColumnDependencies(
         object.id,
         object.parentId,
         object.columnIds,
         snapshot,
       ),
-    ],
     applyOperation: (object, operation) =>
       commonExistingOperation(object, operation) ?? {
         status: "not-applicable",
@@ -417,7 +441,6 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
   },
   validateDependencies: (object, snapshot) => {
     const problems = [
-      ...validateTableOwner(object.id, object.parentId, snapshot),
       ...validateColumnDependencies(
         object.id,
         object.parentId,
@@ -426,18 +449,27 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
       ),
     ];
 
-    if (ownObject(snapshot, object.referencedTableId)?.kind !== "table") {
+    const referencedTable = ownObject(snapshot, object.referencedTableId);
+    if (referencedTable?.kind !== "table") {
       problems.push(invalidReference(object.id, object.referencedTableId));
     }
 
-    problems.push(
-      ...validateColumnDependencies(
-        object.id,
-        object.referencedTableId,
-        object.referencedColumnIds,
-        snapshot,
-      ),
-    );
+    if (referencedTable?.kind === "table") {
+      problems.push(
+        ...validateColumnDependencies(
+          object.id,
+          object.referencedTableId,
+          object.referencedColumnIds,
+          snapshot,
+        ),
+      );
+    } else {
+      for (const columnId of new Set(object.referencedColumnIds)) {
+        if (ownObject(snapshot, columnId)?.kind !== "column") {
+          problems.push(invalidReference(object.id, columnId));
+        }
+      }
+    }
 
     return problems;
   },
@@ -459,15 +491,13 @@ export const indexHandler: ObjectKindHandler<IndexObject> = {
   ],
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
-  validateDependencies: (object, snapshot) => [
-    ...validateTableOwner(object.id, object.parentId, snapshot),
-    ...validateColumnDependencies(
+  validateDependencies: (object, snapshot) =>
+    validateColumnDependencies(
       object.id,
       object.parentId,
       object.columnIds,
       snapshot,
     ),
-  ],
   applyOperation: (object, operation) => {
     if (!object && operation.kind === "add-index") {
       return applied(operation.index);

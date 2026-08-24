@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 
-import { objectKindRegistry } from "../object-kinds/registry";
+import {
+  objectKindRegistry,
+  type ObjectKindRegistry,
+} from "../object-kinds/registry";
 import {
   createSemanticEngine,
   objectId,
@@ -99,6 +102,62 @@ const target: SchemaSnapshot = {
 };
 
 describe("semantic snapshot comparison", () => {
+  test("validates both inputs through the engine registry", () => {
+    let calls = 0;
+    const registry = {
+      ...objectKindRegistry,
+      table: {
+        ...objectKindRegistry.table,
+        validateProperties: (table) => {
+          calls += 1;
+          return [
+            {
+              kind: "invalid-address",
+              objectId: table.id,
+              reason: "duplicate-table-column",
+            } as const,
+          ];
+        },
+      },
+    } satisfies ObjectKindRegistry;
+
+    expect(createSemanticEngine(registry).compareSnapshots({ base, target }))
+      .toEqual({
+        ok: false,
+        problems: [
+          {
+            kind: "invalid-address",
+            objectId: tableCustomers,
+            reason: "duplicate-table-column",
+          },
+          {
+            kind: "invalid-address",
+            objectId: tableCustomers,
+            reason: "duplicate-table-column",
+          },
+        ],
+      });
+    expect(calls).toBe(2);
+  });
+
+  test("does not re-run registry validation while detaching valid inputs", () => {
+    let calls = 0;
+    const registry = {
+      ...objectKindRegistry,
+      table: {
+        ...objectKindRegistry.table,
+        validateProperties: (table) => {
+          calls += 1;
+          return objectKindRegistry.table.validateProperties(table);
+        },
+      },
+    } satisfies ObjectKindRegistry;
+
+    expect(createSemanticEngine(registry).compareSnapshots({ base, target }).ok)
+      .toBe(true);
+    expect(calls).toBe(2);
+  });
+
   test("reports a rename on the same identity and a separate addition", () => {
     const engine = createSemanticEngine(objectKindRegistry);
     const result = engine.compareSnapshots({ base, target });

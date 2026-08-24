@@ -393,6 +393,13 @@ describe("schema operations", () => {
           objectId: newIndexId,
           referencedId: policyReference,
         },
+        {
+          kind: "invalid-dependency-declaration",
+          objectId: newIndexId,
+          dependencyId: policyReference,
+          dependencyKind: "reference",
+          reason: "missing-declaration",
+        },
       ],
     });
   });

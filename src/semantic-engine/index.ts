@@ -14,7 +14,6 @@ export {
 } from "./ids";
 export {
   objectAddress,
-  validateSchemaSnapshot,
   type ColumnObject,
   type DatabaseObject,
   type ForeignKeyObject,
@@ -27,9 +26,16 @@ export {
   type ValidatedSchemaSnapshot,
 } from "./model";
 export {
+  validateSchemaSnapshot,
+  validateSchemaSnapshotWithRegistry,
+} from "./validate";
+export {
+  type DependencyCycleProblem,
   type DuplicateObjectIdentityProblem,
   type InvalidAddressReason,
   type InvalidAddressProblem,
+  type InvalidDependencyDeclarationProblem,
+  type InvalidDependencyDeclarationReason,
   type InvalidReferenceProblem,
   type InvalidSchemaOperationProblem,
   type InvalidSchemaOperationReason,
@@ -57,6 +63,10 @@ export {
   type SchemaOperation,
   type SemanticEngine,
 } from "./operations";
+export {
+  buildDependencyGraph,
+  type DependencyGraph,
+} from "./dependency-graph";
 export {
   analyzeHistory,
   findMergeBase,

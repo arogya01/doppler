@@ -1,15 +1,17 @@
-import type { ObjectKindHandler } from "../object-kinds/handlers";
-import type { ObjectKindRegistry } from "../object-kinds/registry";
+import {
+  handlerFor,
+  type ObjectKindRegistry,
+} from "../object-kinds/registry";
 import type { ObjectId } from "./ids";
 import {
   objectAddress,
-  validateSchemaSnapshot,
   type DatabaseObject,
   type SchemaSnapshot,
   type SupportedDataType,
   type ValidatedSchemaSnapshot,
 } from "./model";
 import type { SemanticResult } from "./result";
+import { validateSchemaSnapshotWithRegistry } from "./validate";
 
 export interface SemanticPropertyValues {
   readonly namespace: string;
@@ -132,20 +134,13 @@ type ForeignKeyObjectWithReferencedColumns = DatabaseObject & {
   readonly referencedColumnIds: readonly ObjectId[];
 };
 
-function handlerFor<ObjectType extends DatabaseObject>(
-  registry: ObjectKindRegistry,
-  object: ObjectType,
-): ObjectKindHandler<ObjectType> {
-  return registry[object.kind] as ObjectKindHandler<ObjectType>;
-}
-
 function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function detachedSnapshot(
   snapshot: ValidatedSchemaSnapshot,
-): SemanticResult<ValidatedSchemaSnapshot> {
+): ValidatedSchemaSnapshot {
   const objects = Object.create(null) as Record<ObjectId, DatabaseObject>;
 
   for (const objectId of (Object.keys(snapshot.objects) as ObjectId[]).sort(
@@ -154,7 +149,7 @@ function detachedSnapshot(
     objects[objectId] = detachedObject(ownObject(snapshot, objectId)!);
   }
 
-  return validateSchemaSnapshot({ formatVersion: 1, objects });
+  return { formatVersion: 1, objects } as ValidatedSchemaSnapshot;
 }
 
 function compareAddresses(
@@ -216,8 +211,8 @@ export function compareSchemaSnapshots(
   registry: ObjectKindRegistry,
   input: CompareSnapshotsInput,
 ): SemanticResult<SemanticDiff> {
-  const baseResult = validateSchemaSnapshot(input.base);
-  const targetResult = validateSchemaSnapshot(input.target);
+  const baseResult = validateSchemaSnapshotWithRegistry(input.base, registry);
+  const targetResult = validateSchemaSnapshotWithRegistry(input.target, registry);
 
   if (!baseResult.ok || !targetResult.ok) {
     return {
@@ -229,21 +224,8 @@ export function compareSchemaSnapshots(
     };
   }
 
-  const detachedBaseResult = detachedSnapshot(baseResult.value);
-  const detachedTargetResult = detachedSnapshot(targetResult.value);
-
-  if (!detachedBaseResult.ok || !detachedTargetResult.ok) {
-    return {
-      ok: false,
-      problems: [
-        ...(detachedBaseResult.ok ? [] : detachedBaseResult.problems),
-        ...(detachedTargetResult.ok ? [] : detachedTargetResult.problems),
-      ],
-    };
-  }
-
-  const base = detachedBaseResult.value;
-  const target = detachedTargetResult.value;
+  const base = detachedSnapshot(baseResult.value);
+  const target = detachedSnapshot(targetResult.value);
   const objectIds = [...new Set<ObjectId>([
     ...(Object.keys(base.objects) as ObjectId[]),
     ...(Object.keys(target.objects) as ObjectId[]),

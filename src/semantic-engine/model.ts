@@ -81,16 +81,23 @@ export type DatabaseObject =
   | ForeignKeyObject
   | IndexObject;
 
-const supportedObjectKinds: ReadonlySet<unknown> = new Set<
-  DatabaseObject["kind"]
->([
-  "table",
-  "column",
-  "primary-key",
-  "unique-constraint",
-  "foreign-key",
-  "index",
-]);
+export const supportedObjectKinds = {
+  table: true,
+  column: true,
+  "primary-key": true,
+  "unique-constraint": true,
+  "foreign-key": true,
+  index: true,
+} as const satisfies Record<DatabaseObject["kind"], true>;
+
+export function isSupportedObjectKind(
+  kind: unknown,
+): kind is DatabaseObject["kind"] {
+  return (
+    typeof kind === "string" &&
+    Object.prototype.hasOwnProperty.call(supportedObjectKinds, kind)
+  );
+}
 
 export interface SchemaSnapshot {
   readonly formatVersion: 1;
@@ -102,6 +109,12 @@ declare const validatedSchemaSnapshotBrand: unique symbol;
 export type ValidatedSchemaSnapshot = SchemaSnapshot & {
   readonly [validatedSchemaSnapshotBrand]: true;
 };
+
+export function objectOwnerId(object: DatabaseObject): ObjectId | undefined {
+  return Object.prototype.hasOwnProperty.call(object, "parentId")
+    ? (object as Exclude<DatabaseObject, TableObject>).parentId
+    : undefined;
+}
 
 function ownObject(
   snapshot: SchemaSnapshot,
@@ -123,33 +136,15 @@ function invalidAddressProblem(
   return { kind: "invalid-address", objectId, reason };
 }
 
-function invalidReferenceProblem(
-  objectId: ObjectId,
-  referencedId: ObjectId,
-): SemanticProblem {
-  return { kind: "invalid-reference", objectId, referencedId };
-}
-
-function sortedOwnEntries(
-  snapshot: SchemaSnapshot,
-): readonly (readonly [ObjectId, DatabaseObject])[] {
-  return Object.keys(snapshot.objects)
-    .sort()
-    .map((key) => {
-      const id = key as ObjectId;
-      return [id, ownObject(snapshot, id)!] as const;
-    });
-}
-
 function ownershipHasCycle(
   snapshot: SchemaSnapshot,
-  object: Exclude<DatabaseObject, TableObject>,
+  object: DatabaseObject,
 ): boolean {
   const visited = new Set<ObjectId>([object.id]);
   let current: DatabaseObject = object;
 
-  while (current.kind !== "table") {
-    const ownerId: ObjectId = current.parentId;
+  while (objectOwnerId(current) !== undefined) {
+    const ownerId = objectOwnerId(current)!;
 
     if (visited.has(ownerId)) {
       return true;
@@ -168,21 +163,18 @@ function ownershipHasCycle(
   return false;
 }
 
-function hasDuplicates(ids: readonly ObjectId[]): boolean {
-  return new Set(ids).size !== ids.length;
-}
-
 function objectAddressParts(
   snapshot: SchemaSnapshot,
   object: DatabaseObject,
 ): readonly string[] | undefined {
-  if (object.kind === "table") {
+  const ownerId = objectOwnerId(object);
+  if (ownerId === undefined) {
     return [object.namespace, object.name];
   }
 
-  const owner = ownObject(snapshot, object.parentId);
+  const owner = ownObject(snapshot, ownerId);
 
-  return owner?.kind === "table"
+  return owner && objectOwnerId(owner) === undefined
     ? [owner.namespace, owner.name, object.name]
     : undefined;
 }
@@ -195,132 +187,11 @@ function objectAddressKey(
   return parts ? JSON.stringify(parts) : undefined;
 }
 
-function validateColumnReferences(
-  snapshot: SchemaSnapshot,
-  objectId: ObjectId,
-  parentId: ObjectId,
-  columnIds: readonly ObjectId[],
-  problems: SemanticProblem[],
-): void {
-  const seen = new Set<ObjectId>();
-
-  for (const columnId of columnIds) {
-    if (seen.has(columnId)) {
-      continue;
-    }
-
-    seen.add(columnId);
-    const column = ownObject(snapshot, columnId);
-
-    if (
-      !column ||
-      column.kind !== "column" ||
-      column.parentId !== parentId
-    ) {
-      problems.push(invalidReferenceProblem(objectId, columnId));
-    }
-  }
-}
-
-function validateObjectReferences(
+function uniqueObjectAddressProblems(
   snapshot: SchemaSnapshot,
   entries: readonly (readonly [ObjectId, DatabaseObject])[],
-  problems: SemanticProblem[],
-): void {
-  for (const [, object] of entries) {
-    if (
-      object.kind !== "primary-key" &&
-      object.kind !== "unique-constraint" &&
-      object.kind !== "foreign-key" &&
-      object.kind !== "index"
-    ) {
-      continue;
-    }
-
-    if (object.columnIds.length === 0) {
-      problems.push(
-        invalidAddressProblem(object.id, "empty-column-reference-list"),
-      );
-    }
-
-    if (hasDuplicates(object.columnIds)) {
-      problems.push(
-        invalidAddressProblem(object.id, "duplicate-column-reference"),
-      );
-    }
-
-    validateColumnReferences(
-      snapshot,
-      object.id,
-      object.parentId,
-      object.columnIds,
-      problems,
-    );
-
-    if (object.kind !== "foreign-key") {
-      continue;
-    }
-
-    const referencedTable = ownObject(snapshot, object.referencedTableId);
-    const referencedTableIsValid = referencedTable?.kind === "table";
-
-    if (!referencedTableIsValid) {
-      problems.push(
-        invalidReferenceProblem(object.id, object.referencedTableId),
-      );
-    }
-
-    if (object.referencedColumnIds.length === 0) {
-      problems.push(
-        invalidAddressProblem(object.id, "empty-referenced-column-list"),
-      );
-    }
-
-    if (hasDuplicates(object.referencedColumnIds)) {
-      problems.push(
-        invalidAddressProblem(
-          object.id,
-          "duplicate-referenced-column-reference",
-        ),
-      );
-    }
-
-    const seenReferencedColumns = new Set<ObjectId>();
-
-    for (const columnId of object.referencedColumnIds) {
-      if (seenReferencedColumns.has(columnId)) {
-        continue;
-      }
-
-      seenReferencedColumns.add(columnId);
-      const column = ownObject(snapshot, columnId);
-
-      if (
-        !column ||
-        column.kind !== "column" ||
-        (referencedTableIsValid &&
-          column.parentId !== object.referencedTableId)
-      ) {
-        problems.push(invalidReferenceProblem(object.id, columnId));
-      }
-    }
-
-    if (object.columnIds.length !== object.referencedColumnIds.length) {
-      problems.push(
-        invalidAddressProblem(
-          object.id,
-          "foreign-key-column-count-mismatch",
-        ),
-      );
-    }
-  }
-}
-
-function validateUniqueObjectAddresses(
-  snapshot: SchemaSnapshot,
-  entries: readonly (readonly [ObjectId, DatabaseObject])[],
-  problems: SemanticProblem[],
-): void {
+): readonly SemanticProblem[] {
+  const problems: SemanticProblem[] = [];
   const addresses = new Set<string>();
 
   for (const [registryId, object] of entries) {
@@ -338,38 +209,61 @@ function validateUniqueObjectAddresses(
       addresses.add(addressKey);
     }
   }
+
+  return problems;
 }
 
-export function validateSchemaSnapshot(
+export interface StructuralValidation {
+  readonly entries: readonly (readonly [ObjectId, DatabaseObject])[];
+  readonly problems: readonly SemanticProblem[];
+  readonly addressProblems: readonly SemanticProblem[];
+}
+
+function isRecordLike(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function inspectSchemaSnapshotStructure(
   snapshot: SchemaSnapshot,
-): SemanticResult<ValidatedSchemaSnapshot> {
-  const entries = sortedOwnEntries(snapshot);
+): StructuralValidation {
+  const rawEntries = Object.keys(snapshot.objects)
+    .sort()
+    .map(
+      (key) =>
+        [key as ObjectId, ownObject(snapshot, key as ObjectId)] as const,
+    );
   const problems: SemanticProblem[] = [];
   const supportedEntries: (readonly [ObjectId, DatabaseObject])[] = [];
 
-  for (const [registryId, object] of entries) {
-    if (object.id !== registryId) {
+  for (const [registryId, value] of rawEntries) {
+    if (!isRecordLike(value)) {
+      problems.push({ kind: "unsupported-object-kind", objectId: registryId });
+      continue;
+    }
+
+    if (value.id !== registryId) {
       problems.push(invalidAddressProblem(registryId, "registry-key-mismatch"));
     }
 
-    if (!supportedObjectKinds.has(object.kind)) {
+    if (!isSupportedObjectKind(value.kind)) {
       problems.push({ kind: "unsupported-object-kind", objectId: registryId });
     } else {
-      supportedEntries.push([registryId, object]);
+      supportedEntries.push([registryId, value as unknown as DatabaseObject]);
     }
   }
 
   for (const [, object] of supportedEntries) {
-    if (object.kind === "table") {
-      continue;
-    }
+    const ownerId = objectOwnerId(object);
+    if (ownerId === undefined) continue;
 
-    const owner = ownObject(snapshot, object.parentId);
+    const owner = ownObject(snapshot, ownerId);
 
     if (!owner) {
-      problems.push(missingObjectProblem(object.parentId));
+      problems.push(missingObjectProblem(ownerId));
     } else {
-      if (owner.kind !== "table") {
+      if (objectOwnerId(owner) !== undefined) {
         problems.push(
           invalidAddressProblem(object.id, "direct-owner-not-table"),
         );
@@ -385,75 +279,11 @@ export function validateSchemaSnapshot(
     }
   }
 
-  for (const [, object] of supportedEntries) {
-    if (object.kind !== "table") {
-      continue;
-    }
-
-    const seen = new Set<ObjectId>();
-    let duplicateReported = false;
-
-    for (const [position, columnId] of object.columnIds.entries()) {
-      if (seen.has(columnId) && !duplicateReported) {
-        problems.push(
-          invalidAddressProblem(object.id, "duplicate-table-column"),
-        );
-        duplicateReported = true;
-      }
-
-      seen.add(columnId);
-      const listedObject = ownObject(snapshot, columnId);
-
-      if (!listedObject) {
-        problems.push(invalidAddressProblem(columnId, "listed-column-missing"));
-        continue;
-      }
-
-      if (listedObject.kind !== "column") {
-        problems.push(
-          invalidAddressProblem(columnId, "listed-child-not-column"),
-        );
-        continue;
-      }
-
-      if (listedObject.parentId !== object.id) {
-        problems.push(
-          invalidAddressProblem(columnId, "listed-column-parent-mismatch"),
-        );
-      }
-
-      if (listedObject.position !== position) {
-        problems.push(
-          invalidAddressProblem(columnId, "column-position-mismatch"),
-        );
-      }
-    }
-  }
-
-  for (const [, object] of supportedEntries) {
-    if (object.kind !== "column") {
-      continue;
-    }
-
-    const owner = ownObject(snapshot, object.parentId);
-
-    if (!owner || owner.kind !== "table") {
-      continue;
-    }
-
-    if (!owner.columnIds.includes(object.id)) {
-      problems.push(invalidAddressProblem(object.id, "column-not-listed"));
-    }
-  }
-
-  validateObjectReferences(snapshot, supportedEntries, problems);
-  validateUniqueObjectAddresses(snapshot, supportedEntries, problems);
-
-  if (problems.length > 0) {
-    return { ok: false, problems };
-  }
-
-  return { ok: true, value: snapshot as ValidatedSchemaSnapshot };
+  return {
+    entries: supportedEntries,
+    problems,
+    addressProblems: uniqueObjectAddressProblems(snapshot, supportedEntries),
+  };
 }
 
 export function objectAddress(
@@ -473,16 +303,16 @@ export function objectAddress(
     };
   }
 
-  if (object.kind === "table") {
+  const directOwnerId = objectOwnerId(object);
+  if (directOwnerId === undefined) {
     return { ok: true, value: objectAddressParts(snapshot, object)! };
   }
 
-  const directOwnerId = object.parentId;
   const visited = new Set<ObjectId>([id]);
   let current: DatabaseObject = object;
 
-  while (current.kind !== "table") {
-    const ownerId: ObjectId = current.parentId;
+  while (objectOwnerId(current) !== undefined) {
+    const ownerId = objectOwnerId(current)!;
 
     if (visited.has(ownerId)) {
       return {
@@ -517,7 +347,7 @@ export function objectAddress(
 
   const directOwner = ownObject(snapshot, directOwnerId)!;
 
-  if (directOwner.kind !== "table") {
+  if (objectOwnerId(directOwner) !== undefined) {
     return {
       ok: false,
       problems: [invalidAddressProblem(id, "direct-owner-not-table")],

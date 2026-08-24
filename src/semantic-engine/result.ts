@@ -76,6 +76,25 @@ export interface InvalidSchemaOperationProblem {
   readonly reason: InvalidSchemaOperationReason;
 }
 
+export interface DependencyCycleProblem {
+  readonly kind: "dependency-cycle";
+  readonly objectIds: readonly ObjectId[];
+}
+
+export type InvalidDependencyDeclarationReason =
+  | "missing-object"
+  | "not-direct-child"
+  | "missing-declaration"
+  | "duplicate-declaration";
+
+export interface InvalidDependencyDeclarationProblem {
+  readonly kind: "invalid-dependency-declaration";
+  readonly objectId: ObjectId;
+  readonly dependencyId: ObjectId;
+  readonly dependencyKind: "ownership" | "reference";
+  readonly reason: InvalidDependencyDeclarationReason;
+}
+
 export type SemanticProblem =
   | MissingObjectProblem
   | InvalidAddressProblem
@@ -84,7 +103,9 @@ export type SemanticProblem =
   | ObjectIdentityKindMismatchProblem
   | UnsupportedObjectKindProblem
   | InvalidSchemaInvariantProblem
-  | InvalidSchemaOperationProblem;
+  | InvalidSchemaOperationProblem
+  | DependencyCycleProblem
+  | InvalidDependencyDeclarationProblem;
 
 export type SemanticResult<T> =
   | { readonly ok: true; readonly value: T }
