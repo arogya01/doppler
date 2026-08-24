@@ -1,6 +1,7 @@
 import type { ObjectId } from "./ids";
 import type {
   InvalidAddressReason,
+  SemanticProblem,
   SemanticResult,
 } from "./result";
 
@@ -85,6 +86,12 @@ export interface SchemaSnapshot {
   readonly objects: Readonly<Record<ObjectId, DatabaseObject>>;
 }
 
+declare const validatedSchemaSnapshotBrand: unique symbol;
+
+export type ValidatedSchemaSnapshot = SchemaSnapshot & {
+  readonly [validatedSchemaSnapshotBrand]: true;
+};
+
 function ownObject(
   snapshot: SchemaSnapshot,
   id: ObjectId,
@@ -94,20 +101,15 @@ function ownObject(
     : undefined;
 }
 
-type SemanticFailure = Extract<SemanticResult<never>, { readonly ok: false }>;
-
-function missingObject(objectId: ObjectId): SemanticFailure {
-  return { ok: false, problems: [{ kind: "missing-object", objectId }] };
+function missingObjectProblem(objectId: ObjectId): SemanticProblem {
+  return { kind: "missing-object", objectId };
 }
 
-function invalidAddress(
+function invalidAddressProblem(
   objectId: ObjectId,
   reason: InvalidAddressReason,
-): SemanticFailure {
-  return {
-    ok: false,
-    problems: [{ kind: "invalid-address", objectId, reason }],
-  };
+): SemanticProblem {
+  return { kind: "invalid-address", objectId, reason };
 }
 
 function sortedOwnEntries(
@@ -121,14 +123,68 @@ function sortedOwnEntries(
     });
 }
 
-function validateColumnConsistency(
+function ownershipHasCycle(
   snapshot: SchemaSnapshot,
-): SemanticFailure | undefined {
+  object: Exclude<DatabaseObject, TableObject>,
+): boolean {
+  const visited = new Set<ObjectId>([object.id]);
+  let current: DatabaseObject = object;
+
+  while (current.kind !== "table") {
+    const ownerId: ObjectId = current.parentId;
+
+    if (visited.has(ownerId)) {
+      return true;
+    }
+
+    visited.add(ownerId);
+    const owner = ownObject(snapshot, ownerId);
+
+    if (!owner) {
+      return false;
+    }
+
+    current = owner;
+  }
+
+  return false;
+}
+
+export function validateSchemaSnapshot(
+  snapshot: SchemaSnapshot,
+): SemanticResult<ValidatedSchemaSnapshot> {
   const entries = sortedOwnEntries(snapshot);
+  const problems: SemanticProblem[] = [];
 
   for (const [registryId, object] of entries) {
     if (object.id !== registryId) {
-      return invalidAddress(registryId, "registry-key-mismatch");
+      problems.push(invalidAddressProblem(registryId, "registry-key-mismatch"));
+    }
+  }
+
+  for (const [, object] of entries) {
+    if (object.kind === "table") {
+      continue;
+    }
+
+    const owner = ownObject(snapshot, object.parentId);
+
+    if (!owner) {
+      problems.push(missingObjectProblem(object.parentId));
+    } else {
+      if (owner.kind !== "table") {
+        problems.push(
+          invalidAddressProblem(object.id, "direct-owner-not-table"),
+        );
+      }
+
+      if (owner.namespace !== object.namespace) {
+        problems.push(invalidAddressProblem(object.id, "namespace-mismatch"));
+      }
+    }
+
+    if (ownershipHasCycle(snapshot, object)) {
+      problems.push(invalidAddressProblem(object.id, "ownership-cycle"));
     }
   }
 
@@ -138,29 +194,41 @@ function validateColumnConsistency(
     }
 
     const seen = new Set<ObjectId>();
+    let duplicateReported = false;
 
     for (const [position, columnId] of object.columnIds.entries()) {
-      if (seen.has(columnId)) {
-        return invalidAddress(object.id, "duplicate-table-column");
+      if (seen.has(columnId) && !duplicateReported) {
+        problems.push(
+          invalidAddressProblem(object.id, "duplicate-table-column"),
+        );
+        duplicateReported = true;
       }
 
       seen.add(columnId);
       const listedObject = ownObject(snapshot, columnId);
 
       if (!listedObject) {
-        return invalidAddress(columnId, "listed-column-missing");
+        problems.push(invalidAddressProblem(columnId, "listed-column-missing"));
+        continue;
       }
 
       if (listedObject.kind !== "column") {
-        return invalidAddress(columnId, "listed-child-not-column");
+        problems.push(
+          invalidAddressProblem(columnId, "listed-child-not-column"),
+        );
+        continue;
       }
 
       if (listedObject.parentId !== object.id) {
-        return invalidAddress(columnId, "listed-column-parent-mismatch");
+        problems.push(
+          invalidAddressProblem(columnId, "listed-column-parent-mismatch"),
+        );
       }
 
       if (listedObject.position !== position) {
-        return invalidAddress(columnId, "column-position-mismatch");
+        problems.push(
+          invalidAddressProblem(columnId, "column-position-mismatch"),
+        );
       }
     }
   }
@@ -172,82 +240,92 @@ function validateColumnConsistency(
 
     const owner = ownObject(snapshot, object.parentId);
 
-    if (!owner) {
-      return missingObject(object.parentId);
-    }
-
-    if (owner.kind !== "table") {
-      return invalidAddress(object.id, "direct-owner-not-table");
+    if (!owner || owner.kind !== "table") {
+      continue;
     }
 
     if (!owner.columnIds.includes(object.id)) {
-      return invalidAddress(object.id, "column-not-listed");
+      problems.push(invalidAddressProblem(object.id, "column-not-listed"));
     }
   }
+
+  if (problems.length > 0) {
+    return { ok: false, problems };
+  }
+
+  return { ok: true, value: snapshot as ValidatedSchemaSnapshot };
 }
 
 export function objectAddress(
-  snapshot: SchemaSnapshot,
+  snapshot: ValidatedSchemaSnapshot,
   id: ObjectId,
 ): SemanticResult<readonly string[]> {
   const object = ownObject(snapshot, id);
 
   if (!object) {
-    return missingObject(id);
+    return { ok: false, problems: [missingObjectProblem(id)] };
   }
 
   if (object.id !== id) {
-    return invalidAddress(id, "registry-key-mismatch");
+    return {
+      ok: false,
+      problems: [invalidAddressProblem(id, "registry-key-mismatch")],
+    };
   }
-
-  let address: readonly string[];
 
   if (object.kind === "table") {
-    address = [object.namespace, object.name];
-  } else {
-    const directOwnerId = object.parentId;
-    const visited = new Set<ObjectId>([id]);
-    let current: DatabaseObject = object;
-
-    while (current.kind !== "table") {
-      const ownerId: ObjectId = current.parentId;
-
-      if (visited.has(ownerId)) {
-        return invalidAddress(id, "ownership-cycle");
-      }
-
-      visited.add(ownerId);
-      const owner = ownObject(snapshot, ownerId);
-
-      if (!owner) {
-        return missingObject(ownerId);
-      }
-
-      if (owner.id !== ownerId) {
-        return invalidAddress(ownerId, "registry-key-mismatch");
-      }
-
-      if (owner.namespace !== object.namespace) {
-        return invalidAddress(id, "namespace-mismatch");
-      }
-
-      current = owner;
-    }
-
-    const directOwner = ownObject(snapshot, directOwnerId)!;
-
-    if (directOwner.kind !== "table") {
-      return invalidAddress(id, "direct-owner-not-table");
-    }
-
-    address = [current.namespace, current.name, object.name];
+    return { ok: true, value: [object.namespace, object.name] };
   }
 
-  const consistencyFailure = validateColumnConsistency(snapshot);
+  const directOwnerId = object.parentId;
+  const visited = new Set<ObjectId>([id]);
+  let current: DatabaseObject = object;
 
-  if (consistencyFailure) {
-    return consistencyFailure;
+  while (current.kind !== "table") {
+    const ownerId: ObjectId = current.parentId;
+
+    if (visited.has(ownerId)) {
+      return {
+        ok: false,
+        problems: [invalidAddressProblem(id, "ownership-cycle")],
+      };
+    }
+
+    visited.add(ownerId);
+    const owner = ownObject(snapshot, ownerId);
+
+    if (!owner) {
+      return { ok: false, problems: [missingObjectProblem(ownerId)] };
+    }
+
+    if (owner.id !== ownerId) {
+      return {
+        ok: false,
+        problems: [invalidAddressProblem(ownerId, "registry-key-mismatch")],
+      };
+    }
+
+    if (owner.namespace !== object.namespace) {
+      return {
+        ok: false,
+        problems: [invalidAddressProblem(id, "namespace-mismatch")],
+      };
+    }
+
+    current = owner;
   }
 
-  return { ok: true, value: address };
+  const directOwner = ownObject(snapshot, directOwnerId)!;
+
+  if (directOwner.kind !== "table") {
+    return {
+      ok: false,
+      problems: [invalidAddressProblem(id, "direct-owner-not-table")],
+    };
+  }
+
+  return {
+    ok: true,
+    value: [current.namespace, current.name, object.name],
+  };
 }

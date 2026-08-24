@@ -14,6 +14,7 @@ export {
 } from "./ids";
 export {
   objectAddress,
+  validateSchemaSnapshot,
   type ColumnObject,
   type DatabaseObject,
   type ForeignKeyObject,
@@ -23,6 +24,7 @@ export {
   type SupportedDataType,
   type TableObject,
   type UniqueConstraintObject,
+  type ValidatedSchemaSnapshot,
 } from "./model";
 export {
   type InvalidAddressReason,

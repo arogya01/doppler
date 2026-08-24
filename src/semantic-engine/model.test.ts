@@ -7,6 +7,7 @@ import {
   projectId,
   proposalId,
   revisionId,
+  validateSchemaSnapshot,
   type DatabaseObject,
   type ForeignKeyObject,
   type ObjectId,
@@ -14,39 +15,22 @@ import {
   type SemanticProblem,
   type SemanticResult,
   type TableObject,
+  type ValidatedSchemaSnapshot,
 } from "./index";
 
-test("derives a column address through its owning table", () => {
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [objectId("table_customers")]: {
-        id: objectId("table_customers"),
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [objectId("column_email")],
-      },
-      [objectId("column_email")]: {
-        id: objectId("column_email"),
-        kind: "column",
-        namespace: "public",
-        parentId: objectId("table_customers"),
-        name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 0,
-      },
-    },
-  };
+function mustValidate(snapshot: SchemaSnapshot): ValidatedSchemaSnapshot {
+  const result = validateSchemaSnapshot(snapshot);
 
-  expect(objectAddress(snapshot, objectId("column_email"))).toEqual({
-    ok: true,
-    value: ["public", "customers", "email"],
-  });
-});
+  if (!result.ok) {
+    throw new Error(
+      `Expected a valid snapshot, got ${result.problems.length} problems`,
+    );
+  }
 
-test("derives a table address from its namespace and name", () => {
+  return result.value;
+}
+
+test("validation brands a valid snapshot without copying or mutating it", () => {
   const tableId = objectId("table_customers");
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
@@ -61,190 +45,10 @@ test("derives a table address from its namespace and name", () => {
     },
   };
 
-  expect(objectAddress(snapshot, tableId)).toEqual({
-    ok: true,
-    value: ["public", "customers"],
-  });
+  expect(validateSchemaSnapshot(snapshot)).toEqual({ ok: true, value: snapshot });
 });
 
-test.each([
-  ["objectId", objectId],
-  ["revisionId", revisionId],
-  ["branchId", branchId],
-  ["projectId", projectId],
-  ["proposalId", proposalId],
-  ["conflictId", conflictId],
-])("%s rejects a whitespace-only value", (_name, factory) => {
-  expect(() => factory(" \t\n ")).toThrow("ID must not be empty");
-});
-
-test("derives a primary-key address through its owning table", () => {
-  const primaryKeyId = objectId("primary_key_customers");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [objectId("table_customers")]: {
-        id: objectId("table_customers"),
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [],
-      },
-      [primaryKeyId]: {
-        id: primaryKeyId,
-        kind: "primary-key",
-        namespace: "public",
-        parentId: objectId("table_customers"),
-        name: "customers_pkey",
-        columnIds: [],
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, primaryKeyId)).toEqual({
-    ok: true,
-    value: ["public", "customers", "customers_pkey"],
-  });
-});
-
-test("derives a unique-constraint address through its owning table", () => {
-  const constraintId = objectId("unique_customers_email");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [objectId("table_customers")]: {
-        id: objectId("table_customers"),
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [],
-      },
-      [constraintId]: {
-        id: constraintId,
-        kind: "unique-constraint",
-        namespace: "public",
-        parentId: objectId("table_customers"),
-        name: "customers_email_key",
-        columnIds: [objectId("column_email")],
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, constraintId)).toEqual({
-    ok: true,
-    value: ["public", "customers", "customers_email_key"],
-  });
-});
-
-test("derives a foreign-key address through its owning table", () => {
-  const foreignKeyId = objectId("foreign_key_orders_customer");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [objectId("table_orders")]: {
-        id: objectId("table_orders"),
-        kind: "table",
-        namespace: "sales",
-        name: "orders",
-        columnIds: [],
-      },
-      [foreignKeyId]: {
-        id: foreignKeyId,
-        kind: "foreign-key",
-        namespace: "sales",
-        parentId: objectId("table_orders"),
-        name: "orders_customer_fkey",
-        columnIds: [objectId("column_customer_id")],
-        referencedTableId: objectId("table_customers"),
-        referencedColumnIds: [objectId("column_customer_pk")],
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, foreignKeyId)).toEqual({
-    ok: true,
-    value: ["sales", "orders", "orders_customer_fkey"],
-  });
-});
-
-test("derives an index address through its owning table", () => {
-  const indexId = objectId("index_customers_email");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [objectId("table_customers")]: {
-        id: objectId("table_customers"),
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [],
-      },
-      [indexId]: {
-        id: indexId,
-        kind: "index",
-        namespace: "public",
-        parentId: objectId("table_customers"),
-        name: "customers_email_idx",
-        columnIds: [objectId("column_email")],
-        unique: false,
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, indexId)).toEqual({
-    ok: true,
-    value: ["public", "customers", "customers_email_idx"],
-  });
-});
-
-test("reports a missing requested object", () => {
-  const missingId = objectId("missing_object");
-  const snapshot: SchemaSnapshot = { formatVersion: 1, objects: {} };
-
-  expect(objectAddress(snapshot, missingId)).toEqual({
-    ok: false,
-    problems: [{ kind: "missing-object", objectId: missingId }],
-  });
-});
-
-test("treats inherited prototype IDs as missing objects", () => {
-  const inheritedId = objectId("toString");
-  const snapshot: SchemaSnapshot = { formatVersion: 1, objects: {} };
-
-  expect(objectAddress(snapshot, inheritedId)).toEqual({
-    ok: false,
-    problems: [{ kind: "missing-object", objectId: inheritedId }],
-  });
-});
-
-test("rejects a registry key that does not match the stored object ID", () => {
-  const registryId = objectId("table_customers");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [registryId]: {
-        id: objectId("table_accounts"),
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [],
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, registryId)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "invalid-address",
-        objectId: registryId,
-        reason: "registry-key-mismatch",
-      },
-    ],
-  });
-});
-
-test("rejects a column that its owning table does not list", () => {
+test("validation rejects a correctly positioned column in another namespace", () => {
   const tableId = objectId("table_customers");
   const columnId = objectId("column_email");
   const snapshot: SchemaSnapshot = {
@@ -253,9 +57,9 @@ test("rejects a column that its owning table does not list", () => {
       [tableId]: {
         id: tableId,
         kind: "table",
-        namespace: "public",
+        namespace: "accounts",
         name: "customers",
-        columnIds: [],
+        columnIds: [columnId],
       },
       [columnId]: {
         id: columnId,
@@ -270,186 +74,34 @@ test("rejects a column that its owning table does not list", () => {
     },
   };
 
-  expect(objectAddress(snapshot, columnId)).toEqual({
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
     ok: false,
     problems: [
       {
         kind: "invalid-address",
         objectId: columnId,
-        reason: "column-not-listed",
+        reason: "namespace-mismatch",
       },
     ],
   });
 });
 
-test("rejects an unlisted column when addressing its owning table", () => {
+test("validation returns every problem in deterministic pass order", () => {
   const tableId = objectId("table_customers");
   const columnId = objectId("column_email");
+  const orphanId = objectId("column_orphan");
+  const missingTableId = objectId("table_missing");
+  const mismatchedRegistryId = objectId("z_registry_entry");
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
     objects: {
-      [tableId]: {
-        id: tableId,
+      [mismatchedRegistryId]: {
+        id: objectId("table_other"),
         kind: "table",
         namespace: "public",
-        name: "customers",
+        name: "other",
         columnIds: [],
       },
-      [columnId]: {
-        id: columnId,
-        kind: "column",
-        namespace: "public",
-        parentId: tableId,
-        name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 0,
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, tableId)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "invalid-address",
-        objectId: columnId,
-        reason: "column-not-listed",
-      },
-    ],
-  });
-});
-
-test("rejects a column whose position does not match its table list index", () => {
-  const tableId = objectId("table_customers");
-  const columnId = objectId("column_email");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [tableId]: {
-        id: tableId,
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [columnId],
-      },
-      [columnId]: {
-        id: columnId,
-        kind: "column",
-        namespace: "public",
-        parentId: tableId,
-        name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 1,
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, columnId)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "invalid-address",
-        objectId: columnId,
-        reason: "column-position-mismatch",
-      },
-    ],
-  });
-});
-
-test("rejects a wrong column position when addressing the table", () => {
-  const tableId = objectId("table_customers");
-  const columnId = objectId("column_email");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [tableId]: {
-        id: tableId,
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [columnId],
-      },
-      [columnId]: {
-        id: columnId,
-        kind: "column",
-        namespace: "public",
-        parentId: tableId,
-        name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 1,
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, tableId)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "invalid-address",
-        objectId: columnId,
-        reason: "column-position-mismatch",
-      },
-    ],
-  });
-});
-
-test("validates table-column consistency before returning an owned address", () => {
-  const tableId = objectId("table_customers");
-  const columnId = objectId("column_email");
-  const indexId = objectId("index_customers_email");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [tableId]: {
-        id: tableId,
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [columnId],
-      },
-      [columnId]: {
-        id: columnId,
-        kind: "column",
-        namespace: "public",
-        parentId: tableId,
-        name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 1,
-      },
-      [indexId]: {
-        id: indexId,
-        kind: "index",
-        namespace: "public",
-        parentId: tableId,
-        name: "customers_email_idx",
-        columnIds: [columnId],
-        unique: false,
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, indexId)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "invalid-address",
-        objectId: columnId,
-        reason: "column-position-mismatch",
-      },
-    ],
-  });
-});
-
-test("rejects duplicate IDs in a table column list", () => {
-  const tableId = objectId("table_customers");
-  const columnId = objectId("column_email");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
       [tableId]: {
         id: tableId,
         kind: "table",
@@ -457,6 +109,16 @@ test("rejects duplicate IDs in a table column list", () => {
         name: "customers",
         columnIds: [columnId, columnId],
       },
+      [orphanId]: {
+        id: orphanId,
+        kind: "column",
+        namespace: "public",
+        parentId: missingTableId,
+        name: "orphan",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
       [columnId]: {
         id: columnId,
         kind: "column",
@@ -470,19 +132,58 @@ test("rejects duplicate IDs in a table column list", () => {
     },
   };
 
-  expect(objectAddress(snapshot, tableId)).toEqual({
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
     ok: false,
     problems: [
+      {
+        kind: "invalid-address",
+        objectId: mismatchedRegistryId,
+        reason: "registry-key-mismatch",
+      },
+      { kind: "missing-object", objectId: missingTableId },
       {
         kind: "invalid-address",
         objectId: tableId,
         reason: "duplicate-table-column",
       },
+      {
+        kind: "invalid-address",
+        objectId: columnId,
+        reason: "column-position-mismatch",
+      },
     ],
   });
 });
 
-test("rejects a table column-list entry that is not a column", () => {
+test("validation rejects a table column-list entry that is missing", () => {
+  const tableId = objectId("table_customers");
+  const missingColumnId = objectId("column_email");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [missingColumnId],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: missingColumnId,
+        reason: "listed-column-missing",
+      },
+    ],
+  });
+});
+
+test("validation rejects a table column-list entry that is not a column", () => {
   const tableId = objectId("table_customers");
   const indexId = objectId("index_customers_email");
   const snapshot: SchemaSnapshot = {
@@ -507,7 +208,7 @@ test("rejects a table column-list entry that is not a column", () => {
     },
   };
 
-  expect(objectAddress(snapshot, tableId)).toEqual({
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
     ok: false,
     problems: [
       {
@@ -519,7 +220,7 @@ test("rejects a table column-list entry that is not a column", () => {
   });
 });
 
-test("rejects a listed column that belongs to a different table", () => {
+test("validation rejects a listed column owned by another table", () => {
   const customersId = objectId("table_customers");
   const accountsId = objectId("table_accounts");
   const columnId = objectId("column_email");
@@ -553,7 +254,7 @@ test("rejects a listed column that belongs to a different table", () => {
     },
   };
 
-  expect(objectAddress(snapshot, customersId)).toEqual({
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
     ok: false,
     problems: [
       {
@@ -561,13 +262,19 @@ test("rejects a listed column that belongs to a different table", () => {
         objectId: columnId,
         reason: "listed-column-parent-mismatch",
       },
+      {
+        kind: "invalid-address",
+        objectId: columnId,
+        reason: "column-not-listed",
+      },
     ],
   });
 });
 
-test("rejects a table column-list entry that is not an own object", () => {
+test("validation rejects an unlisted column and a wrong position", () => {
   const tableId = objectId("table_customers");
-  const missingColumnId = objectId("column_email");
+  const listedId = objectId("column_email");
+  const unlistedId = objectId("column_name");
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
     objects: {
@@ -576,133 +283,49 @@ test("rejects a table column-list entry that is not an own object", () => {
         kind: "table",
         namespace: "public",
         name: "customers",
-        columnIds: [missingColumnId],
+        columnIds: [listedId],
       },
-    },
-  };
-
-  expect(objectAddress(snapshot, tableId)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "invalid-address",
-        objectId: missingColumnId,
-        reason: "listed-column-missing",
-      },
-    ],
-  });
-});
-
-test("reports a missing owning table", () => {
-  const columnId = objectId("column_email");
-  const parentId = objectId("table_customers");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [columnId]: {
-        id: columnId,
+      [listedId]: {
+        id: listedId,
         kind: "column",
         namespace: "public",
-        parentId,
+        parentId: tableId,
         name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 0,
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, columnId)).toEqual({
-    ok: false,
-    problems: [{ kind: "missing-object", objectId: parentId }],
-  });
-});
-
-test("reports an invalid address when owner and child namespaces differ", () => {
-  const columnId = objectId("column_email");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [objectId("table_customers")]: {
-        id: objectId("table_customers"),
-        kind: "table",
-        namespace: "accounts",
-        name: "customers",
-        columnIds: [columnId],
-      },
-      [columnId]: {
-        id: columnId,
-        kind: "column",
-        namespace: "public",
-        parentId: objectId("table_customers"),
-        name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 0,
-      },
-    },
-  };
-
-  expect(objectAddress(snapshot, columnId)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "invalid-address",
-        objectId: columnId,
-        reason: "namespace-mismatch",
-      },
-    ],
-  });
-});
-
-test("reports an invalid address when the direct owner is not a table", () => {
-  const requestedId = objectId("column_email_alias");
-  const snapshot: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [objectId("table_customers")]: {
-        id: objectId("table_customers"),
-        kind: "table",
-        namespace: "public",
-        name: "customers",
-        columnIds: [],
-      },
-      [objectId("column_email")]: {
-        id: objectId("column_email"),
-        kind: "column",
-        namespace: "public",
-        parentId: objectId("table_customers"),
-        name: "email",
-        dataType: "text",
-        nullable: false,
-        position: 0,
-      },
-      [requestedId]: {
-        id: requestedId,
-        kind: "column",
-        namespace: "public",
-        parentId: objectId("column_email"),
-        name: "email_alias",
         dataType: "text",
         nullable: false,
         position: 1,
       },
+      [unlistedId]: {
+        id: unlistedId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "name",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
     },
   };
 
-  expect(objectAddress(snapshot, requestedId)).toEqual({
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
     ok: false,
     problems: [
       {
         kind: "invalid-address",
-        objectId: requestedId,
-        reason: "direct-owner-not-table",
+        objectId: listedId,
+        reason: "column-position-mismatch",
+      },
+      {
+        kind: "invalid-address",
+        objectId: unlistedId,
+        reason: "column-not-listed",
       },
     ],
   });
 });
 
-test("reports an ownership cycle instead of walking forever", () => {
+test("validation reports non-table ownership and cycles without throwing", () => {
   const firstId = objectId("column_first");
   const secondId = objectId("column_second");
   const snapshot: SchemaSnapshot = {
@@ -731,20 +354,169 @@ test("reports an ownership cycle instead of walking forever", () => {
     },
   };
 
-  expect(objectAddress(snapshot, firstId)).toEqual({
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
     ok: false,
     problems: [
       {
         kind: "invalid-address",
         objectId: firstId,
+        reason: "direct-owner-not-table",
+      },
+      {
+        kind: "invalid-address",
+        objectId: firstId,
+        reason: "ownership-cycle",
+      },
+      {
+        kind: "invalid-address",
+        objectId: secondId,
+        reason: "direct-owner-not-table",
+      },
+      {
+        kind: "invalid-address",
+        objectId: secondId,
         reason: "ownership-cycle",
       },
     ],
   });
 });
 
-test("exports readonly schema and semantic result collections", () => {
+test("validation rejects a registry key that differs from object identity", () => {
+  const registryId = objectId("table_customers");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [registryId]: {
+        id: objectId("table_accounts"),
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: registryId,
+        reason: "registry-key-mismatch",
+      },
+    ],
+  });
+});
+
+test("validation reports a missing ownership parent", () => {
+  const columnId = objectId("column_email");
+  const parentId = objectId("table_customers");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [columnId]: {
+        id: columnId,
+        kind: "column",
+        namespace: "public",
+        parentId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [{ kind: "missing-object", objectId: parentId }],
+  });
+});
+
+test("validation rejects a duplicate table column entry", () => {
   const tableId = objectId("table_customers");
+  const columnId = objectId("column_email");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [columnId, columnId],
+      },
+      [columnId]: {
+        id: columnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: tableId,
+        reason: "duplicate-table-column",
+      },
+      {
+        kind: "invalid-address",
+        objectId: columnId,
+        reason: "column-position-mismatch",
+      },
+    ],
+  });
+});
+
+test("validation rejects a column whose position differs from its list index", () => {
+  const tableId = objectId("table_customers");
+  const columnId = objectId("column_email");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [columnId],
+      },
+      [columnId]: {
+        id: columnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 1,
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: columnId,
+        reason: "column-position-mismatch",
+      },
+    ],
+  });
+});
+
+test("validation rejects a column absent from its owner list", () => {
+  const tableId = objectId("table_customers");
+  const columnId = objectId("column_email");
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
     objects: {
@@ -755,10 +527,209 @@ test("exports readonly schema and semantic result collections", () => {
         name: "customers",
         columnIds: [],
       },
+      [columnId]: {
+        id: columnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
     },
   };
-  const result = objectAddress(snapshot, tableId);
 
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: columnId,
+        reason: "column-not-listed",
+      },
+    ],
+  });
+});
+
+test("validation rejects an owned object whose direct parent is not a table", () => {
+  const tableId = objectId("table_customers");
+  const indexId = objectId("index_customers_email");
+  const columnId = objectId("column_email");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [],
+      },
+      [indexId]: {
+        id: indexId,
+        kind: "index",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_email_idx",
+        columnIds: [],
+        unique: false,
+      },
+      [columnId]: {
+        id: columnId,
+        kind: "column",
+        namespace: "public",
+        parentId: indexId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: columnId,
+        reason: "direct-owner-not-table",
+      },
+    ],
+  });
+});
+
+const tableId = objectId("table_customers");
+
+const ownedObjects = [
+  {
+    id: objectId("column_email"),
+    kind: "column",
+    namespace: "public",
+    parentId: tableId,
+    name: "email",
+    dataType: "text",
+    nullable: false,
+    position: 0,
+  },
+  {
+    id: objectId("primary_key_customers"),
+    kind: "primary-key",
+    namespace: "public",
+    parentId: tableId,
+    name: "customers_pkey",
+    columnIds: [],
+  },
+  {
+    id: objectId("unique_customers_email"),
+    kind: "unique-constraint",
+    namespace: "public",
+    parentId: tableId,
+    name: "customers_email_key",
+    columnIds: [objectId("column_email")],
+  },
+  {
+    id: objectId("foreign_key_customers_account"),
+    kind: "foreign-key",
+    namespace: "public",
+    parentId: tableId,
+    name: "customers_account_fkey",
+    columnIds: [objectId("column_account_id")],
+    referencedTableId: objectId("table_accounts"),
+    referencedColumnIds: [objectId("column_account_pk")],
+  },
+  {
+    id: objectId("index_customers_email"),
+    kind: "index",
+    namespace: "public",
+    parentId: tableId,
+    name: "customers_email_idx",
+    columnIds: [objectId("column_email")],
+    unique: false,
+  },
+] as const satisfies readonly Exclude<DatabaseObject, TableObject>[];
+
+test.each(ownedObjects)("derives a $kind address through its table", (owned) => {
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: owned.kind === "column" ? [owned.id] : [],
+      },
+      [owned.id]: owned,
+    },
+  };
+
+  expect(objectAddress(mustValidate(snapshot), owned.id)).toEqual({
+    ok: true,
+    value: ["public", "customers", owned.name],
+  });
+});
+
+test("derives a table address from a validated snapshot", () => {
+  const snapshot = mustValidate({
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [],
+      },
+    },
+  });
+
+  expect(objectAddress(snapshot, tableId)).toEqual({
+    ok: true,
+    value: ["public", "customers"],
+  });
+});
+
+test("address reports a requested ID absent from a validated snapshot", () => {
+  const snapshot = mustValidate({ formatVersion: 1, objects: {} });
+  const missingId = objectId("missing_object");
+
+  expect(objectAddress(snapshot, missingId)).toEqual({
+    ok: false,
+    problems: [{ kind: "missing-object", objectId: missingId }],
+  });
+});
+
+test("address treats inherited prototype IDs as missing", () => {
+  const snapshot = mustValidate({ formatVersion: 1, objects: {} });
+  const inheritedId = objectId("toString");
+
+  expect(objectAddress(snapshot, inheritedId)).toEqual({
+    ok: false,
+    problems: [{ kind: "missing-object", objectId: inheritedId }],
+  });
+});
+
+test.each([
+  ["objectId", objectId],
+  ["revisionId", revisionId],
+  ["branchId", branchId],
+  ["projectId", projectId],
+  ["proposalId", proposalId],
+  ["conflictId", conflictId],
+])("%s rejects a whitespace-only value", (_name, factory) => {
+  expect(() => factory(" \t\n ")).toThrow("ID must not be empty");
+});
+
+test("exports an opaque validated snapshot and readonly collections", () => {
+  expectTypeOf<ReturnType<typeof validateSchemaSnapshot>>().toEqualTypeOf<
+    SemanticResult<ValidatedSchemaSnapshot>
+  >();
+  expectTypeOf<Parameters<typeof objectAddress>[0]>().toEqualTypeOf<
+    ValidatedSchemaSnapshot
+  >();
+  expectTypeOf<SchemaSnapshot>().not.toMatchTypeOf<ValidatedSchemaSnapshot>();
   expectTypeOf<SchemaSnapshot["objects"]>().toEqualTypeOf<
     Readonly<Record<ObjectId, DatabaseObject>>
   >();
@@ -774,6 +745,4 @@ test("exports readonly schema and semantic result collections", () => {
   expectTypeOf<ReturnType<typeof objectAddress>>().toEqualTypeOf<
     SemanticResult<readonly string[]>
   >();
-
-  expect(result).toEqual({ ok: true, value: ["public", "customers"] });
 });
