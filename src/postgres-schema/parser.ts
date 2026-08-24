@@ -16,6 +16,17 @@ export type ParsedPostgresDocument = ParseResult17;
 
 let parser: PgParser<17> | undefined;
 
+function firstNulPosition(sql: string): number | undefined {
+  let position = 0;
+  for (const character of sql) {
+    if (character === "\0") {
+      return position;
+    }
+    position += 1;
+  }
+  return undefined;
+}
+
 function postgres17Parser(): PgParser<17> {
   parser ??= new PgParser({ version: 17 });
   return parser;
@@ -27,8 +38,8 @@ export async function parsePostgresSql(
   | { readonly ok: true; readonly value: ParsedPostgresDocument }
   | { readonly ok: false; readonly problem: SqlSyntaxProblem }
 > {
-  const nulPosition = sql.indexOf("\0");
-  if (nulPosition !== -1) {
+  const nulPosition = firstNulPosition(sql);
+  if (nulPosition !== undefined) {
     return {
       ok: false,
       problem: {

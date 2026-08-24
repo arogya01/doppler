@@ -383,18 +383,39 @@ test.each([
   expect(calls).toBe(0);
 });
 
-test.each([
-  "CREATE TABLE child (parent_id integer, CONSTRAINT child_parent_fkey FOREIGN KEY (parent_id) REFERENCES missing (id));",
-  "CREATE TABLE parent (id integer); CREATE TABLE child (parent_id integer, CONSTRAINT child_parent_fkey FOREIGN KEY (parent_id) REFERENCES parent (missing_id));",
-])("turns unresolved references into validation problems without throwing", async (sql) => {
+test("turns a missing referenced table into a validation problem without throwing", async () => {
   const result = await postgresSchema.importSql({
-    sql,
+    sql: "CREATE TABLE child (parent_id integer, CONSTRAINT child_parent_fkey FOREIGN KEY (parent_id) REFERENCES missing (id));",
     nextId: fixedIdSource(),
   });
 
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.problems[0]?.kind).toBe("invalid-imported-schema");
+});
+
+test("reports the precise invalid reference for a missing target column", async () => {
+  const result = await postgresSchema.importSql({
+    sql: "CREATE TABLE parent (id integer); CREATE TABLE child (parent_id integer, CONSTRAINT child_parent_fkey FOREIGN KEY (parent_id) REFERENCES parent (missing_id));",
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          {
+            kind: "invalid-reference",
+            objectId: "object-5",
+            referencedId:
+              'unresolved:column:["public","parent","missing_id"]',
+          },
+        ],
+      },
+    ],
+  });
 });
 
 test("returns the same snapshot for repeated input and fixed IDs", async () => {
@@ -679,6 +700,7 @@ test("clips generated index names to 63 UTF-8 bytes while preserving labels", as
 test.each([
   { sql: "\0CREATE TABLE t (a integer);", position: 0 },
   { sql: "CREATE TABLE t\0 (a integer);", position: 14 },
+  { sql: "😀\0CREATE TABLE t (a integer);", position: 1 },
 ])("rejects an embedded NUL at position $position before parsing", async ({ sql, position }) => {
   let calls = 0;
   const result = await postgresSchema.importSql({
@@ -900,3 +922,40 @@ test.each([
 
   expect(result.ok).toBe(true);
 });
+
+test.each([
+  {
+    label: "unique constraint",
+    sql: `
+      CREATE TABLE parent (a integer, b integer, UNIQUE (a, b));
+      CREATE TABLE child (x integer, y integer, FOREIGN KEY (x, y) REFERENCES parent (b, a));
+    `,
+    foreignKeyId: "object-8",
+    referencedColumnIds: ["object-3", "object-2"],
+  },
+  {
+    label: "forward unique index",
+    sql: `
+      CREATE TABLE parent (a integer, b integer);
+      CREATE TABLE child (x integer, y integer, FOREIGN KEY (x, y) REFERENCES parent (b, a));
+      CREATE UNIQUE INDEX parent_ab_idx ON parent (a, b);
+    `,
+    foreignKeyId: "object-7",
+    referencedColumnIds: ["object-3", "object-2"],
+  },
+])(
+  "accepts a reversed composite $label target and preserves the declared reference order",
+  async ({ sql, foreignKeyId, referencedColumnIds }) => {
+    const result = await postgresSchema.importSql({
+      sql,
+      nextId: fixedIdSource(),
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.snapshot.objects[objectId(foreignKeyId)]).toMatchObject({
+      kind: "foreign-key",
+      referencedColumnIds: referencedColumnIds.map(objectId),
+    });
+  },
+);

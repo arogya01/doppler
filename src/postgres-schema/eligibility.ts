@@ -767,10 +767,17 @@ function choosePostgresName(
   }
 }
 
-function sameNames(left: readonly string[], right: readonly string[]): boolean {
+function sameNameSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+
+  const leftNames = new Set(left);
+  const rightNames = new Set(right);
   return (
-    left.length === right.length &&
-    left.every((name, index) => name === right[index])
+    leftNames.size === left.length &&
+    rightNames.size === right.length &&
+    left.every((name) => rightNames.has(name))
   );
 }
 
@@ -946,14 +953,21 @@ function applyPostgresNamingPolicy(
       }
 
       referencedColumnNames.set(constraint, targetColumns);
+      const targetTableColumnNames = new Set(
+        targetTable.columns.map((column) => column.name),
+      );
+      if (!targetColumns.every((name) => targetTableColumnNames.has(name))) {
+        continue;
+      }
+
       const constraintMatches = targetTable.constraints.some(
         (candidate) =>
           (candidate.kind === "primary-key" ||
             candidate.kind === "unique-constraint") &&
-          sameNames(candidate.columnNames, targetColumns),
+          sameNameSet(candidate.columnNames, targetColumns),
       );
       const indexMatches = (uniqueIndexesByTable.get(targetKey) ?? []).some(
-        (index) => sameNames(index.columnNames, targetColumns),
+        (index) => sameNameSet(index.columnNames, targetColumns),
       );
       if (!constraintMatches && !indexMatches) {
         invariants.push({
