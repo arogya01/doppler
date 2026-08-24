@@ -1,4 +1,8 @@
-import { ParseError, PgParser } from "@supabase/pg-parser";
+import {
+  ParseError,
+  PgParser,
+  type ParseResult,
+} from "@supabase/pg-parser";
 
 export interface SqlSyntaxProblem {
   readonly kind: "sql-syntax";
@@ -6,7 +10,9 @@ export interface SqlSyntaxProblem {
   readonly position: number;
 }
 
-export type ParsedPostgresDocument = unknown;
+type ParseResult17 = ParseResult<17>;
+
+export type ParsedPostgresDocument = ParseResult17;
 
 let parser: PgParser<17> | undefined;
 
@@ -21,6 +27,18 @@ export async function parsePostgresSql(
   | { readonly ok: true; readonly value: ParsedPostgresDocument }
   | { readonly ok: false; readonly problem: SqlSyntaxProblem }
 > {
+  const nulPosition = sql.indexOf("\0");
+  if (nulPosition !== -1) {
+    return {
+      ok: false,
+      problem: {
+        kind: "sql-syntax",
+        message: "SQL contains an embedded NUL byte",
+        position: nulPosition,
+      },
+    };
+  }
+
   try {
     const result = await postgres17Parser().parse(sql);
 

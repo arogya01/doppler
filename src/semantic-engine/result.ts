@@ -40,6 +40,18 @@ export interface DuplicateObjectIdentityProblem {
   readonly objectId: ObjectId;
 }
 
+export type InvalidSchemaInvariantRule =
+  | "relation-name-collision"
+  | "constraint-name-collision"
+  | "multiple-primary-keys"
+  | "foreign-key-target-not-unique";
+
+export interface InvalidSchemaInvariantProblem {
+  readonly kind: "invalid-schema-invariant";
+  readonly rule: InvalidSchemaInvariantRule;
+  readonly objectIds: readonly ObjectId[];
+}
+
 export type InvalidSchemaOperationReason =
   | "handler-not-applicable"
   | "wrong-target-kind"
@@ -56,6 +68,7 @@ export type SemanticProblem =
   | InvalidAddressProblem
   | InvalidReferenceProblem
   | DuplicateObjectIdentityProblem
+  | InvalidSchemaInvariantProblem
   | InvalidSchemaOperationProblem;
 
 export type SemanticResult<T> =

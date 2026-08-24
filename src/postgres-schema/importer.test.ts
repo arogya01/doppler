@@ -550,14 +550,9 @@ test("reports an omitted foreign-key target when the table has no primary key", 
         kind: "invalid-imported-schema",
         problems: [
           {
-            kind: "invalid-address",
-            objectId: "object-3",
-            reason: "empty-referenced-column-list",
-          },
-          {
-            kind: "invalid-address",
-            objectId: "object-3",
-            reason: "foreign-key-column-count-mismatch",
+            kind: "invalid-schema-invariant",
+            rule: "foreign-key-target-not-unique",
+            objectIds: ["object-3", "object-4"],
           },
         ],
       },
@@ -579,9 +574,26 @@ test("reports an omitted foreign-key target when the table has ambiguous primary
     nextId: fixedIdSource(),
   });
 
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.problems[0]?.kind).toBe("invalid-imported-schema");
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          {
+            kind: "invalid-schema-invariant",
+            rule: "multiple-primary-keys",
+            objectIds: ["object-4", "object-7", "object-8"],
+          },
+          {
+            kind: "invalid-schema-invariant",
+            rule: "foreign-key-target-not-unique",
+            objectIds: ["object-3", "object-4"],
+          },
+        ],
+      },
+    ],
+  });
 });
 
 test("derives deterministic names for colliding unnamed indexes", async () => {
@@ -603,7 +615,7 @@ test("derives deterministic names for colliding unnamed indexes", async () => {
   ).toEqual(["t_a_idx", "t_a_idx1"]);
 });
 
-test("reserves explicit index names before deriving unnamed index names", async () => {
+test("reports a later explicit index collision with an earlier generated name", async () => {
   const result = await postgresSchema.importSql({
     sql: `
       CREATE TABLE t (a integer);
@@ -613,13 +625,21 @@ test("reserves explicit index names before deriving unnamed index names", async 
     nextId: fixedIdSource(),
   });
 
-  expect(result.ok).toBe(true);
-  if (!result.ok) return;
-  expect(
-    Object.values(result.value.snapshot.objects)
-      .filter((object) => object.kind === "index")
-      .map((index) => index.name),
-  ).toEqual(["t_a_idx1", "t_a_idx"]);
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          {
+            kind: "invalid-schema-invariant",
+            rule: "relation-name-collision",
+            objectIds: ["object-3", "object-4"],
+          },
+        ],
+      },
+    ],
+  });
 });
 
 test("clips generated index names to 63 UTF-8 bytes while preserving labels", async () => {
@@ -654,4 +674,229 @@ test("clips generated index names to 63 UTF-8 bytes while preserving labels", as
     true,
   );
   expect(names.every((name) => !name.includes("�"))).toBe(true);
+});
+
+test.each([
+  { sql: "\0CREATE TABLE t (a integer);", position: 0 },
+  { sql: "CREATE TABLE t\0 (a integer);", position: 14 },
+])("rejects an embedded NUL at position $position before parsing", async ({ sql, position }) => {
+  let calls = 0;
+  const result = await postgresSchema.importSql({
+    sql,
+    nextId: () => objectId(`object-${++calls}`),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "sql-syntax",
+        message: "SQL contains an embedded NUL byte",
+        position,
+      },
+    ],
+  });
+  expect(calls).toBe(0);
+});
+
+test("rejects repeated supplied object identities before registry assembly", async () => {
+  const result = await postgresSchema.importSql({
+    sql: "CREATE TABLE t (a integer);",
+    nextId: () => objectId("repeated"),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          { kind: "duplicate-object-identity", objectId: "repeated" },
+        ],
+      },
+    ],
+  });
+});
+
+test("safely imports prototype-sensitive supplied identities", async () => {
+  const ids = [objectId("__proto__"), objectId("constructor")];
+  const result = await postgresSchema.importSql({
+    sql: "CREATE TABLE t (a integer);",
+    nextId: () => ids.shift()!,
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(Object.getPrototypeOf(result.value.snapshot.objects)).toBeNull();
+  expect(Object.keys(result.value.snapshot.objects)).toEqual([
+    "__proto__",
+    "constructor",
+  ]);
+  expect(result.value.snapshot.objects[objectId("__proto__")]).toMatchObject({
+    kind: "table",
+    columnIds: ["constructor"],
+  });
+});
+
+test("uses one ordered allocator for generated constraint names", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE parent (id integer PRIMARY KEY);
+      CREATE TABLE child (
+        id integer PRIMARY KEY,
+        code integer UNIQUE,
+        parent_id integer,
+        UNIQUE (code),
+        FOREIGN KEY (parent_id) REFERENCES parent,
+        FOREIGN KEY (parent_id) REFERENCES parent
+      );
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(
+    Object.values(result.value.snapshot.objects)
+      .filter(
+        (object) =>
+          object.kind === "primary-key" ||
+          object.kind === "unique-constraint" ||
+          object.kind === "foreign-key",
+      )
+      .map((constraint) => constraint.name),
+  ).toEqual([
+    "parent_pkey",
+    "child_pkey",
+    "child_code_key",
+    "child_code_key1",
+    "child_parent_id_fkey",
+    "child_parent_id_fkey1",
+  ]);
+});
+
+test("clips every generated constraint kind to PostgreSQL's UTF-8 limit", async () => {
+  const tableName = "表".repeat(15);
+  const columnName = "😀".repeat(15);
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE parent (id integer PRIMARY KEY);
+      CREATE TABLE "${tableName}" (
+        "${columnName}" integer PRIMARY KEY,
+        "${columnName}u" integer UNIQUE,
+        "${columnName}f" integer REFERENCES parent
+      );
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const names = Object.values(result.value.snapshot.objects)
+    .filter(
+      (object) =>
+        object.kind === "primary-key" ||
+        object.kind === "unique-constraint" ||
+        object.kind === "foreign-key",
+    )
+    .map((constraint) => constraint.name);
+  expect(names.slice(1).map((name) => name.match(/_(pkey|key|fkey)$/)?.[1])).toEqual([
+    "pkey",
+    "key",
+    "fkey",
+  ]);
+  expect(names.every((name) => new TextEncoder().encode(name).length <= 63)).toBe(
+    true,
+  );
+});
+
+test("reports explicit constraint-name collisions with a schema invariant", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE parent (id integer PRIMARY KEY);
+      CREATE TABLE child (
+        code integer,
+        parent_id integer,
+        CONSTRAINT duplicate UNIQUE (code),
+        CONSTRAINT duplicate FOREIGN KEY (parent_id) REFERENCES parent
+      );
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          {
+            kind: "invalid-schema-invariant",
+            rule: "constraint-name-collision",
+            objectIds: ["object-7", "object-8"],
+          },
+        ],
+      },
+    ],
+  });
+});
+
+test("reports an explicit foreign key whose target tuple is not unique", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE parent (id integer);
+      CREATE TABLE child (parent_id integer REFERENCES parent (id));
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          {
+            kind: "invalid-schema-invariant",
+            rule: "foreign-key-target-not-unique",
+            objectIds: ["object-5", "object-1"],
+          },
+        ],
+      },
+    ],
+  });
+});
+
+test.each([
+  {
+    label: "composite unique constraint",
+    sql: `
+      CREATE TABLE parent (a integer, b integer, UNIQUE (a, b));
+      CREATE TABLE child (a integer, b integer, FOREIGN KEY (a, b) REFERENCES parent (a, b));
+    `,
+  },
+  {
+    label: "forward unique index",
+    sql: `
+      CREATE TABLE parent (id integer);
+      CREATE TABLE child (parent_id integer REFERENCES parent (id));
+      CREATE UNIQUE INDEX parent_id_idx ON parent (id);
+    `,
+  },
+  {
+    label: "self reference",
+    sql: `
+      CREATE TABLE node (
+        id integer UNIQUE,
+        parent_id integer REFERENCES node (id)
+      );
+    `,
+  },
+])("accepts foreign keys targeting a $label", async ({ sql }) => {
+  const result = await postgresSchema.importSql({
+    sql,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
 });

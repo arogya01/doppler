@@ -2,6 +2,7 @@ import {
   objectId,
   validateSchemaSnapshot,
   type DatabaseObject,
+  type InvalidSchemaInvariantProblem,
   type ObjectId,
   type SchemaSnapshot,
   type SemanticProblem,
@@ -13,6 +14,7 @@ import {
   type NormalizedColumn,
   type NormalizedConstraint,
   type NormalizedIndex,
+  type NormalizedSchemaObject,
   type NormalizedTable,
   type UnsupportedConstructProblem,
 } from "./eligibility";
@@ -59,20 +61,6 @@ function foreignKeyTableKey(constraint: NormalizedForeignKey): string {
   );
 }
 
-function referencedColumnNames(
-  constraint: NormalizedForeignKey,
-  tableDefinitions: ReadonlyMap<string, NormalizedTable>,
-): readonly string[] {
-  if (constraint.referencedColumnNames.length > 0) {
-    return constraint.referencedColumnNames;
-  }
-
-  const primaryKeys = (
-    tableDefinitions.get(foreignKeyTableKey(constraint))?.constraints ?? []
-  ).filter((candidate) => candidate.kind === "primary-key");
-  return primaryKeys.length === 1 ? primaryKeys[0]!.columnNames : [];
-}
-
 function unresolvedId(
   kind: "table" | "column",
   key: string,
@@ -85,40 +73,63 @@ function unresolvedId(
   return candidate;
 }
 
-function assembleSnapshot(
+interface AllocatedSchemaIds {
+  readonly allocatedIds: ReadonlySet<ObjectId>;
+  readonly tableIds: ReadonlyMap<string, ObjectId>;
+  readonly columnIds: ReadonlyMap<string, ObjectId>;
+  readonly tableObjectIds: ReadonlyMap<NormalizedTable, ObjectId>;
+  readonly columnObjectIds: ReadonlyMap<NormalizedColumn, ObjectId>;
+  readonly constraintObjectIds: ReadonlyMap<NormalizedConstraint, ObjectId>;
+  readonly indexObjectIds: ReadonlyMap<NormalizedIndex, ObjectId>;
+}
+
+function allocateSchemaIds(
   schema: EligiblePostgresSchema,
   nextId: () => ObjectId,
-): SchemaSnapshot {
-  const objects: Record<ObjectId, DatabaseObject> = {};
+):
+  | { readonly ok: true; readonly value: AllocatedSchemaIds }
+  | {
+      readonly ok: false;
+      readonly problem: SemanticProblem;
+    } {
   const tableIds = new Map<string, ObjectId>();
-  const tableDefinitions = new Map<string, NormalizedTable>();
   const columnIds = new Map<string, ObjectId>();
   const tableObjectIds = new Map<NormalizedTable, ObjectId>();
   const columnObjectIds = new Map<NormalizedColumn, ObjectId>();
   const constraintObjectIds = new Map<NormalizedConstraint, ObjectId>();
   const indexObjectIds = new Map<NormalizedIndex, ObjectId>();
   const allocatedIds = new Set<ObjectId>();
-  const allocateId = (): ObjectId => {
+  const allocateId = ():
+    | { readonly ok: true; readonly value: ObjectId }
+    | { readonly ok: false; readonly problem: SemanticProblem } => {
     const id = nextId();
+    if (allocatedIds.has(id)) {
+      return {
+        ok: false,
+        problem: { kind: "duplicate-object-identity", objectId: id },
+      };
+    }
     allocatedIds.add(id);
-    return id;
+    return { ok: true, value: id };
   };
 
   for (const statement of schema.statements) {
     if (statement.kind === "index") {
-      indexObjectIds.set(statement, allocateId());
+      const allocated = allocateId();
+      if (!allocated.ok) return allocated;
+      indexObjectIds.set(statement, allocated.value);
       continue;
     }
 
-    const tableId = allocateId();
+    const allocatedTable = allocateId();
+    if (!allocatedTable.ok) return allocatedTable;
+    const tableId = allocatedTable.value;
     tableObjectIds.set(statement, tableId);
     tableIds.set(tableKey(statement.namespace, statement.name), tableId);
-    tableDefinitions.set(
-      tableKey(statement.namespace, statement.name),
-      statement,
-    );
     for (const column of statement.columns) {
-      const columnId = allocateId();
+      const allocatedColumn = allocateId();
+      if (!allocatedColumn.ok) return allocatedColumn;
+      const columnId = allocatedColumn.value;
       columnObjectIds.set(column, columnId);
       columnIds.set(
         columnKey(statement.namespace, statement.name, column.name),
@@ -126,9 +137,64 @@ function assembleSnapshot(
       );
     }
     for (const constraint of statement.constraints) {
-      constraintObjectIds.set(constraint, allocateId());
+      const allocatedConstraint = allocateId();
+      if (!allocatedConstraint.ok) return allocatedConstraint;
+      constraintObjectIds.set(constraint, allocatedConstraint.value);
     }
   }
+
+  return {
+    ok: true,
+    value: {
+      allocatedIds,
+      tableIds,
+      columnIds,
+      tableObjectIds,
+      columnObjectIds,
+      constraintObjectIds,
+      indexObjectIds,
+    },
+  };
+}
+
+function idForSchemaObject(
+  object: NormalizedSchemaObject,
+  ids: AllocatedSchemaIds,
+): ObjectId {
+  if (object.kind === "table") {
+    return ids.tableObjectIds.get(object)!;
+  }
+  if (object.kind === "index") {
+    return ids.indexObjectIds.get(object)!;
+  }
+  return ids.constraintObjectIds.get(object)!;
+}
+
+function schemaInvariantProblems(
+  schema: EligiblePostgresSchema,
+  ids: AllocatedSchemaIds,
+): readonly InvalidSchemaInvariantProblem[] {
+  return schema.invariants.map((invariant) => ({
+    kind: "invalid-schema-invariant",
+    rule: invariant.rule,
+    objectIds: invariant.objects.map((object) => idForSchemaObject(object, ids)),
+  }));
+}
+
+function assembleSnapshot(
+  schema: EligiblePostgresSchema,
+  ids: AllocatedSchemaIds,
+): SchemaSnapshot {
+  const objects = Object.create(null) as Record<ObjectId, DatabaseObject>;
+  const {
+    allocatedIds,
+    tableIds,
+    columnIds,
+    tableObjectIds,
+    columnObjectIds,
+    constraintObjectIds,
+    indexObjectIds,
+  } = ids;
 
   for (const statement of schema.statements) {
     if (statement.kind === "table") {
@@ -189,7 +255,7 @@ function assembleSnapshot(
                   ),
                 referencedColumnIds: referencedColumnNames(
                   constraint,
-                  tableDefinitions,
+                  schema,
                 ).map(
                   (name) =>
                     columnIds.get(
@@ -244,6 +310,16 @@ function assembleSnapshot(
   return { formatVersion: 1, objects };
 }
 
+function referencedColumnNames(
+  constraint: NormalizedForeignKey,
+  schema: EligiblePostgresSchema,
+): readonly string[] {
+  return (
+    schema.referencedColumnNames.get(constraint) ??
+    constraint.referencedColumnNames
+  );
+}
+
 export async function importSql(input: ImportSqlInput): Promise<ImportSqlResult> {
   const parsed = await parsePostgresSql(input.sql);
   if (!parsed.ok) {
@@ -255,8 +331,31 @@ export async function importSql(input: ImportSqlInput): Promise<ImportSqlResult>
     return { ok: false, problems: eligible.problems };
   }
 
+  const allocated = allocateSchemaIds(eligible.value, input.nextId);
+  if (!allocated.ok) {
+    return {
+      ok: false,
+      problems: [
+        { kind: "invalid-imported-schema", problems: [allocated.problem] },
+      ],
+    };
+  }
+
+  const invariantProblems = schemaInvariantProblems(
+    eligible.value,
+    allocated.value,
+  );
+  if (invariantProblems.length > 0) {
+    return {
+      ok: false,
+      problems: [
+        { kind: "invalid-imported-schema", problems: invariantProblems },
+      ],
+    };
+  }
+
   const validated = validateSchemaSnapshot(
-    assembleSnapshot(eligible.value, input.nextId),
+    assembleSnapshot(eligible.value, allocated.value),
   );
   return validated.ok
     ? { ok: true, value: { snapshot: validated.value } }

@@ -1,4 +1,7 @@
-import type { SupportedDataType } from "../semantic-engine";
+import type {
+  InvalidSchemaInvariantRule,
+  SupportedDataType,
+} from "../semantic-engine";
 import type { ParsedPostgresDocument } from "./parser";
 
 export interface UnsupportedConstructProblem {
@@ -47,6 +50,21 @@ export interface NormalizedIndex {
 
 export interface EligiblePostgresSchema {
   readonly statements: readonly (NormalizedTable | NormalizedIndex)[];
+  readonly invariants: readonly NormalizedSchemaInvariant[];
+  readonly referencedColumnNames: ReadonlyMap<
+    NormalizedConstraint,
+    readonly string[]
+  >;
+}
+
+export type NormalizedSchemaObject =
+  | NormalizedTable
+  | NormalizedConstraint
+  | NormalizedIndex;
+
+export interface NormalizedSchemaInvariant {
+  readonly rule: InvalidSchemaInvariantRule;
+  readonly objects: readonly NormalizedSchemaObject[];
 }
 
 type JsonObject = Record<string, unknown>;
@@ -332,7 +350,6 @@ function validateColumnOptions(
 
 function normalizeConstraint(
   value: JsonObject,
-  table: { readonly namespace: string; readonly name: string },
   implicitColumnName?: string,
 ): NormalizedConstraint | undefined {
   const contype = string(value.contype);
@@ -347,7 +364,7 @@ function normalizeConstraint(
   if (contype === "CONSTR_PRIMARY") {
     return {
       kind: "primary-key",
-      name: string(value.conname) || `${table.name}_pkey`,
+      name: string(value.conname),
       columnNames,
     };
   }
@@ -355,8 +372,7 @@ function normalizeConstraint(
   if (contype === "CONSTR_UNIQUE") {
     return {
       kind: "unique-constraint",
-      name:
-        string(value.conname) || `${table.name}_${columnNames.join("_")}_key`,
+      name: string(value.conname),
       columnNames,
     };
   }
@@ -372,8 +388,7 @@ function normalizeConstraint(
           : [];
     return {
       kind: "foreign-key",
-      name:
-        string(value.conname) || `${table.name}_${foreignColumns.join("_")}_fkey`,
+      name: string(value.conname),
       columnNames: foreignColumns,
       referencedNamespace: referencedTable.namespace,
       referencedTableName: referencedTable.name,
@@ -476,7 +491,7 @@ function normalizeCreateTable(
         } else {
           const constraintPath = `${elementPath}.ColumnDef.constraints[${constraintIndex}].Constraint`;
           const normalized = constraint
-            ? normalizeConstraint(constraint, table, string(column.colname))
+            ? normalizeConstraint(constraint, string(column.colname))
             : undefined;
           if (normalized && constraint) {
             validateConstraintOptions(constraint, constraintPath, problems);
@@ -503,7 +518,7 @@ function normalizeCreateTable(
 
     const constraint = wrapped(element, "Constraint");
     const normalized = constraint
-      ? normalizeConstraint(constraint, table)
+      ? normalizeConstraint(constraint)
       : undefined;
     if (normalized && constraint) {
       validateConstraintOptions(
@@ -711,71 +726,249 @@ function clipUtf8(value: string, byteLimit: number): string {
 
 function makePostgresObjectName(
   name1: string,
-  name2: string,
+  name2: string | undefined,
   label: string,
 ): string {
-  const separatorBytes = 2;
+  const separatorBytes = name2 === undefined ? 1 : 2;
   const availableBytes = maxPostgresIdentifierBytes - separatorBytes;
   let name1Bytes = utf8Length(name1);
-  let name2Bytes = utf8Length(name2);
+  let name2Bytes = name2 === undefined ? 0 : utf8Length(name2);
   const labelBytes = utf8Length(label);
 
   while (name1Bytes + name2Bytes + labelBytes > availableBytes) {
-    if (name1Bytes > name2Bytes) {
+    if (name2 === undefined || name1Bytes > name2Bytes) {
       name1Bytes -= 1;
     } else {
       name2Bytes -= 1;
     }
   }
 
-  return `${clipUtf8(name1, name1Bytes)}_${clipUtf8(name2, name2Bytes)}_${label}`;
+  const clippedName1 = clipUtf8(name1, name1Bytes);
+  return name2 === undefined
+    ? `${clippedName1}_${label}`
+    : `${clippedName1}_${clipUtf8(name2, name2Bytes)}_${label}`;
 }
 
-function assignUnnamedIndexNames(
+function choosePostgresName(
+  name1: string,
+  name2: string | undefined,
+  baseLabel: string,
+  available: (name: string) => boolean,
+): string {
+  let collision = 0;
+
+  while (true) {
+    const label = collision === 0 ? baseLabel : `${baseLabel}${collision}`;
+    const candidate = makePostgresObjectName(name1, name2, label);
+    if (available(candidate)) {
+      return candidate;
+    }
+    collision += 1;
+  }
+}
+
+function sameNames(left: readonly string[], right: readonly string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((name, index) => name === right[index])
+  );
+}
+
+function applyPostgresNamingPolicy(
   statements: readonly (NormalizedTable | NormalizedIndex)[],
-): readonly (NormalizedTable | NormalizedIndex)[] {
-  const occupiedNames = new Set<string>();
+): EligiblePostgresSchema {
+  const relationNames = new Map<string, NormalizedSchemaObject>();
+  const invariants: NormalizedSchemaInvariant[] = [];
+  const namedStatements: (NormalizedTable | NormalizedIndex)[] = [];
+
+  const registerRelationName = (
+    namespace: string,
+    name: string,
+    subject: NormalizedSchemaObject,
+  ): void => {
+    const key = schemaNameKey(namespace, name);
+    const existing = relationNames.get(key);
+    if (existing) {
+      invariants.push({
+        rule: "relation-name-collision",
+        objects: [existing, subject],
+      });
+      return;
+    }
+    relationNames.set(key, subject);
+  };
 
   for (const statement of statements) {
     if (statement.kind === "index") {
-      if (statement.name !== "") {
-        occupiedNames.add(schemaNameKey(statement.namespace, statement.name));
-      }
+      const name =
+        statement.name !== ""
+          ? statement.name
+          : choosePostgresName(
+              statement.tableName,
+              statement.columnNames.join("_"),
+              "idx",
+              (candidate) =>
+                !relationNames.has(
+                  schemaNameKey(statement.namespace, candidate),
+                ),
+            );
+      const namedIndex = { ...statement, name };
+      registerRelationName(statement.namespace, name, namedIndex);
+      namedStatements.push(namedIndex);
       continue;
     }
 
-    occupiedNames.add(schemaNameKey(statement.namespace, statement.name));
+    const namedConstraints: NormalizedConstraint[] = [];
+    const namedTable: NormalizedTable = {
+      ...statement,
+      constraints: namedConstraints,
+    };
+    const tableConstraintNames = new Map<string, NormalizedConstraint>();
+    registerRelationName(statement.namespace, statement.name, namedTable);
+
     for (const constraint of statement.constraints) {
-      if (
+      const hasBackingIndex =
         constraint.kind === "primary-key" ||
-        constraint.kind === "unique-constraint"
-      ) {
-        occupiedNames.add(
-          schemaNameKey(statement.namespace, constraint.name),
+        constraint.kind === "unique-constraint";
+      const label =
+        constraint.kind === "primary-key"
+          ? "pkey"
+          : constraint.kind === "unique-constraint"
+            ? "key"
+            : "fkey";
+      const name2 =
+        constraint.kind === "primary-key"
+          ? undefined
+          : constraint.columnNames.join("_");
+      const name =
+        constraint.name !== ""
+          ? constraint.name
+          : choosePostgresName(
+              statement.name,
+              name2,
+              label,
+              (candidate) =>
+                !tableConstraintNames.has(candidate) &&
+                (!hasBackingIndex ||
+                  !relationNames.has(
+                    schemaNameKey(statement.namespace, candidate),
+                  )),
+            );
+      const namedConstraint = { ...constraint, name };
+      const existingConstraint = tableConstraintNames.get(name);
+      if (existingConstraint) {
+        invariants.push({
+          rule: "constraint-name-collision",
+          objects: [existingConstraint, namedConstraint],
+        });
+      } else {
+        tableConstraintNames.set(name, namedConstraint);
+      }
+      if (hasBackingIndex) {
+        registerRelationName(
+          statement.namespace,
+          name,
+          namedConstraint,
         );
+      }
+      namedConstraints.push(namedConstraint);
+    }
+    namedStatements.push(namedTable);
+  }
+
+  const tables = namedStatements.filter(
+    (statement): statement is NormalizedTable => statement.kind === "table",
+  );
+  const tablesByName = new Map<string, NormalizedTable>();
+  for (const table of tables) {
+    const key = schemaNameKey(table.namespace, table.name);
+    if (!tablesByName.has(key)) {
+      tablesByName.set(key, table);
+    }
+    const primaryKeys = table.constraints.filter(
+      (constraint) => constraint.kind === "primary-key",
+    );
+    if (primaryKeys.length > 1) {
+      invariants.push({
+        rule: "multiple-primary-keys",
+        objects: [table, ...primaryKeys],
+      });
+    }
+  }
+
+  const uniqueIndexesByTable = new Map<string, NormalizedIndex[]>();
+  for (const statement of namedStatements) {
+    if (statement.kind !== "index" || !statement.unique) {
+      continue;
+    }
+    const key = schemaNameKey(statement.namespace, statement.tableName);
+    const indexes = uniqueIndexesByTable.get(key) ?? [];
+    indexes.push(statement);
+    uniqueIndexesByTable.set(key, indexes);
+  }
+
+  const referencedColumnNames = new Map<
+    NormalizedConstraint,
+    readonly string[]
+  >();
+  for (const table of tables) {
+    for (const constraint of table.constraints) {
+      if (constraint.kind !== "foreign-key") {
+        continue;
+      }
+      const targetKey = schemaNameKey(
+        constraint.referencedNamespace,
+        constraint.referencedTableName,
+      );
+      const targetTable = tablesByName.get(targetKey);
+      if (!targetTable) {
+        referencedColumnNames.set(
+          constraint,
+          constraint.referencedColumnNames,
+        );
+        continue;
+      }
+
+      let targetColumns = constraint.referencedColumnNames;
+      if (targetColumns.length === 0) {
+        const primaryKeys = targetTable.constraints.filter(
+          (candidate) => candidate.kind === "primary-key",
+        );
+        if (primaryKeys.length !== 1) {
+          invariants.push({
+            rule: "foreign-key-target-not-unique",
+            objects: [constraint, targetTable],
+          });
+          referencedColumnNames.set(constraint, []);
+          continue;
+        }
+        targetColumns = primaryKeys[0]!.columnNames;
+      }
+
+      referencedColumnNames.set(constraint, targetColumns);
+      const constraintMatches = targetTable.constraints.some(
+        (candidate) =>
+          (candidate.kind === "primary-key" ||
+            candidate.kind === "unique-constraint") &&
+          sameNames(candidate.columnNames, targetColumns),
+      );
+      const indexMatches = (uniqueIndexesByTable.get(targetKey) ?? []).some(
+        (index) => sameNames(index.columnNames, targetColumns),
+      );
+      if (!constraintMatches && !indexMatches) {
+        invariants.push({
+          rule: "foreign-key-target-not-unique",
+          objects: [constraint, targetTable],
+        });
       }
     }
   }
 
-  return statements.map((statement) => {
-    if (statement.kind !== "index" || statement.name !== "") {
-      return statement;
-    }
-
-    const columnNames = statement.columnNames.join("_");
-    let collision = 0;
-    let name = makePostgresObjectName(statement.tableName, columnNames, "idx");
-    while (occupiedNames.has(schemaNameKey(statement.namespace, name))) {
-      collision += 1;
-      name = makePostgresObjectName(
-        statement.tableName,
-        columnNames,
-        `idx${collision}`,
-      );
-    }
-    occupiedNames.add(schemaNameKey(statement.namespace, name));
-    return { ...statement, name };
-  });
+  return {
+    statements: namedStatements,
+    invariants,
+    referencedColumnNames,
+  };
 }
 
 export function evaluatePostgresEligibility(
@@ -818,6 +1011,6 @@ export function evaluatePostgresEligibility(
     ? { ok: false, problems }
     : {
         ok: true,
-        value: { statements: assignUnnamedIndexNames(statements) },
+        value: applyPostgresNamingPolicy(statements),
       };
 }

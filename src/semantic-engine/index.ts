@@ -33,6 +33,8 @@ export {
   type InvalidReferenceProblem,
   type InvalidSchemaOperationProblem,
   type InvalidSchemaOperationReason,
+  type InvalidSchemaInvariantProblem,
+  type InvalidSchemaInvariantRule,
   type MissingObjectProblem,
   type SemanticProblem,
   type SemanticResult,
