@@ -1184,6 +1184,88 @@ function uniqueChanges(
   );
 }
 
+class IndexUnionFind {
+  readonly #parents: Int32Array;
+  readonly #ranks: Uint8Array;
+
+  constructor(size: number) {
+    this.#parents = Int32Array.from({ length: size }, (_, index) => index);
+    this.#ranks = new Uint8Array(size);
+  }
+
+  find(index: number): number {
+    let root = index;
+    while (this.#parents[root] !== root) root = this.#parents[root]!;
+    while (this.#parents[index] !== index) {
+      const parent = this.#parents[index]!;
+      this.#parents[index] = root;
+      index = parent;
+    }
+    return root;
+  }
+
+  union(left: number, right: number): void {
+    let leftRoot = this.find(left);
+    let rightRoot = this.find(right);
+    if (leftRoot === rightRoot) return;
+    if (this.#ranks[leftRoot]! < this.#ranks[rightRoot]!) {
+      [leftRoot, rightRoot] = [rightRoot, leftRoot];
+    }
+    this.#parents[rightRoot] = leftRoot;
+    if (this.#ranks[leftRoot] === this.#ranks[rightRoot]) {
+      this.#ranks[leftRoot]! += 1;
+    }
+  }
+}
+
+class IndexMinHeap {
+  readonly #values: number[] = [];
+
+  constructor(
+    private readonly compare: (left: number, right: number) => number,
+  ) {}
+
+  get size(): number {
+    return this.#values.length;
+  }
+
+  push(value: number): void {
+    let index = this.#values.push(value) - 1;
+    while (index > 0) {
+      const parentIndex = Math.floor((index - 1) / 2);
+      const parent = this.#values[parentIndex]!;
+      if (this.compare(parent, value) <= 0) break;
+      this.#values[index] = parent;
+      index = parentIndex;
+    }
+    this.#values[index] = value;
+  }
+
+  pop(): number | undefined {
+    const first = this.#values[0];
+    const last = this.#values.pop();
+    if (first === undefined || last === undefined || this.#values.length === 0) {
+      return first;
+    }
+    let index = 0;
+    while (true) {
+      const leftIndex = index * 2 + 1;
+      if (leftIndex >= this.#values.length) break;
+      const rightIndex = leftIndex + 1;
+      const smallerIndex =
+        rightIndex < this.#values.length &&
+        this.compare(this.#values[rightIndex]!, this.#values[leftIndex]!) < 0
+          ? rightIndex
+          : leftIndex;
+      if (this.compare(last, this.#values[smallerIndex]!) <= 0) break;
+      this.#values[index] = this.#values[smallerIndex]!;
+      index = smallerIndex;
+    }
+    this.#values[index] = last;
+    return first;
+  }
+}
+
 function orderedAutomaticMembers(
   members: readonly MergeDecision[],
 ): readonly MergeDecision[] {
@@ -1194,26 +1276,78 @@ function orderedAutomaticMembers(
         proofKey(right.rule.code, right.objectIds),
       )
   );
-  const remaining = [...members].sort(fallbackOrder);
+  const primaryIds = members.map(
+    (member) => member.primaryObjectId ?? member.objectIds[0]!,
+  );
+  const affectedSets = members.map(
+    ({ affectedIds }) => new Set(affectedIds),
+  );
+  const membersByAffectedId = new Map<ObjectId, number[]>();
+  for (let index = 0; index < members.length; index += 1) {
+    for (const affectedId of members[index]!.affectedIds) {
+      const affectedMembers = membersByAffectedId.get(affectedId) ?? [];
+      affectedMembers.push(index);
+      membersByAffectedId.set(affectedId, affectedMembers);
+    }
+  }
+  const outgoing = Array.from({ length: members.length }, () => [] as number[]);
+  const dependencyCounts = new Int32Array(members.length);
+  for (
+    let candidateIndex = 0;
+    candidateIndex < members.length;
+    candidateIndex += 1
+  ) {
+    const affectingPeers =
+      membersByAffectedId.get(primaryIds[candidateIndex]!) ?? [];
+    for (const peerIndex of affectingPeers) {
+      if (
+        peerIndex === candidateIndex ||
+        affectedSets[candidateIndex]!.has(primaryIds[peerIndex]!)
+      ) {
+        continue;
+      }
+      outgoing[peerIndex]!.push(candidateIndex);
+      dependencyCounts[candidateIndex]! += 1;
+    }
+  }
+
+  const compareIndices = (left: number, right: number) =>
+    fallbackOrder(members[left]!, members[right]!);
+  const ready = new IndexMinHeap(compareIndices);
+  for (let index = 0; index < members.length; index += 1) {
+    if (dependencyCounts[index] === 0) ready.push(index);
+  }
+  const fallbackIndices = Array.from(
+    { length: members.length },
+    (_, index) => index,
+  ).sort(compareIndices);
+  const processed = new Uint8Array(members.length);
   const ordered: MergeDecision[] = [];
-  while (remaining.length > 0) {
-    const ready = remaining.filter((candidate) => {
-      const candidatePrimary =
-        candidate.primaryObjectId ?? candidate.objectIds[0]!;
-      return !remaining.some((peer) => {
-        if (peer === candidate) return false;
-        const peerPrimary = peer.primaryObjectId ?? peer.objectIds[0]!;
-        return (
-          peer.affectedIds.includes(candidatePrimary) &&
-          !candidate.affectedIds.includes(peerPrimary)
-        );
-      });
-    });
-    const next = [...(ready.length > 0 ? ready : remaining)].sort(
-      fallbackOrder,
-    )[0]!;
-    ordered.push(next);
-    remaining.splice(remaining.indexOf(next), 1);
+  let fallbackCursor = 0;
+  while (ordered.length < members.length) {
+    let nextIndex = ready.pop();
+    if (nextIndex === undefined) {
+      while (
+        fallbackCursor < fallbackIndices.length &&
+        processed[fallbackIndices[fallbackCursor]!] === 1
+      ) {
+        fallbackCursor += 1;
+      }
+      nextIndex = fallbackIndices[fallbackCursor];
+      fallbackCursor += 1;
+    }
+    if (nextIndex === undefined || processed[nextIndex] === 1) continue;
+    processed[nextIndex] = 1;
+    ordered.push(members[nextIndex]!);
+    for (const dependentIndex of outgoing[nextIndex]!) {
+      dependencyCounts[dependentIndex]! -= 1;
+      if (
+        dependencyCounts[dependentIndex] === 0 &&
+        processed[dependentIndex] === 0
+      ) {
+        ready.push(dependentIndex);
+      }
+    }
   }
   return ordered;
 }
@@ -1221,7 +1355,6 @@ function orderedAutomaticMembers(
 function planDecisionComponents(
   candidates: readonly MergeDecision[],
 ): readonly MergeDecision[] {
-  const visited = new Set<MergeDecision>();
   const components: MergeDecision[] = [];
   const orderedCandidates = [...candidates].sort((left, right) =>
     compareText(
@@ -1233,25 +1366,28 @@ function planDecisionComponents(
     ),
   );
 
-  for (const candidate of orderedCandidates) {
-    if (visited.has(candidate)) continue;
-    const pending = [candidate];
-    const members: MergeDecision[] = [];
-    visited.add(candidate);
-    while (pending.length > 0) {
-      const current = pending.shift()!;
-      members.push(current);
-      for (const peer of orderedCandidates) {
-        if (
-          visited.has(peer) ||
-          !intersects(current.affectedIds, peer.affectedIds)
-        ) {
-          continue;
-        }
-        visited.add(peer);
-        pending.push(peer);
+  const unionFind = new IndexUnionFind(orderedCandidates.length);
+  const firstCandidateByAffectedId = new Map<ObjectId, number>();
+  for (let index = 0; index < orderedCandidates.length; index += 1) {
+    for (const affectedId of orderedCandidates[index]!.affectedIds) {
+      const firstIndex = firstCandidateByAffectedId.get(affectedId);
+      if (firstIndex === undefined) {
+        firstCandidateByAffectedId.set(affectedId, index);
+      } else {
+        unionFind.union(firstIndex, index);
       }
     }
+  }
+  const memberIndicesByRoot = new Map<number, number[]>();
+  for (let index = 0; index < orderedCandidates.length; index += 1) {
+    const root = unionFind.find(index);
+    const memberIndices = memberIndicesByRoot.get(root) ?? [];
+    memberIndices.push(index);
+    memberIndicesByRoot.set(root, memberIndices);
+  }
+
+  for (const memberIndices of memberIndicesByRoot.values()) {
+    const members = memberIndices.map((index) => orderedCandidates[index]!);
     if (members.length === 1) {
       components.push(members[0]!);
       continue;

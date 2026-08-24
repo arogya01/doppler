@@ -327,6 +327,78 @@ describe("proof-based three-way merge", () => {
     );
   });
 
+  test("plans a thousand overlapping automatic index edits without quadratic component scans", () => {
+    const addedColumn = objectId("column_scale_added");
+    const scaleObjects: Record<ObjectId, SchemaSnapshot["objects"][ObjectId]> = {
+      ...base.objects,
+    };
+    const indexIds: ObjectId[] = [];
+    for (let index = 0; index < 1_000; index += 1) {
+      const id = objectId(`index_scale_${String(index).padStart(4, "0")}`);
+      indexIds.push(id);
+      scaleObjects[id] = {
+        id,
+        kind: "index",
+        namespace: "public",
+        name: `customers_scale_${index}_idx`,
+        parentId: tableCustomers,
+        columnIds: [columnEmail],
+        unique: false,
+      };
+    }
+    const scaleBase: SchemaSnapshot = { formatVersion: 1, objects: scaleObjects };
+    const leftObjects = { ...scaleObjects };
+    leftObjects[tableCustomers] = {
+      ...(scaleObjects[tableCustomers] as TableObject),
+      columnIds: [columnEmail, addedColumn],
+    };
+    leftObjects[addedColumn] = {
+      id: addedColumn,
+      kind: "column",
+      namespace: "public",
+      name: "scale_added",
+      parentId: tableCustomers,
+      dataType: "text",
+      nullable: false,
+      position: 1,
+    };
+    const rightObjects = { ...scaleObjects };
+    for (const id of indexIds) {
+      leftObjects[id] = {
+        ...(scaleObjects[id] as IndexObject),
+        columnIds: [columnEmail, addedColumn],
+      };
+      rightObjects[id] = {
+        ...(scaleObjects[id] as IndexObject),
+        unique: true,
+      };
+    }
+
+    const startedAt = performance.now();
+    const result = createSemanticEngine(objectKindRegistry).analyzeMerge({
+      base: scaleBase,
+      left: { formatVersion: 1, objects: leftObjects },
+      right: { formatVersion: 1, objects: rightObjects },
+      resolutions: [],
+    });
+    const elapsedMs = performance.now() - startedAt;
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.conflicts).toEqual([]);
+    expect(result.value.proofs).toHaveLength(1);
+    expect(result.value.proposedSnapshot.objects[tableCustomers]).toMatchObject({
+      columnIds: [columnEmail, addedColumn],
+    });
+    for (const id of indexIds) {
+      expect(result.value.proposedSnapshot.objects[id]).toMatchObject({
+        columnIds: [columnEmail, addedColumn],
+        unique: true,
+      });
+    }
+    expect(elapsedMs).toBeLessThan(1_000);
+  }, 15_000);
+
   test("delegates existing-object property merging to its registered handler", () => {
     let calls = 0;
     const registry = {
