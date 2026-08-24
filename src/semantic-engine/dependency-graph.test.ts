@@ -284,7 +284,7 @@ function tableOnlySnapshot(
   };
 }
 
-test("chooses code-unit-stable neighbors for equal-length reference paths", () => {
+test("chooses address-stable neighbors for equal-length dependency paths", () => {
   const start = objectId("table_start");
   const beta = objectId("table_z_beta");
   const gamma = objectId("table_a_gamma");
@@ -313,7 +313,12 @@ test("chooses code-unit-stable neighbors for equal-length reference paths", () =
   if (result.ok) {
     expect(result.value.shortestReferencePath(start, target)).toEqual([
       start,
-      gamma,
+      beta,
+      target,
+    ]);
+    expect(result.value.shortestDependencyPath(start, target)).toEqual([
+      start,
+      beta,
       target,
     ]);
   }
@@ -574,4 +579,43 @@ test("treats prototype-like object identities as ordinary own keys", () => {
       value: [prototypeId],
     });
   }
+});
+
+test("reports a 5,000-object reference cycle without overflowing the stack", () => {
+  const size = 5_100;
+  const ids = Array.from({ length: size }, (_, index) =>
+    objectId(`table_cycle_${index.toString().padStart(4, "0")}`),
+  );
+  const snapshot = tableOnlySnapshot(
+    ids.map((id, index) => [id, `cycle_${index.toString().padStart(4, "0")}`]),
+  );
+  const nextById = new Map(
+    ids.map((id, index) => [id, ids[(index + 1) % ids.length]!] as const),
+  );
+  const registry = {
+    ...objectKindRegistry,
+    table: {
+      ...objectKindRegistry.table,
+      ownedIds: () => [],
+      referencedIds: (table) => [nextById.get(table.id)!],
+    },
+  } satisfies ObjectKindRegistry;
+  const result = buildDependencyGraph(snapshot, registry);
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+
+  const creation = result.value.creationOrder();
+  expect(creation.ok).toBe(false);
+  if (!creation.ok) {
+    expect(creation.problems).toHaveLength(1);
+    expect(creation.problems[0]).toMatchObject({ kind: "dependency-cycle" });
+    if (creation.problems[0]?.kind === "dependency-cycle") {
+      expect(creation.problems[0].objectIds).toHaveLength(size);
+      expect(creation.problems[0].objectIds[0]).toBe(ids[0]);
+      expect(creation.problems[0].objectIds.at(-1)).toBe(ids.at(-1));
+    }
+  }
+
+  expect(result.value.removalOrder()).toEqual(creation);
 });

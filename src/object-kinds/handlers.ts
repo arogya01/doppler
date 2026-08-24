@@ -4,6 +4,7 @@ import type {
   SemanticPropertyName,
   SemanticPropertyValues,
 } from "../semantic-engine/compare";
+import { isSupportedObjectRecord } from "../semantic-engine/model";
 import type {
   ColumnObject,
   DatabaseObject,
@@ -115,10 +116,7 @@ function validateTableColumnList(
       problems.push(
         invalidAddress(columnId, "listed-column-parent-mismatch"),
       );
-    } else if (
-      table.columnIds.indexOf(columnId) !== position &&
-      listedObject.position !== position
-    ) {
+    } else if (listedObject.position !== position) {
       problems.push(invalidAddress(columnId, "column-position-mismatch"));
     }
   }
@@ -210,7 +208,9 @@ function directOwnedIds(
   return Object.values(snapshot.objects)
     .filter(
       (object): object is Exclude<DatabaseObject, TableObject> =>
-        object.kind !== "table" && object.parentId === ownerId,
+        isSupportedObjectRecord(object) &&
+        object.kind !== "table" &&
+        object.parentId === ownerId,
     )
     .map((object) => object.id)
     .sort();

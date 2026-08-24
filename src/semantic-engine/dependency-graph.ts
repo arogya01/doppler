@@ -83,56 +83,68 @@ function dependencyCycleIds(
   objectIds: readonly ObjectId[],
   compareObjects: (left: ObjectId, right: ObjectId) => number,
 ): readonly ObjectId[] {
-  let nextIndex = 0;
-  const indices = new Map<ObjectId, number>();
-  const lowLinks = new Map<ObjectId, number>();
-  const stack: ObjectId[] = [];
-  const onStack = new Set<ObjectId>();
+  const visited = new Set<ObjectId>();
+  const finishingOrder: ObjectId[] = [];
+  const reverseEdges = new Map<ObjectId, ObjectId[]>();
   const cycleIds = new Set<ObjectId>();
 
-  const visit = (objectId: ObjectId): void => {
-    const index = nextIndex;
-    nextIndex += 1;
-    indices.set(objectId, index);
-    lowLinks.set(objectId, index);
-    stack.push(objectId);
-    onStack.add(objectId);
+  for (const objectId of objectIds) reverseEdges.set(objectId, []);
+  for (const [objectId, dependencies] of edges) {
+    for (const dependencyId of dependencies) {
+      reverseEdges.get(dependencyId)!.push(objectId);
+    }
+  }
+  for (const dependents of reverseEdges.values()) {
+    dependents.sort(compareObjects);
+  }
 
-    for (const dependencyId of edges.get(objectId) ?? []) {
-      if (!indices.has(dependencyId)) {
-        visit(dependencyId);
-        lowLinks.set(
-          objectId,
-          Math.min(lowLinks.get(objectId)!, lowLinks.get(dependencyId)!),
-        );
-      } else if (onStack.has(dependencyId)) {
-        lowLinks.set(
-          objectId,
-          Math.min(lowLinks.get(objectId)!, indices.get(dependencyId)!),
-        );
+  for (const startId of objectIds) {
+    if (visited.has(startId)) continue;
+    visited.add(startId);
+    const stack: { objectId: ObjectId; nextIndex: number }[] = [
+      { objectId: startId, nextIndex: 0 },
+    ];
+
+    while (stack.length > 0) {
+      const frame = stack.at(-1)!;
+      const dependencies = edges.get(frame.objectId) ?? [];
+      const dependencyId = dependencies[frame.nextIndex];
+      if (dependencyId !== undefined) {
+        frame.nextIndex += 1;
+        if (!visited.has(dependencyId)) {
+          visited.add(dependencyId);
+          stack.push({ objectId: dependencyId, nextIndex: 0 });
+        }
+      } else {
+        finishingOrder.push(frame.objectId);
+        stack.pop();
+      }
+    }
+  }
+
+  const assigned = new Set<ObjectId>();
+  for (const startId of finishingOrder.reverse()) {
+    if (assigned.has(startId)) continue;
+    const component: ObjectId[] = [];
+    const pending = [startId];
+    assigned.add(startId);
+
+    while (pending.length > 0) {
+      const objectId = pending.pop()!;
+      component.push(objectId);
+      for (const dependentId of reverseEdges.get(objectId) ?? []) {
+        if (assigned.has(dependentId)) continue;
+        assigned.add(dependentId);
+        pending.push(dependentId);
       }
     }
 
-    if (lowLinks.get(objectId) !== indices.get(objectId)) return;
-
-    const component: ObjectId[] = [];
-    let member: ObjectId;
-    do {
-      member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-    } while (member !== objectId);
-
     if (
       component.length > 1 ||
-      (edges.get(objectId) ?? []).includes(objectId)
+      (edges.get(startId) ?? []).includes(startId)
     ) {
       for (const cycleId of component) cycleIds.add(cycleId);
     }
-  };
-
-  for (const objectId of objectIds) {
-    if (!indices.has(objectId)) visit(objectId);
   }
 
   return [...cycleIds].sort(compareObjects);
@@ -157,7 +169,7 @@ export function buildDependencyGraph(
     const object = snapshot.objects[objectId]!;
     const handler = handlerFor(registry, object);
     const references = [...new Set(handler.referencedIds(object))].sort(
-      compareCodeUnits,
+      compareObjects,
     );
     const owned = [...new Set(handler.ownedIds(object, snapshot))].sort(
       compareObjects,

@@ -99,6 +99,18 @@ export function isSupportedObjectKind(
   );
 }
 
+function isRecordLike(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isSupportedObjectRecord(
+  value: unknown,
+): value is DatabaseObject {
+  return isRecordLike(value) && isSupportedObjectKind(value.kind);
+}
+
 export interface SchemaSnapshot {
   readonly formatVersion: 1;
   readonly objects: Readonly<Record<ObjectId, DatabaseObject>>;
@@ -153,7 +165,7 @@ function ownershipHasCycle(
     visited.add(ownerId);
     const owner = ownObject(snapshot, ownerId);
 
-    if (!owner) {
+    if (!isSupportedObjectRecord(owner)) {
       return false;
     }
 
@@ -174,7 +186,7 @@ function objectAddressParts(
 
   const owner = ownObject(snapshot, ownerId);
 
-  return owner && objectOwnerId(owner) === undefined
+  return isSupportedObjectRecord(owner) && objectOwnerId(owner) === undefined
     ? [owner.namespace, owner.name, object.name]
     : undefined;
 }
@@ -219,12 +231,6 @@ export interface StructuralValidation {
   readonly addressProblems: readonly SemanticProblem[];
 }
 
-function isRecordLike(
-  value: unknown,
-): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function inspectSchemaSnapshotStructure(
   snapshot: SchemaSnapshot,
 ): StructuralValidation {
@@ -262,6 +268,10 @@ export function inspectSchemaSnapshotStructure(
 
     if (!owner) {
       problems.push(missingObjectProblem(ownerId));
+    } else if (!isSupportedObjectRecord(owner)) {
+      problems.push(
+        invalidAddressProblem(object.id, "direct-owner-not-table"),
+      );
     } else {
       if (objectOwnerId(owner) !== undefined) {
         problems.push(

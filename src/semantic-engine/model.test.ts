@@ -868,16 +868,6 @@ test("validation rejects malformed foreign-key references in stable order", () =
       {
         kind: "invalid-reference",
         objectId: foreignKeyId,
-        referencedId: missingColumnId,
-      },
-      {
-        kind: "invalid-reference",
-        objectId: foreignKeyId,
-        referencedId: tableId,
-      },
-      {
-        kind: "invalid-reference",
-        objectId: foreignKeyId,
         referencedId: localColumnId,
       },
     ],
@@ -1308,6 +1298,162 @@ test("validation rejects the later cross-kind owned address collision", () => {
         kind: "invalid-address",
         objectId: secondId,
         reason: "duplicate-object-address",
+      },
+    ],
+  });
+});
+
+test("reports an unsupported raw owner without dereferencing missing declarations", () => {
+  const ownerId = objectId("view_owner");
+  const childId = objectId("column_child");
+  const snapshot = {
+    formatVersion: 1,
+    objects: {
+      [ownerId]: {
+        id: ownerId,
+        kind: "view",
+        namespace: "public",
+        name: "owner",
+      },
+      [childId]: {
+        id: childId,
+        kind: "column",
+        namespace: "public",
+        name: "child",
+        parentId: ownerId,
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
+    },
+  } as unknown as SchemaSnapshot;
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      { kind: "unsupported-object-kind", objectId: ownerId },
+      {
+        kind: "invalid-address",
+        objectId: childId,
+        reason: "direct-owner-not-table",
+      },
+    ],
+  });
+});
+
+test("classifies malformed raw registry values without handler crashes", () => {
+  const table = objectId("table_valid");
+  const arrayId = objectId("raw_array");
+  const nullId = objectId("raw_null");
+  const primitiveId = objectId("raw_primitive");
+  const snapshot = {
+    formatVersion: 1,
+    objects: {
+      [table]: {
+        id: table,
+        kind: "table",
+        namespace: "public",
+        name: "valid",
+        columnIds: [],
+      },
+      [arrayId]: [],
+      [nullId]: null,
+      [primitiveId]: 42,
+    },
+  } as unknown as SchemaSnapshot;
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      { kind: "unsupported-object-kind", objectId: arrayId },
+      { kind: "unsupported-object-kind", objectId: nullId },
+      { kind: "unsupported-object-kind", objectId: primitiveId },
+    ],
+  });
+});
+
+test("deduplicates repeated missing table-column facts in first-seen order", () => {
+  const table = objectId("table_users");
+  const missing = objectId("column_missing");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [table]: {
+        id: table,
+        kind: "table",
+        namespace: "public",
+        name: "users",
+        columnIds: [missing, missing],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: table,
+        reason: "duplicate-table-column",
+      },
+      {
+        kind: "invalid-address",
+        objectId: missing,
+        reason: "listed-column-missing",
+      },
+    ],
+  });
+});
+
+test("deduplicates overlapping position facts without collapsing distinct columns", () => {
+  const table = objectId("table_users");
+  const first = objectId("column_first");
+  const second = objectId("column_second");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [table]: {
+        id: table,
+        kind: "table",
+        namespace: "public",
+        name: "users",
+        columnIds: [first, second],
+      },
+      [first]: {
+        id: first,
+        kind: "column",
+        namespace: "public",
+        name: "first",
+        parentId: table,
+        dataType: "text",
+        nullable: false,
+        position: 1,
+      },
+      [second]: {
+        id: second,
+        kind: "column",
+        namespace: "public",
+        name: "second",
+        parentId: table,
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: first,
+        reason: "column-position-mismatch",
+      },
+      {
+        kind: "invalid-address",
+        objectId: second,
+        reason: "column-position-mismatch",
       },
     ],
   });

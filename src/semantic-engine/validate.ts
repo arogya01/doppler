@@ -26,6 +26,18 @@ function dependencyValidationRank(object: DatabaseObject): number {
   return objectOwnerId(object) === undefined ? 0 : 1;
 }
 
+function deduplicateProblems(
+  problems: readonly SemanticProblem[],
+): readonly SemanticProblem[] {
+  const seen = new Set<string>();
+  return problems.filter((problem) => {
+    const key = JSON.stringify(problem, Object.keys(problem).sort());
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function validateSchemaSnapshotWithRegistry(
   snapshot: SchemaSnapshot,
   registry: ObjectKindRegistry,
@@ -131,8 +143,8 @@ export function validateSchemaSnapshotWithRegistry(
     const owner = ownObject(snapshot, ownerId);
     if (!owner || objectOwnerId(owner) !== undefined) continue;
 
-    const declaredOwnedIds = declaredOwnership.get(owner.id)!;
-    if (!declaredOwnedIds.has(object.id)) {
+    const declaredOwnedIds = declaredOwnership.get(owner.id);
+    if (declaredOwnedIds && !declaredOwnedIds.has(object.id)) {
       problems.push({
         kind: "invalid-dependency-declaration",
         objectId: owner.id,
@@ -145,8 +157,9 @@ export function validateSchemaSnapshotWithRegistry(
 
   problems.push(...structural.addressProblems);
 
-  return problems.length > 0
-    ? { ok: false, problems }
+  const uniqueProblems = deduplicateProblems(problems);
+  return uniqueProblems.length > 0
+    ? { ok: false, problems: uniqueProblems }
     : { ok: true, value: snapshot as ValidatedSchemaSnapshot };
 }
 
