@@ -34,3 +34,10 @@ export {
   type SemanticProblem,
   type SemanticResult,
 } from "./result";
+export {
+  createSemanticEngine,
+  type AppliedOperation,
+  type ApplyOperationInput,
+  type SchemaOperation,
+  type SemanticEngine,
+} from "./operations";

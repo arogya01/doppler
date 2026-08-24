@@ -21,6 +21,7 @@ export type InvalidAddressReason =
   | "empty-referenced-column-list"
   | "duplicate-referenced-column-reference"
   | "foreign-key-column-count-mismatch"
+  | "duplicate-object-identity"
   | "duplicate-object-address";
 
 export interface InvalidAddressProblem {
