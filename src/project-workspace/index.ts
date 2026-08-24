@@ -13,6 +13,7 @@ export {
   type ProjectDocumentV1,
   type ProjectFormatProblem,
   type ProposalKeyMismatchProblem,
+  type ProposalBaseMismatchProblem,
   type StoredMergeProposalV1,
   type UnsupportedVersionProblem,
 } from "./project-document";

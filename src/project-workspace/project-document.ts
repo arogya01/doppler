@@ -1,11 +1,11 @@
 import { z } from "zod";
 import {
+  analyzeHistory,
   branchId,
   objectId,
   projectId,
   proposalId,
   revisionId,
-  validateHistory,
   validateSchemaSnapshot,
   type Branch,
   type BranchId,
@@ -124,6 +124,13 @@ export interface MergeProposalFinalizationMismatchProblem {
   readonly finalizedRevisionId: RevisionId | null;
 }
 
+export interface ProposalBaseMismatchProblem {
+  readonly kind: "proposal-base-mismatch";
+  readonly proposalId: ProposalId;
+  readonly baseRevisionId: RevisionId;
+  readonly actualBaseRevisionId: RevisionId;
+}
+
 export type ProjectFormatProblem =
   | UnsupportedVersionProblem
   | InvalidProjectDocumentProblem
@@ -135,6 +142,7 @@ export type ProjectFormatProblem =
   | MergeProposalPinsMismatchProblem
   | InvalidFinalizedRevisionProblem
   | MergeProposalFinalizationMismatchProblem
+  | ProposalBaseMismatchProblem
   | HistoryProblem;
 
 export type ProjectDocumentResult =
@@ -496,44 +504,99 @@ function explicitUndefinedProblems(
 ): readonly InvalidProjectDocumentProblem[] {
   const problems: InvalidProjectDocumentProblem[] = [];
 
-  function visit(value: unknown, path: readonly (string | number)[]): void {
-    if (Array.isArray(value)) {
-      for (let index = 0; index < value.length; index += 1) {
-        if (
-          !Object.prototype.hasOwnProperty.call(value, index) ||
-          value[index] === undefined
-        ) {
-          problems.push({
-            kind: "invalid-project-document",
-            path: [...path, index],
-            reason: "Explicit undefined is not valid JSON",
-          });
-        } else {
-          visit(value[index], [...path, index]);
-        }
+  interface PathNode {
+    readonly parent: PathNode | undefined;
+    readonly part: string | number;
+  }
+  type Frame =
+    | {
+        readonly kind: "enter";
+        readonly value: unknown;
+        readonly path: PathNode | undefined;
+        readonly invalidUndefined: boolean;
       }
-      return;
+    | { readonly kind: "exit"; readonly value: object };
+
+  function materializePath(path: PathNode | undefined): (string | number)[] {
+    const result: (string | number)[] = [];
+    for (let node = path; node; node = node.parent) {
+      result.push(node.part);
+    }
+    result.reverse();
+    return result;
+  }
+
+  const active = new WeakSet<object>();
+  const stack: Frame[] = [
+    {
+      kind: "enter",
+      value: candidate,
+      path: undefined,
+      invalidUndefined: false,
+    },
+  ];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.kind === "exit") {
+      active.delete(frame.value);
+      continue;
     }
 
+    if (frame.invalidUndefined) {
+      problems.push({
+        kind: "invalid-project-document",
+        path: materializePath(frame.path),
+        reason: "Explicit undefined is not valid JSON",
+      });
+      continue;
+    }
+
+    const value = frame.value;
     if (value === null || typeof value !== "object") {
-      return;
+      continue;
+    }
+
+    if (active.has(value)) {
+      problems.push({
+        kind: "invalid-project-document",
+        path: materializePath(frame.path),
+        reason: "Cyclic value is not valid JSON",
+      });
+      continue;
+    }
+
+    active.add(value);
+    stack.push({ kind: "exit", value });
+
+    if (Array.isArray(value)) {
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        const present = Object.prototype.hasOwnProperty.call(value, index);
+        const child = present ? value[index] : undefined;
+        stack.push({
+          kind: "enter",
+          value: child,
+          path: { parent: frame.path, part: index },
+          invalidUndefined: !present || child === undefined,
+        });
+      }
+      continue;
     }
 
     const record = value as Readonly<Record<string, unknown>>;
-    for (const key of Object.keys(record).sort(compareCodeUnits)) {
-      if (record[key] === undefined) {
-        problems.push({
-          kind: "invalid-project-document",
-          path: [...path, key],
-          reason: "Explicit undefined is not valid JSON",
-        });
-      } else {
-        visit(record[key], [...path, key]);
-      }
+    const keys = Object.keys(record).sort(compareCodeUnits);
+    for (let index = keys.length - 1; index >= 0; index -= 1) {
+      const key = keys[index]!;
+      const child = record[key];
+      stack.push({
+        kind: "enter",
+        value: child,
+        path: { parent: frame.path, part: key },
+        invalidUndefined: child === undefined,
+      });
     }
   }
 
-  visit(candidate, []);
   return problems;
 }
 
@@ -658,9 +721,12 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
     return { ok: false, problems: snapshotProblems };
   }
 
-  const history = validateHistory(document.revisions, document.branches);
-  if (!history.ok) {
-    return history;
+  const historyAnalysis = analyzeHistory(
+    document.revisions,
+    document.branches,
+  );
+  if (!historyAnalysis.ok) {
+    return historyAnalysis;
   }
 
   const proposalProblems: ProjectFormatProblem[] = [];
@@ -691,6 +757,27 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
           proposalId: proposal.id,
           field,
           revisionId: pinnedRevisionId,
+        });
+      }
+    }
+
+    if (
+      ownValue(document.revisions, proposal.baseRevisionId) &&
+      ownValue(document.revisions, proposal.leftRevisionId) &&
+      ownValue(document.revisions, proposal.rightRevisionId)
+    ) {
+      const mergeBase = historyAnalysis.value.findMergeBase(
+        proposal.leftRevisionId,
+        proposal.rightRevisionId,
+      );
+      if (!mergeBase.ok) {
+        proposalProblems.push(...mergeBase.problems);
+      } else if (mergeBase.value !== proposal.baseRevisionId) {
+        proposalProblems.push({
+          kind: "proposal-base-mismatch",
+          proposalId: proposal.id,
+          baseRevisionId: proposal.baseRevisionId,
+          actualBaseRevisionId: mergeBase.value,
         });
       }
     }

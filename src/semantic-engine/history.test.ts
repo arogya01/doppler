@@ -652,6 +652,41 @@ test("history validation rejects revision cycles deterministically", () => {
   });
 });
 
+test("cycle diagnostics exclude acyclic revisions blocked by a cycle", () => {
+  const a = operationRevision("a", revisionId("b"), snapshot);
+  const b = operationRevision("b", revisionId("a"), snapshotWithTable("table_b"));
+  const c = operationRevision("c", a.id, snapshotWithTable("table_c"));
+
+  expect(validateHistory(revisions(c, b, a), {})).toEqual({
+    ok: false,
+    problems: [
+      { kind: "revision-cycle", revisionIds: [revisionId("a"), revisionId("b")] },
+    ],
+  });
+});
+
+test("cycle diagnostics report multiple components and self-loops separately", () => {
+  const a = operationRevision("a", revisionId("b"), snapshot);
+  const b = operationRevision("b", revisionId("a"), snapshotWithTable("table_b"));
+  const x = operationRevision("x", revisionId("y"), snapshot);
+  const y = operationRevision("y", revisionId("x"), snapshotWithTable("table_y"));
+  const self = operationRevision("self", revisionId("self"), snapshot);
+
+  expect(validateHistory(revisions(y, self, b, x, a), {})).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "empty-operation-revision",
+        revisionId: self.id,
+        parentRevisionId: self.id,
+      },
+      { kind: "revision-cycle", revisionIds: [revisionId("a"), revisionId("b")] },
+      { kind: "revision-cycle", revisionIds: [revisionId("self")] },
+      { kind: "revision-cycle", revisionIds: [revisionId("x"), revisionId("y")] },
+    ],
+  });
+});
+
 test("history validation rejects a branch whose head is missing", () => {
   const id = branchId("main");
   const missingHead = revisionId("missing");
@@ -842,6 +877,28 @@ test(
 );
 
 test(
+  "extracts an exact 20,000-revision cycle without recursive overflow",
+  () => {
+    const history = linearHistory(20_000);
+    const registry = history.revisions as Record<RevisionId, SchemaRevision>;
+    const firstId = history.ids[0]!;
+    const lastId = history.ids[19_999]!;
+    registry[firstId] = operationRevision(firstId, lastId, snapshot);
+
+    expect(validateHistory(registry, {})).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "revision-cycle",
+          revisionIds: history.ids,
+        },
+      ],
+    });
+  },
+  15_000,
+);
+
+test(
   "finds the nearest ancestor when thousands of ancestors are common",
   () => {
     const history = linearHistory(5_000);
@@ -854,4 +911,39 @@ test(
     ).toEqual({ ok: true, value: history.ids[4_000] });
   },
   10_000,
+);
+
+test(
+  "validates thousands of shallow sibling merges with one reusable analysis",
+  () => {
+    const registry = Object.create(null) as Record<RevisionId, SchemaRevision>;
+    const root = revision("merge_rich_root", []);
+    registry[root.id] = root;
+
+    for (let index = 0; index < 3_000; index += 1) {
+      const suffix = index.toString().padStart(4, "0");
+      const left = operationRevision(
+        `merge_rich_left_${suffix}`,
+        root.id,
+        snapshotWithTable(`left_table_${suffix}`),
+      );
+      const right = operationRevision(
+        `merge_rich_right_${suffix}`,
+        root.id,
+        snapshotWithTable(`right_table_${suffix}`),
+      );
+      const merge = mergeRevision(
+        `merge_rich_merge_${suffix}`,
+        left.id,
+        right.id,
+        root.id,
+      );
+      registry[left.id] = left;
+      registry[right.id] = right;
+      registry[merge.id] = merge;
+    }
+
+    expect(validateHistory(registry, {}).ok).toBe(true);
+  },
+  15_000,
 );

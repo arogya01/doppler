@@ -176,6 +176,14 @@ export interface ValidatedHistory {
   readonly branches: Readonly<Record<BranchId, Branch>>;
 }
 
+export interface ValidatedHistoryAnalysis {
+  readonly history: ValidatedHistory;
+  findMergeBase(
+    leftRevisionId: RevisionId,
+    rightRevisionId: RevisionId,
+  ): HistoryResult<RevisionId>;
+}
+
 function ownRevision(
   revisions: Readonly<Record<RevisionId, SchemaRevision>>,
   id: RevisionId,
@@ -254,6 +262,111 @@ function ancestorIds(
 interface StructuralHistoryValidation {
   readonly problems: readonly HistoryProblem[];
   readonly topologicalOrder: readonly RevisionId[];
+}
+
+function compareIdLists(
+  left: readonly RevisionId[],
+  right: readonly RevisionId[],
+): number {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const compared = compareCodeUnits(left[index]!, right[index]!);
+    if (compared !== 0) {
+      return compared;
+    }
+  }
+  return left.length - right.length;
+}
+
+function cyclicComponents(
+  revisions: Readonly<Record<RevisionId, SchemaRevision>>,
+  residueIds: readonly RevisionId[],
+  childIdsByParentId: ReadonlyMap<RevisionId, readonly RevisionId[]>,
+): readonly (readonly RevisionId[])[] {
+  const residue = new Set(residueIds);
+  const visited = new Set<RevisionId>();
+  const finishingOrder: RevisionId[] = [];
+
+  for (const startId of residueIds) {
+    if (visited.has(startId)) {
+      continue;
+    }
+
+    visited.add(startId);
+    const stack: {
+      readonly id: RevisionId;
+      readonly parents: readonly RevisionId[];
+      nextParentIndex: number;
+    }[] = [
+      {
+        id: startId,
+        parents: ownRevision(revisions, startId)!.parentIds
+          .filter((id) => residue.has(id))
+          .sort(compareCodeUnits),
+        nextParentIndex: 0,
+      },
+    ];
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      const parentId = frame.parents[frame.nextParentIndex];
+      if (parentId !== undefined) {
+        frame.nextParentIndex += 1;
+        if (!visited.has(parentId)) {
+          visited.add(parentId);
+          stack.push({
+            id: parentId,
+            parents: ownRevision(revisions, parentId)!.parentIds
+              .filter((id) => residue.has(id))
+              .sort(compareCodeUnits),
+            nextParentIndex: 0,
+          });
+        }
+      } else {
+        stack.pop();
+        finishingOrder.push(frame.id);
+      }
+    }
+  }
+
+  const assigned = new Set<RevisionId>();
+  const components: RevisionId[][] = [];
+  for (let index = finishingOrder.length - 1; index >= 0; index -= 1) {
+    const startId = finishingOrder[index]!;
+    if (assigned.has(startId)) {
+      continue;
+    }
+
+    const component: RevisionId[] = [];
+    const pending = [startId];
+    assigned.add(startId);
+    while (pending.length > 0) {
+      const id = pending.pop()!;
+      component.push(id);
+      const children = (childIdsByParentId.get(id) ?? [])
+        .filter((childId) => residue.has(childId))
+        .sort(compareCodeUnits);
+      for (let childIndex = children.length - 1; childIndex >= 0; childIndex -= 1) {
+        const childId = children[childIndex]!;
+        if (!assigned.has(childId)) {
+          assigned.add(childId);
+          pending.push(childId);
+        }
+      }
+    }
+
+    component.sort(compareCodeUnits);
+    const isSelfLoop =
+      component.length === 1 &&
+      ownRevision(revisions, component[0]!)!.parentIds.some(
+        (parentId) => parentId === component[0]!,
+      );
+    if (component.length > 1 || isSelfLoop) {
+      components.push(component);
+    }
+  }
+
+  return components.sort(compareIdLists);
 }
 
 function validateHistoryStructure(
@@ -385,10 +498,16 @@ function validateHistoryStructure(
   }
 
   if (topologicalOrder.length !== revisionKeys.length) {
-    const revisionIds = revisionKeys.filter(
+    const residueIds = revisionKeys.filter(
       (id) => (remainingParentCounts.get(id) ?? 0) > 0,
     );
-    problems.push({ kind: "revision-cycle", revisionIds });
+    for (const revisionIds of cyclicComponents(
+      revisions,
+      residueIds,
+      childIdsByParentId,
+    )) {
+      problems.push({ kind: "revision-cycle", revisionIds });
+    }
   }
 
   const branchIdsByName = new Map<string, BranchId[]>();
@@ -429,76 +548,125 @@ function validateHistoryStructure(
   return { problems, topologicalOrder };
 }
 
-function mergeBaseInValidHistory(
+type MergeBaseQueryOutcome =
+  | { readonly kind: "found"; readonly revisionId: RevisionId }
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "ambiguous";
+      readonly candidateRevisionIds: readonly RevisionId[];
+    };
+
+function createMergeBaseQuery(
   revisions: Readonly<Record<RevisionId, SchemaRevision>>,
   topologicalOrder: readonly RevisionId[],
-  leftRevisionId: RevisionId,
-  rightRevisionId: RevisionId,
-): HistoryResult<RevisionId> {
-  const leftAncestors = ancestorIds(revisions, leftRevisionId);
-  const rightAncestors = ancestorIds(revisions, rightRevisionId);
-  const commonAncestors = new Set(
-    [...leftAncestors].filter((id) => rightAncestors.has(id)),
+): ValidatedHistoryAnalysis["findMergeBase"] {
+  const topologyRank = new Map(
+    topologicalOrder.map((revisionId, index) => [revisionId, index]),
   );
-  const dominated = new Set<RevisionId>();
-  const hasCommonDescendant = new Set<RevisionId>();
+  const cache = new Map<string, MergeBaseQueryOutcome>();
 
-  for (let index = topologicalOrder.length - 1; index >= 0; index -= 1) {
-    const revisionId = topologicalOrder[index]!;
-    if (
-      !commonAncestors.has(revisionId) &&
-      !hasCommonDescendant.has(revisionId)
-    ) {
-      continue;
-    }
-
-    const revision = ownRevision(revisions, revisionId)!;
-    for (const parentId of revision.parentIds) {
-      if (commonAncestors.has(parentId)) {
-        dominated.add(parentId);
+  return (leftRevisionId, rightRevisionId) => {
+    for (const revisionId of [leftRevisionId, rightRevisionId]) {
+      if (!ownRevision(revisions, revisionId)) {
+        return {
+          ok: false,
+          problems: [{ kind: "missing-revision", revisionId }],
+        };
       }
-      hasCommonDescendant.add(parentId);
     }
-  }
 
-  const nearest = [...commonAncestors]
-    .filter((id) => !dominated.has(id))
-    .sort(compareCodeUnits);
+    const normalizedPair = [leftRevisionId, rightRevisionId].sort(
+      compareCodeUnits,
+    );
+    const cacheKey = JSON.stringify(normalizedPair);
+    let outcome = cache.get(cacheKey);
+    if (!outcome) {
+      const leftAncestors = ancestorIds(revisions, leftRevisionId);
+      const rightAncestors = ancestorIds(revisions, rightRevisionId);
+      const inducedAncestors = new Set([
+        ...leftAncestors,
+        ...rightAncestors,
+      ]);
+      const commonAncestors = new Set(
+        [...leftAncestors].filter((id) => rightAncestors.has(id)),
+      );
+      const dominated = new Set<RevisionId>();
+      const hasCommonDescendant = new Set<RevisionId>();
+      const childBeforeParent = [...inducedAncestors].sort(
+        (left, right) =>
+          topologyRank.get(right)! - topologyRank.get(left)! ||
+          compareCodeUnits(left, right),
+      );
 
-  if (nearest.length === 0) {
-    return {
-      ok: false,
-      problems: [
-        { kind: "no-merge-base", leftRevisionId, rightRevisionId },
-      ],
-    };
-  }
+      for (const revisionId of childBeforeParent) {
+        if (
+          !commonAncestors.has(revisionId) &&
+          !hasCommonDescendant.has(revisionId)
+        ) {
+          continue;
+        }
 
-  if (nearest.length > 1) {
-    return {
-      ok: false,
-      problems: [
-        {
-          kind: "ambiguous-merge-base",
-          leftRevisionId,
-          rightRevisionId,
-          candidateRevisionIds: nearest,
-        },
-      ],
-    };
-  }
+        const revision = ownRevision(revisions, revisionId)!;
+        for (const parentId of revision.parentIds) {
+          if (commonAncestors.has(parentId)) {
+            dominated.add(parentId);
+          }
+          hasCommonDescendant.add(parentId);
+        }
+      }
 
-  return { ok: true, value: nearest[0]! };
+      const nearest = [...commonAncestors]
+        .filter((id) => !dominated.has(id))
+        .sort(compareCodeUnits);
+      outcome =
+        nearest.length === 0
+          ? { kind: "none" }
+          : nearest.length === 1
+            ? { kind: "found", revisionId: nearest[0]! }
+            : { kind: "ambiguous", candidateRevisionIds: nearest };
+      cache.set(cacheKey, outcome);
+    }
+
+    if (outcome.kind === "none") {
+      return {
+        ok: false,
+        problems: [
+          { kind: "no-merge-base", leftRevisionId, rightRevisionId },
+        ],
+      };
+    }
+
+    if (outcome.kind === "ambiguous") {
+      return {
+        ok: false,
+        problems: [
+          {
+            kind: "ambiguous-merge-base",
+            leftRevisionId,
+            rightRevisionId,
+            candidateRevisionIds: outcome.candidateRevisionIds,
+          },
+        ],
+      };
+    }
+
+    return { ok: true, value: outcome.revisionId };
+  };
 }
 
-export function validateHistory(
+export function analyzeHistory(
   revisions: Readonly<Record<RevisionId, SchemaRevision>>,
   branches: Readonly<Record<BranchId, Branch>>,
-): HistoryResult<ValidatedHistory> {
+): HistoryResult<ValidatedHistoryAnalysis> {
   const structural = validateHistoryStructure(revisions, branches);
   if (structural.problems.length > 0) {
     return { ok: false, problems: structural.problems };
   }
+
+  const queryMergeBase = createMergeBaseQuery(
+    revisions,
+    structural.topologicalOrder,
+  );
 
   const provenanceProblems: HistoryProblem[] = [];
   for (const key of Object.keys(revisions).sort(compareCodeUnits)) {
@@ -507,9 +675,7 @@ export function validateHistory(
       continue;
     }
 
-    const mergeBase = mergeBaseInValidHistory(
-      revisions,
-      structural.topologicalOrder,
+    const mergeBase = queryMergeBase(
       revision.evidence.leftRevisionId,
       revision.evidence.rightRevisionId,
     );
@@ -527,7 +693,23 @@ export function validateHistory(
 
   return provenanceProblems.length > 0
     ? { ok: false, problems: provenanceProblems }
-    : { ok: true, value: { revisions, branches } };
+    : {
+        ok: true,
+        value: {
+          history: { revisions, branches },
+          findMergeBase: queryMergeBase,
+        },
+      };
+}
+
+export function validateHistory(
+  revisions: Readonly<Record<RevisionId, SchemaRevision>>,
+  branches: Readonly<Record<BranchId, Branch>>,
+): HistoryResult<ValidatedHistory> {
+  const analysis = analyzeHistory(revisions, branches);
+  return analysis.ok
+    ? { ok: true, value: analysis.value.history }
+    : analysis;
 }
 
 export function findMergeBase(
@@ -544,17 +726,10 @@ export function findMergeBase(
     }
   }
 
-  const history = validateHistory(revisions, {});
-  if (!history.ok) {
-    return history;
+  const analysis = analyzeHistory(revisions, {});
+  if (!analysis.ok) {
+    return analysis;
   }
 
-  const structural = validateHistoryStructure(revisions, {});
-
-  return mergeBaseInValidHistory(
-    revisions,
-    structural.topologicalOrder,
-    leftRevisionId,
-    rightRevisionId,
-  );
+  return analysis.value.findMergeBase(leftRevisionId, rightRevisionId);
 }

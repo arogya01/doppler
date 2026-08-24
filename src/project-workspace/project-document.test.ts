@@ -300,6 +300,47 @@ test("rejects a proposal pin that does not reference a stored revision", () => {
   });
 });
 
+test("rejects an unrelated merge base on a draft proposal", () => {
+  const input = validProjectInput() as any;
+  input.revisions.unrelated = {
+    ...input.revisions.root,
+    id: "unrelated",
+  };
+  input.proposals.proposal_one.baseRevisionId = "unrelated";
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "proposal-base-mismatch",
+        proposalId: "proposal_one",
+        baseRevisionId: "unrelated",
+        actualBaseRevisionId: "root",
+      },
+    ],
+  });
+});
+
+test("preserves a structured no-base failure for draft proposal pins", () => {
+  const input = validProjectInput() as any;
+  input.revisions.right_root = {
+    ...input.revisions.root,
+    id: "right_root",
+  };
+  input.proposals.proposal_one.rightRevisionId = "right_root";
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "no-merge-base",
+        leftRevisionId: "root",
+        rightRevisionId: "right_root",
+      },
+    ],
+  });
+});
+
 test("enforces proposal finalization state", () => {
   const draft = validProjectInput() as any;
   draft.proposals.proposal_one.finalizedRevisionId = "root";
@@ -797,6 +838,13 @@ test.each([
     },
   },
   {
+    location: "sparse array element",
+    path: ["revisions", "root", "parentIds", 0],
+    mutate(input: any) {
+      input.revisions.root.parentIds = Array(1);
+    },
+  },
+  {
     location: "required property",
     path: ["updatedAt"],
     mutate(input: any) {
@@ -818,3 +866,85 @@ test.each([
     ],
   });
 });
+
+test("rejects a self-referential programmatic input without overflowing", () => {
+  const input = validProjectInput() as any;
+  input.self = input;
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path: ["self"],
+        reason: "Cyclic value is not valid JSON",
+      },
+    ],
+  });
+});
+
+test("rejects a mutual programmatic cycle at its deterministic path", () => {
+  const input = validProjectInput() as any;
+  const nested: any = {};
+  input.nested = nested;
+  nested.project = input;
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path: ["nested", "project"],
+        reason: "Cyclic value is not valid JSON",
+      },
+    ],
+  });
+});
+
+test("allows shared acyclic values across valid JSON paths", () => {
+  const input = validProjectInput() as any;
+  const sharedColumnIds: string[] = [];
+  input.revisions.root.snapshot.objects = {
+    table_a: {
+      id: "table_a",
+      kind: "table",
+      namespace: "public",
+      name: "table_a",
+      columnIds: sharedColumnIds,
+    },
+    table_b: {
+      id: "table_b",
+      kind: "table",
+      namespace: "public",
+      name: "table_b",
+      columnIds: sharedColumnIds,
+    },
+  };
+
+  expect(parseProjectDocument(input).ok).toBe(true);
+});
+
+test(
+  "handles deeply nested programmatic JSON without recursive overflow",
+  () => {
+    const input = validProjectInput() as any;
+    input.deep = {};
+    let cursor = input.deep;
+    for (let depth = 0; depth < 20_000; depth += 1) {
+      cursor.child = {};
+      cursor = cursor.child;
+    }
+
+    expect(parseProjectDocument(input)).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-project-document",
+          path: [],
+          reason: 'Unrecognized key: "deep"',
+        },
+      ],
+    });
+  },
+  10_000,
+);

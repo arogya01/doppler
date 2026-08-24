@@ -47,6 +47,7 @@ export {
   type SemanticEngine,
 } from "./operations";
 export {
+  analyzeHistory,
   findMergeBase,
   validateHistory,
   type AmbiguousMergeBaseProblem,
@@ -74,4 +75,5 @@ export {
   type MergeParentOrderMismatchProblem,
   type SchemaRevision,
   type ValidatedHistory,
+  type ValidatedHistoryAnalysis,
 } from "./history";
