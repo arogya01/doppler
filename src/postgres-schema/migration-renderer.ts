@@ -5,10 +5,12 @@ import {
 } from "../object-kinds/registry";
 import {
   buildDependencyGraph,
+  type DependencyGraph,
   type ObjectId,
   type SemanticChange,
   type SemanticDiff,
   type SemanticProblem,
+  type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import {
   createPostgresRenderingContext,
@@ -17,7 +19,11 @@ import {
   type UnsupportedRenderingProblem,
 } from "./renderer";
 import type { DatabaseObject } from "../semantic-engine/model";
-import { validatePostgresInvariants } from "../object-kinds/postgres-invariants";
+import {
+  buildPostgresInvariantProof,
+  validatePostgresInvariants,
+  type PostgresInvariantProof,
+} from "../object-kinds/postgres-invariants";
 
 export type MigrationRenderingProblem = SemanticProblem | UnsupportedRenderingProblem;
 
@@ -30,19 +36,8 @@ type RemovedChange = Extract<SemanticChange, { readonly kind: "removed" }>;
 type RenamedChange = Extract<SemanticChange, { readonly kind: "renamed" }>;
 type PropertyChange = Extract<SemanticChange, { readonly kind: "property-changed" }>;
 
-function rankByOrder(order: readonly ObjectId[]): ReadonlyMap<ObjectId, number> {
-  return new Map(order.map((objectId, index) => [objectId, index]));
-}
-
 function compareIds(left: ObjectId, right: ObjectId): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function compareByRank(ranks: ReadonlyMap<ObjectId, number>) {
-  return (left: { readonly objectId: ObjectId }, right: { readonly objectId: ObjectId }) =>
-    (ranks.get(left.objectId) ?? Number.MAX_SAFE_INTEGER) -
-      (ranks.get(right.objectId) ?? Number.MAX_SAFE_INTEGER) ||
-    compareIds(left.objectId, right.objectId);
 }
 
 function unsupported(
@@ -50,6 +45,173 @@ function unsupported(
   objectIds: readonly ObjectId[],
 ): UnsupportedRenderingProblem {
   return { kind: "unsupported-rendering", reason, objectIds };
+}
+
+interface SqlAction {
+  readonly objectId: ObjectId;
+  readonly sql: string | undefined;
+}
+
+class SqlActionMinHeap {
+  readonly #values: ObjectId[] = [];
+
+  constructor(
+    private readonly compare: (left: ObjectId, right: ObjectId) => number,
+  ) {}
+
+  get size(): number {
+    return this.#values.length;
+  }
+
+  push(value: ObjectId): void {
+    let index = this.#values.push(value) - 1;
+    while (index > 0) {
+      const parentIndex = Math.floor((index - 1) / 2);
+      if (this.compare(this.#values[parentIndex]!, value) <= 0) break;
+      this.#values[index] = this.#values[parentIndex]!;
+      index = parentIndex;
+    }
+    this.#values[index] = value;
+  }
+
+  pop(): ObjectId | undefined {
+    const first = this.#values[0];
+    const last = this.#values.pop();
+    if (first === undefined || last === undefined || this.#values.length === 0) {
+      return first;
+    }
+    let index = 0;
+    while (true) {
+      const leftIndex = index * 2 + 1;
+      if (leftIndex >= this.#values.length) break;
+      const rightIndex = leftIndex + 1;
+      const childIndex =
+        rightIndex < this.#values.length &&
+        this.compare(
+          this.#values[rightIndex]!,
+          this.#values[leftIndex]!,
+        ) < 0
+          ? rightIndex
+          : leftIndex;
+      if (this.compare(last, this.#values[childIndex]!) <= 0) break;
+      this.#values[index] = this.#values[childIndex]!;
+      index = childIndex;
+    }
+    this.#values[index] = last;
+    return first;
+  }
+}
+
+function sqlActionComparator(
+  snapshot: ValidatedSchemaSnapshot,
+  registry: ObjectKindRegistry,
+  positionOrderedAdditions: ReadonlySet<ObjectId>,
+) {
+  const canonical = postgresObjectComparator(snapshot, registry);
+  return (leftId: ObjectId, rightId: ObjectId): number => {
+    const left = snapshot.objects[leftId]!;
+    const right = snapshot.objects[rightId]!;
+    if (
+      positionOrderedAdditions.has(leftId) &&
+      positionOrderedAdditions.has(rightId) &&
+      "parentId" in left &&
+      "parentId" in right &&
+      left.parentId === right.parentId
+    ) {
+      const leftOrder = handlerFor(
+        registry,
+        left,
+      ).postgres.additionOrder?.(left);
+      const rightOrder = handlerFor(
+        registry,
+        right,
+      ).postgres.additionOrder?.(right);
+      if (
+        leftOrder !== undefined &&
+        rightOrder !== undefined &&
+        leftOrder !== rightOrder
+      ) {
+        return leftOrder - rightOrder;
+      }
+    }
+    return canonical(left, right);
+  };
+}
+
+function orderSqlActions(input: {
+  readonly actions: readonly SqlAction[];
+  readonly snapshot: ValidatedSchemaSnapshot;
+  readonly graph: DependencyGraph;
+  readonly proof: PostgresInvariantProof;
+  readonly registry: ObjectKindRegistry;
+  readonly direction: "creation" | "removal";
+  readonly positionOrderedAdditions?: ReadonlySet<ObjectId>;
+}):
+  | { readonly ok: true; readonly actions: readonly SqlAction[] }
+  | { readonly ok: false; readonly problem: UnsupportedRenderingProblem } {
+  const actionById = new Map(
+    input.actions.map((action) => [action.objectId, action]),
+  );
+  const dependencies = new Map<ObjectId, Set<ObjectId>>(
+    [...actionById.keys()].map((objectId) => [objectId, new Set()]),
+  );
+  for (const objectId of actionById.keys()) {
+    const creationDependencies = [
+      ...input.graph.directDependencyIds(objectId),
+      ...input.proof.providerIds(objectId),
+    ];
+    for (const dependencyId of creationDependencies) {
+      if (!actionById.has(dependencyId)) continue;
+      if (input.direction === "creation") {
+        dependencies.get(objectId)!.add(dependencyId);
+      } else {
+        dependencies.get(dependencyId)!.add(objectId);
+      }
+    }
+  }
+
+  const dependents = new Map<ObjectId, Set<ObjectId>>();
+  for (const [objectId, objectDependencies] of dependencies) {
+    for (const dependencyId of objectDependencies) {
+      const current = dependents.get(dependencyId) ?? new Set<ObjectId>();
+      current.add(objectId);
+      dependents.set(dependencyId, current);
+    }
+  }
+  const ready = new SqlActionMinHeap(
+    sqlActionComparator(
+      input.snapshot,
+      input.registry,
+      input.positionOrderedAdditions ?? new Set(),
+    ),
+  );
+  for (const [objectId, objectDependencies] of dependencies) {
+    if (objectDependencies.size === 0) ready.push(objectId);
+  }
+
+  const ordered: SqlAction[] = [];
+  while (ready.size > 0) {
+    const objectId = ready.pop()!;
+    ordered.push(actionById.get(objectId)!);
+    for (const dependentId of dependents.get(objectId) ?? []) {
+      const remaining = dependencies.get(dependentId)!;
+      remaining.delete(objectId);
+      if (remaining.size === 0) ready.push(dependentId);
+    }
+  }
+  if (ordered.length !== actionById.size) {
+    const orderedIds = new Set(ordered.map((action) => action.objectId));
+    return {
+      ok: false,
+      problem: unsupported(
+        "sql-dependency-cycle",
+        [...actionById.keys()]
+          .filter((objectId) => !orderedIds.has(objectId))
+          .sort(compareIds),
+      ),
+    };
+  }
+  return { ok: true, actions: ordered };
 }
 
 function planRenames(
@@ -274,6 +436,8 @@ export function renderMigration(
   if (invariantProblems.length > 0) {
     return { ok: false, problems: invariantProblems };
   }
+  const baseProof = buildPostgresInvariantProof(diff.base, registry);
+  const targetProof = buildPostgresInvariantProof(diff.target, registry);
   const invalidIdentifierIds = invalidPostgresIdentifierObjectIds(
     diff.base,
     diff.target,
@@ -371,14 +535,47 @@ export function renderMigration(
       deferredAdds.set(change.objectId, rendered.deferredAdd);
     }
   }
+  for (const target of Object.values(diff.target.objects)) {
+    const base = diff.base.objects[target.id];
+    if (base === undefined) continue;
+    const baseProviderIds = baseProof.providerIds(target.id);
+    if (baseProviderIds.length === 0) continue;
+    const targetProviderIds = new Set(targetProof.providerIds(target.id));
+    const providerWillBeReplaced = baseProviderIds.some(
+      (providerId) =>
+        !targetProviderIds.has(providerId) ||
+        removedIds.has(providerId) ||
+        recreateFromBaseIds.has(providerId) ||
+        preDrops.has(providerId),
+    );
+    if (!providerWillBeReplaced) continue;
+    const drop = handlerFor(registry, target).postgres.removed(target, context);
+    const add = handlerFor(registry, target).postgres.added(target, context);
+    if (drop) preDrops.set(target.id, drop);
+    if (add) deferredAdds.set(target.id, add);
+  }
   if (problems.length > 0) return { ok: false, problems };
 
-  const removalRanks = rankByOrder(removalOrder.value);
-  const creationRanks = rankByOrder(creationOrder.value);
-  const orderedPreDrops = [...preDrops]
-    .map(([objectId, sql]) => ({ objectId, sql }))
-    .sort(compareByRank(removalRanks));
-  const orderedRemovals = [...removals].sort(compareByRank(removalRanks));
+  const destructivePlan = orderSqlActions({
+    actions: [
+      ...[...preDrops].map(([objectId, sql]) => ({ objectId, sql })),
+      ...removals.map((change) => ({
+        objectId: change.objectId,
+        sql: handlerFor(registry, change.base).postgres.removed(
+          change.base,
+          context,
+        ),
+      })),
+    ],
+    snapshot: diff.base,
+    graph: baseGraph.value,
+    proof: baseProof,
+    registry,
+    direction: "removal",
+  });
+  if (!destructivePlan.ok) {
+    return { ok: false, problems: [destructivePlan.problem] };
+  }
   const creationActions = [
     ...additions.map((change) => ({
       objectId: change.objectId,
@@ -388,60 +585,30 @@ export function renderMigration(
       ),
     })),
     ...[...deferredAdds].map(([objectId, sql]) => ({ objectId, sql })),
-  ].sort((left, right) => {
-    if (
-      targetGraph.value.shortestDependencyPath(left.objectId, right.objectId)
-    ) {
-      return 1;
-    }
-    if (
-      targetGraph.value.shortestDependencyPath(right.objectId, left.objectId)
-    ) {
-      return -1;
-    }
-    const leftObject = diff.target.objects[left.objectId]!;
-    const rightObject = diff.target.objects[right.objectId]!;
-    if (
-      "parentId" in leftObject &&
-      "parentId" in rightObject &&
-      leftObject.parentId === rightObject.parentId &&
-      addedIds.has(left.objectId) &&
-      addedIds.has(right.objectId)
-    ) {
-      const leftOrder = handlerFor(
-        registry,
-        leftObject,
-      ).postgres.additionOrder?.(leftObject);
-      const rightOrder = handlerFor(
-        registry,
-        rightObject,
-      ).postgres.additionOrder?.(rightObject);
-      if (
-        leftOrder !== undefined &&
-        rightOrder !== undefined &&
-        leftOrder !== rightOrder
-      ) {
-        return leftOrder - rightOrder;
-      }
-    }
-    return compareByRank(creationRanks)(left, right);
+  ];
+  const creationPlan = orderSqlActions({
+    actions: creationActions,
+    snapshot: diff.target,
+    graph: targetGraph.value,
+    proof: targetProof,
+    registry,
+    direction: "creation",
+    positionOrderedAdditions: addedIds,
   });
-  const removalStatements = orderedRemovals.flatMap((change) => {
-    const sql = handlerFor(registry, change.base).postgres.removed(
-      change.base,
-      context,
-    );
-    return sql ? [sql] : [];
-  });
-  const creationStatements = creationActions.flatMap(({ sql }) =>
+  if (!creationPlan.ok) {
+    return { ok: false, problems: [creationPlan.problem] };
+  }
+  const destructiveStatements = destructivePlan.actions.flatMap(({ sql }) =>
+    sql ? [sql] : [],
+  );
+  const creationStatements = creationPlan.actions.flatMap(({ sql }) =>
     sql ? [sql] : [],
   );
   const statements = [
     ...renamePlan.statements,
     ...namespaceRelocationPlan.statements,
-    ...orderedPreDrops.map(({ sql }) => sql),
+    ...destructiveStatements,
     ...immediate,
-    ...removalStatements,
     ...creationStatements,
   ];
   return {

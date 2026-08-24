@@ -41,7 +41,7 @@ function collisionProblems(
 
 export interface PostgresInvariantProof {
   readonly problems: readonly InvalidSchemaInvariantProblem[];
-  dependencyIds(objectId: ObjectId): readonly ObjectId[];
+  providerIds(objectId: ObjectId): readonly ObjectId[];
   isDependency(objectId: ObjectId): boolean;
 }
 
@@ -116,31 +116,30 @@ export function buildPostgresInvariantProof(
     }
   }
 
-  const dependencies = new Map<ObjectId, ObjectId>();
+  const providersByForeignKey = new Map<ObjectId, readonly ObjectId[]>();
   for (const target of foreignKeyTargets.sort((left, right) =>
     compareText(left.objectId, right.objectId),
   )) {
-    const provider = [...(uniqueProviders.get(
+    const providers = [...(uniqueProviders.get(
       tupleKey(target.tableId, target.columnIds),
-    ) ?? [])].sort(compareText)[0];
-    if (provider === undefined) {
+    ) ?? [])].sort(compareText);
+    if (providers.length === 0) {
       problems.push({
         kind: "invalid-schema-invariant",
         rule: "foreign-key-target-not-unique",
         objectIds: [target.objectId, target.tableId],
       });
     } else {
-      dependencies.set(target.objectId, provider);
+      providersByForeignKey.set(target.objectId, providers);
     }
   }
 
-  const dependencyObjectIds = new Set(dependencies.values());
+  const dependencyObjectIds = new Set(
+    [...providersByForeignKey.values()].flat(),
+  );
   return {
     problems,
-    dependencyIds: (objectId) => {
-      const provider = dependencies.get(objectId);
-      return provider === undefined ? [] : [provider];
-    },
+    providerIds: (objectId) => providersByForeignKey.get(objectId) ?? [],
     isDependency: (objectId) => dependencyObjectIds.has(objectId),
   };
 }

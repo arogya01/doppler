@@ -270,7 +270,7 @@ ALTER TABLE "public"."a_child"
   });
 });
 
-test("chooses the lowest stable provider ID when multiple unique proofs exist", () => {
+test("orders every potential provider deterministically before its foreign key", () => {
   const child = id("table_m_child");
   const childParent = id("column_child_parent");
   const parent = id("table_parent");
@@ -301,6 +301,9 @@ test("chooses the lowest stable provider ID when multiple unique proofs exist", 
   const rendered = postgresSchema.renderMigration(compare(base, target));
   expect(rendered.ok).toBe(true);
   if (!rendered.ok) return;
+  expect(rendered.value.indexOf('ADD CONSTRAINT "a_other_key"')).toBeLessThan(
+    rendered.value.indexOf('ADD CONSTRAINT "z_selected_key"'),
+  );
   expect(rendered.value.indexOf('ADD CONSTRAINT "z_selected_key"')).toBeLessThan(
     rendered.value.indexOf('ADD CONSTRAINT "m_child_parent_fkey"'),
   );
@@ -343,6 +346,148 @@ ALTER TABLE "public"."z_parent"
   });
 });
 
+test("rebinds an unchanged foreign key when replacing its unique provider", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const child = id("table_child");
+  const childParent = id("column_child_parent");
+  const oldProvider = id("unique_old_provider");
+  const newProvider = id("unique_new_provider");
+  const fk = id("foreign_key_child_parent");
+  const common = [
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+    table(child, "child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    foreignKey(
+      fk,
+      child,
+      "child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  ] as const;
+  const base = schema(
+    ...common,
+    unique(oldProvider, parent, "parent_old_key", [parentId]),
+  );
+  const target = schema(
+    ...common,
+    unique(newProvider, parent, "parent_new_key", [parentId]),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."child"
+  DROP CONSTRAINT "child_parent_fkey";
+
+ALTER TABLE "public"."parent"
+  DROP CONSTRAINT "parent_old_key";
+
+ALTER TABLE "public"."parent"
+  ADD CONSTRAINT "parent_new_key" UNIQUE ("id");
+
+ALTER TABLE "public"."child"
+  ADD CONSTRAINT "child_parent_fkey" FOREIGN KEY ("parent_id") REFERENCES "public"."parent" ("id");
+`,
+  });
+});
+
+test("rebinds an unchanged foreign key around same-provider recreation", () => {
+  const parent = id("table_parent");
+  const first = id("column_parent_first");
+  const second = id("column_parent_second");
+  const child = id("table_child");
+  const childFirst = id("column_child_first");
+  const childSecond = id("column_child_second");
+  const provider = id("unique_parent_pair");
+  const fk = id("foreign_key_child_parent");
+  const common = [
+    table(parent, "parent", [first, second]),
+    column(first, parent, "first", 0),
+    column(second, parent, "second", 1),
+    table(child, "child", [childFirst, childSecond]),
+    column(childFirst, child, "first", 0),
+    column(childSecond, child, "second", 1),
+    foreignKey(
+      fk,
+      child,
+      "child_parent_fkey",
+      [childFirst, childSecond],
+      parent,
+      [first, second],
+    ),
+  ] as const;
+  const base = schema(
+    ...common,
+    unique(provider, parent, "parent_pair_key", [first, second]),
+  );
+  const target = schema(
+    ...common,
+    unique(provider, parent, "parent_pair_key", [second, first]),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."child"
+  DROP CONSTRAINT "child_parent_fkey";
+
+ALTER TABLE "public"."parent"
+  DROP CONSTRAINT "parent_pair_key";
+
+ALTER TABLE "public"."parent"
+  ADD CONSTRAINT "parent_pair_key" UNIQUE ("second", "first");
+
+ALTER TABLE "public"."child"
+  ADD CONSTRAINT "child_parent_fkey" FOREIGN KEY ("first", "second") REFERENCES "public"."parent" ("first", "second");
+`,
+  });
+});
+
+test("rebinds an unchanged foreign key when one of multiple providers is removed", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const child = id("table_child");
+  const childParent = id("column_child_parent");
+  const retainedProvider = id("unique_retained_provider");
+  const removedProvider = id("unique_removed_provider");
+  const fk = id("foreign_key_child_parent");
+  const common = [
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+    table(child, "child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    unique(retainedProvider, parent, "parent_retained_key", [parentId]),
+    foreignKey(
+      fk,
+      child,
+      "child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  ] as const;
+  const base = schema(
+    ...common,
+    unique(removedProvider, parent, "parent_removed_key", [parentId]),
+  );
+  const target = schema(...common);
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."child"
+  DROP CONSTRAINT "child_parent_fkey";
+
+ALTER TABLE "public"."parent"
+  DROP CONSTRAINT "parent_removed_key";
+
+ALTER TABLE "public"."child"
+  ADD CONSTRAINT "child_parent_fkey" FOREIGN KEY ("parent_id") REFERENCES "public"."parent" ("id");
+`,
+  });
+});
+
 test("rejects adding a column into the middle of an existing table", () => {
   const users = id("table_users");
   const first = id("column_first");
@@ -377,6 +522,7 @@ test("appends multiple columns in target position order rather than address orde
   const existing = id("column_existing");
   const firstAdded = id("column_z_first_added");
   const secondAdded = id("column_a_second_added");
+  const addedIndex = id("index_a_second_added");
   const base = schema(
     table(users, "users", [existing]),
     column(existing, users, "existing", 0),
@@ -386,6 +532,7 @@ test("appends multiple columns in target position order rather than address orde
     column(existing, users, "existing", 0),
     column(firstAdded, users, "z_first_added", 1),
     column(secondAdded, users, "a_second_added", 2),
+    index(addedIndex, users, "a_second_added_idx", [secondAdded]),
   );
 
   expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
@@ -395,8 +542,59 @@ test("appends multiple columns in target position order rather than address orde
 
 ALTER TABLE "public"."users"
   ADD COLUMN "a_second_added" INTEGER NOT NULL;
+
+CREATE INDEX "a_second_added_idx"
+  ON "public"."users" ("a_second_added");
 `,
   });
+});
+
+test("topologically orders a larger suffix-addition action set", () => {
+  const users = id("table_users_large_actions");
+  const existing = id("column_existing_large_actions");
+  const additions = Array.from({ length: 48 }, (_, position) => ({
+    id: id(`column_${String(47 - position).padStart(2, "0")}_large`),
+    name: `added_${String(position).padStart(2, "0")}`,
+    position: position + 1,
+  }));
+  const addedIndex = id("index_00_large_actions");
+  const base = schema(
+    table(users, "large_actions", [existing]),
+    column(existing, users, "existing", 0),
+  );
+  const target = schema(
+    table(users, "large_actions", [
+      existing,
+      ...additions.map((addition) => addition.id),
+    ]),
+    column(existing, users, "existing", 0),
+    ...additions.map((addition) =>
+      column(
+        addition.id,
+        users,
+        addition.name,
+        addition.position,
+      ),
+    ),
+    index(
+      addedIndex,
+      users,
+      "large_actions_last_idx",
+      [additions.at(-1)!.id],
+    ),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  expect(
+    [...rendered.value.matchAll(/ADD COLUMN "([^"]+)"/g)].map(
+      (match) => match[1],
+    ),
+  ).toEqual(additions.map((addition) => addition.name));
+  expect(rendered.value.indexOf("CREATE INDEX")).toBeGreaterThan(
+    rendered.value.lastIndexOf("ADD COLUMN"),
+  );
 });
 
 test("recreates changed indexes and constraints after a newly added column", () => {

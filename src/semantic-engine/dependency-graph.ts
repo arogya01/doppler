@@ -3,7 +3,6 @@ import {
   objectKindRegistry,
   type ObjectKindRegistry,
 } from "../object-kinds/registry";
-import { buildPostgresInvariantProof } from "../object-kinds/postgres-invariants";
 import type { ObjectId } from "./ids";
 import {
   buildDirectOwnershipIndex,
@@ -23,6 +22,7 @@ export interface DependencyGraph {
     fromId: ObjectId,
     toId: ObjectId,
   ): readonly ObjectId[] | undefined;
+  directDependencyIds(objectId: ObjectId): readonly ObjectId[];
   creationOrder(): SemanticResult<readonly ObjectId[]>;
   removalOrder(): SemanticResult<readonly ObjectId[]>;
 }
@@ -225,7 +225,6 @@ export function buildDependencyGraph(
 
   if (!validated.ok) return validated;
   const safeSnapshot = validated.value;
-  const postgresProof = buildPostgresInvariantProof(safeSnapshot, registry);
 
   const referenceEdges = new Map<ObjectId, readonly ObjectId[]>();
   const ownershipEdges = new Map<ObjectId, readonly ObjectId[]>();
@@ -246,12 +245,9 @@ export function buildDependencyGraph(
   ).sort(compareObjects)) {
     const object = safeSnapshot.objects[objectId]!;
     const handler = handlerFor(registry, object);
-    const references = [
-      ...new Set([
-        ...handler.referencedIds(object),
-        ...postgresProof.dependencyIds(object.id),
-      ]),
-    ].sort(compareObjects);
+    const references = [...new Set(handler.referencedIds(object))].sort(
+      compareObjects,
+    );
     const owned = [
       ...new Set(handler.ownedIds(object, safeSnapshot, ownershipIndex)),
     ].sort(compareObjects);
@@ -354,6 +350,8 @@ export function buildDependencyGraph(
         shortestPath(referenceEdges, fromId, toId),
       shortestDependencyPath: (fromId, toId) =>
         shortestPath(creationDependencies, fromId, toId),
+      directDependencyIds: (objectId) =>
+        creationDependencies.get(objectId) ?? [],
       creationOrder,
       removalOrder: () => {
         const creation = creationOrder();

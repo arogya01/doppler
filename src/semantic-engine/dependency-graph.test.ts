@@ -201,6 +201,7 @@ test("finds foreign-key paths to the referenced table and columns", () => {
   const orders = objectId("table_orders");
   const orderUserId = objectId("column_order_user_id");
   const foreignKey = objectId("foreign_key_order_user");
+  const provider = objectId("unique_user_id");
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
     objects: {
@@ -248,6 +249,14 @@ test("finds foreign-key paths to the referenced table and columns", () => {
         referencedTableId: users,
         referencedColumnIds: [userId],
       },
+      [provider]: {
+        id: provider,
+        kind: "unique-constraint",
+        namespace: "public",
+        name: "users_id_key",
+        parentId: users,
+        columnIds: [userId],
+      },
     },
   };
   const result = buildDependencyGraph(snapshot);
@@ -262,6 +271,7 @@ test("finds foreign-key paths to the referenced table and columns", () => {
       foreignKey,
       userId,
     ]);
+    expect(result.value.shortestReferencePath(foreignKey, provider)).toBeUndefined();
   }
 });
 
