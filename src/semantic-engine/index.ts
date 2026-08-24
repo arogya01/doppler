@@ -25,6 +25,7 @@ export {
   type UniqueConstraintObject,
 } from "./model";
 export {
+  type InvalidAddressReason,
   type InvalidAddressProblem,
   type InvalidReferenceProblem,
   type MissingObjectProblem,

@@ -5,10 +5,22 @@ export interface MissingObjectProblem {
   readonly objectId: ObjectId;
 }
 
+export type InvalidAddressReason =
+  | "registry-key-mismatch"
+  | "ownership-cycle"
+  | "namespace-mismatch"
+  | "direct-owner-not-table"
+  | "duplicate-table-column"
+  | "listed-column-missing"
+  | "listed-child-not-column"
+  | "listed-column-parent-mismatch"
+  | "column-not-listed"
+  | "column-position-mismatch";
+
 export interface InvalidAddressProblem {
   readonly kind: "invalid-address";
   readonly objectId: ObjectId;
-  readonly reason: string;
+  readonly reason: InvalidAddressReason;
 }
 
 export interface InvalidReferenceProblem {
@@ -24,4 +36,4 @@ export type SemanticProblem =
 
 export type SemanticResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly problems: SemanticProblem[] };
+  | { readonly ok: false; readonly problems: readonly SemanticProblem[] };
