@@ -85,6 +85,17 @@ test("reports a newer Project Document version specifically", () => {
   });
 });
 
+test("dispatches a newer format before applying V1 prototype rules", () => {
+  const input = validProjectInput() as any;
+  input.formatVersion = 2;
+  defineOwnPrototypeField(input);
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [{ kind: "unsupported-version", formatVersion: 2 }],
+  });
+});
+
 test("rejects duplicate branch names through history validation", () => {
   const input = validProjectInput() as any;
   input.branches.feature = {

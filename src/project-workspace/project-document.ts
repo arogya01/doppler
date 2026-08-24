@@ -461,11 +461,6 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
   }
 
   const candidate = decoded.value;
-  const forbiddenPrototypeFields = prototypeFieldProblems(candidate);
-  if (forbiddenPrototypeFields.length > 0) {
-    return { ok: false, problems: forbiddenPrototypeFields };
-  }
-
   if (
     candidate !== null &&
     typeof candidate === "object" &&
@@ -479,6 +474,11 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
         problems: [{ kind: "unsupported-version", formatVersion: version }],
       };
     }
+  }
+
+  const forbiddenPrototypeFields = prototypeFieldProblems(candidate);
+  if (forbiddenPrototypeFields.length > 0) {
+    return { ok: false, problems: forbiddenPrototypeFields };
   }
 
   const parsed = projectDocumentSchema.safeParse(candidate);
