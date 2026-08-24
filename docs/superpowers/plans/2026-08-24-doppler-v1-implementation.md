@@ -520,7 +520,7 @@ Commit: `feat: compare schema snapshots semantically`
 - Create: `src/semantic-engine/dependency-graph.test.ts`
 - Create: `src/semantic-engine/validate.ts`
 
-- [ ] **Step 1: Write a failing shortest-path test**
+- [x] **Step 1: Write a failing shortest-path test**
 
 ```ts
 test("shows the shortest dependency path to a dropped column", () => {
@@ -532,23 +532,23 @@ test("shows the shortest dependency path to a dropped column", () => {
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/semantic-engine/dependency-graph.test.ts`
 
 Expected: FAIL because the graph is missing.
 
-- [ ] **Step 3: Implement ownership and reference edges**
+- [x] **Step 3: Implement ownership and reference edges**
 
 Build deterministic adjacency maps from handler declarations. Detect ownership cycles, missing owners, missing references, duplicate addresses, and illegal cross-owner relationships. Use breadth-first search with sorted neighbors for a stable shortest path. Use topological sorting for creation order and its reverse for removal order.
 
 Use each handler's snapshot-aware dependency policy as the sole kind-specific validation authority. Consolidate the temporary Task 2/3 central checks so a single invalid dependency is reported once and adding a kind does not require new dependency branches in the graph coordinator.
 
-- [ ] **Step 4: Add graph tests**
+- [x] **Step 4: Add graph tests**
 
 Cover ownership cascade, external reference preservation, foreign-key paths, stable order when independent nodes exist, and cycle rejection.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run: `pnpm test src/semantic-engine/dependency-graph.test.ts && pnpm test`
 
