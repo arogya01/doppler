@@ -253,7 +253,7 @@ Commit: `feat: define canonical schema model`
 - Create: `src/semantic-engine/operations.test.ts`
 - Modify: `src/semantic-engine/index.ts`
 
-- [ ] **Step 1: Write the failing rename-operation test**
+- [x] **Step 1: Write the failing rename-operation test**
 
 ```ts
 test("renames one identity without changing the input snapshot", () => {
@@ -271,13 +271,13 @@ test("renames one identity without changing the input snapshot", () => {
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/semantic-engine/operations.test.ts`
 
 Expected: FAIL because `engine.applyOperation` is missing.
 
-- [ ] **Step 3: Implement the closed operation union and registry**
+- [x] **Step 3: Implement the closed operation union and registry**
 
 Use this initial operation contract:
 
@@ -293,11 +293,11 @@ export type SchemaOperation =
 
 Each handler declares owned and referenced IDs, validates its properties, and applies operations for its own kind. The compile-time registry must contain exactly the six supported kinds. `applyOperation` clones only the changed records, removes owned descendants when an owner is removed, validates the whole result, and returns the accepted operation with the new snapshot.
 
-- [ ] **Step 4: Add focused failure tests**
+- [x] **Step 4: Add focused failure tests**
 
 Cover duplicate address rejection, missing reference rejection, owner removal cascading to owned children, external reference preservation as an invalid-reference problem, and unchanged input objects.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run: `pnpm test src/object-kinds src/semantic-engine/operations.test.ts && pnpm test`
 
@@ -452,6 +452,8 @@ Expected: FAIL because history lookup is missing.
 
 Define zero-parent import, one-parent operation, and two-parent merge evidence as a discriminated `RevisionEvidence` union. Validate that every parent and branch head exists, parent count matches evidence, and the graph is acyclic. Find all common ancestors, remove any ancestor of another common ancestor, and require exactly one remaining nearest ancestor.
 
+Do not create a one-parent revision when an accepted guided operation returns the original snapshot unchanged. No-op operation acceptance is a command/history concern rather than a reason to weaken the operation engine's immutable result contract.
+
 - [ ] **Step 4: Add Zod Project Document V1 validation**
 
 Parse portable JSON from `unknown`. Reject newer format versions, duplicate branch names, missing heads, invalid proposal revision pins, and invalid snapshots. Serialize with recursively sorted object keys so repeated exports are byte-stable.
@@ -539,6 +541,8 @@ Expected: FAIL because the graph is missing.
 - [ ] **Step 3: Implement ownership and reference edges**
 
 Build deterministic adjacency maps from handler declarations. Detect ownership cycles, missing owners, missing references, duplicate addresses, and illegal cross-owner relationships. Use breadth-first search with sorted neighbors for a stable shortest path. Use topological sorting for creation order and its reverse for removal order.
+
+Use each handler's snapshot-aware dependency policy as the sole kind-specific validation authority. Consolidate the temporary Task 2/3 central checks so a single invalid dependency is reported once and adding a kind does not require new dependency branches in the graph coordinator.
 
 - [ ] **Step 4: Add graph tests**
 
