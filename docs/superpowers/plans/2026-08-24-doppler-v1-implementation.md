@@ -377,7 +377,7 @@ Commit: `feat: import supported PostgreSQL schemas`
 - Create: `src/postgres-schema/migration-renderer.ts`
 - Modify: `src/postgres-schema/index.ts`
 
-- [ ] **Step 1: Write the failing canonical rendering test**
+- [x] **Step 1: Write the failing canonical rendering test**
 
 ```ts
 test("renders identical bytes regardless of record insertion order", () => {
@@ -388,27 +388,27 @@ test("renders identical bytes regardless of record insertion order", () => {
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/postgres-schema/renderer.test.ts`
 
 Expected: FAIL because `renderSnapshot` is missing.
 
-- [ ] **Step 3: Implement canonical SQL**
+- [x] **Step 3: Implement canonical SQL**
 
 Render uppercase keywords, two-space indentation, one statement per block, stable identifier quoting, normalized type spelling, stable column position, inline primary/unique constraints, foreign keys after owning tables, and indexes last. Sort independent objects by `[namespace, kind-rank, address, id]`.
 
 Return `{ ok: false, problems }` when the snapshot is invalid; never repair it during rendering.
 
-- [ ] **Step 4: Implement supported migration rendering**
+- [x] **Step 4: Implement supported migration rendering**
 
 Accept a validated `SemanticDiff` and emit creation before dependents, renames before property changes, and reference removals before owner removals. Return `unsupported-rendering` for a semantic change without an explicit SQL form.
 
-- [ ] **Step 5: Add round-trip and byte-stability tests**
+- [x] **Step 5: Add round-trip and byte-stability tests**
 
 Assert `importSql(renderSnapshot(snapshot))` is semantically equal after ID-independent address comparison. Assert repeated full-schema and migration renders are byte-identical.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run: `pnpm test src/postgres-schema && pnpm test`
 
