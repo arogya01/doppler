@@ -1,5 +1,10 @@
 import type { ObjectId } from "../semantic-engine/ids";
 import type {
+  SemanticPropertyDelta,
+  SemanticPropertyName,
+  SemanticPropertyValues,
+} from "../semantic-engine/compare";
+import type {
   ColumnObject,
   DatabaseObject,
   ForeignKeyObject,
@@ -31,6 +36,15 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
     snapshot: SchemaSnapshot,
   ): readonly ObjectId[];
   referencedIds(object: ObjectType): readonly ObjectId[];
+  /**
+   * Compares every persisted field owned by this kind except the identity
+   * headers: id and kind are invariants, while name is emitted as a rename by
+   * the semantic comparison coordinator.
+   */
+  compareProperties(
+    base: ObjectType,
+    target: ObjectType,
+  ): readonly SemanticPropertyDelta[];
   validateProperties(object: ObjectType): readonly SemanticProblem[];
   validateDependencies(
     object: ObjectType,
@@ -96,6 +110,43 @@ function validateTableOwner(
 
 function hasDuplicates(ids: readonly ObjectId[]): boolean {
   return new Set(ids).size !== ids.length;
+}
+
+type ScalarPropertyName = Exclude<
+  SemanticPropertyName,
+  "columnIds" | "referencedColumnIds"
+>;
+
+type ArrayPropertyName = "columnIds" | "referencedColumnIds";
+
+function scalarPropertyDelta<Property extends ScalarPropertyName>(
+  property: Property,
+  before: SemanticPropertyValues[Property],
+  after: SemanticPropertyValues[Property],
+): readonly SemanticPropertyDelta<Property>[] {
+  return before === after
+    ? []
+    : [{ property, before, after } as SemanticPropertyDelta<Property>];
+}
+
+function arrayPropertyDelta<Property extends ArrayPropertyName>(
+  property: Property,
+  before: SemanticPropertyValues[Property],
+  after: SemanticPropertyValues[Property],
+): readonly SemanticPropertyDelta<Property>[] {
+  const equal =
+    before.length === after.length &&
+    before.every((value, index) => value === after[index]);
+
+  return equal
+    ? []
+    : [
+        {
+          property,
+          before: [...before],
+          after: [...after],
+        } as SemanticPropertyDelta<Property>,
+      ];
 }
 
 function validateColumnIdList(
@@ -175,6 +226,10 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
   kind: "table",
   ownedIds: (object, snapshot) => directOwnedIds(object.id, snapshot),
   referencedIds: () => [],
+  compareProperties: (base, target) => [
+    ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
+    ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
+  ],
   validateProperties: (object) => {
     if (!hasDuplicates(object.columnIds)) {
       return [];
@@ -206,6 +261,13 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
   kind: "column",
   ownedIds: () => [],
   referencedIds: () => [],
+  compareProperties: (base, target) => [
+    ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
+    ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
+    ...scalarPropertyDelta("dataType", base.dataType, target.dataType),
+    ...scalarPropertyDelta("nullable", base.nullable, target.nullable),
+    ...scalarPropertyDelta("position", base.position, target.position),
+  ],
   validateProperties: () => [],
   validateDependencies: (object, snapshot) =>
     validateTableOwner(object.id, object.parentId, snapshot),
@@ -253,6 +315,11 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
   kind: "primary-key",
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
+  compareProperties: (base, target) => [
+    ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
+    ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
+    ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
+  ],
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
   validateDependencies: (object, snapshot) => [
@@ -275,6 +342,11 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
     kind: "unique-constraint",
     ownedIds: () => [],
     referencedIds: (object) => object.columnIds,
+    compareProperties: (base, target) => [
+      ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
+      ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
+      ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
+    ],
     validateProperties: (object) =>
       validateColumnIdList(object.id, object.columnIds),
     validateDependencies: (object, snapshot) => [
@@ -299,6 +371,21 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
     ...object.columnIds,
     object.referencedTableId,
     ...object.referencedColumnIds,
+  ],
+  compareProperties: (base, target) => [
+    ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
+    ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
+    ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
+    ...scalarPropertyDelta(
+      "referencedTableId",
+      base.referencedTableId,
+      target.referencedTableId,
+    ),
+    ...arrayPropertyDelta(
+      "referencedColumnIds",
+      base.referencedColumnIds,
+      target.referencedColumnIds,
+    ),
   ],
   validateProperties: (object) => {
     const problems = [
@@ -364,6 +451,12 @@ export const indexHandler: ObjectKindHandler<IndexObject> = {
   kind: "index",
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
+  compareProperties: (base, target) => [
+    ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
+    ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
+    ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
+    ...scalarPropertyDelta("unique", base.unique, target.unique),
+  ],
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
   validateDependencies: (object, snapshot) => [

@@ -36,9 +36,19 @@ export {
   type InvalidSchemaInvariantProblem,
   type InvalidSchemaInvariantRule,
   type MissingObjectProblem,
+  type ObjectIdentityKindMismatchProblem,
   type SemanticProblem,
   type SemanticResult,
 } from "./result";
+export {
+  type CompareSnapshotsInput,
+  type SemanticChange,
+  type SemanticDiff,
+  type SemanticPropertyDelta,
+  type SemanticPropertyName,
+  type SemanticPropertyValue,
+  type SemanticPropertyValues,
+} from "./compare";
 export {
   createSemanticEngine,
   type AppliedOperation,

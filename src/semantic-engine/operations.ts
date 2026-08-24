@@ -1,5 +1,10 @@
 import type { ObjectKindHandler } from "../object-kinds/handlers";
 import type { ObjectKindRegistry } from "../object-kinds/registry";
+import {
+  compareSchemaSnapshots,
+  type CompareSnapshotsInput,
+  type SemanticDiff,
+} from "./compare";
 import type { ObjectId } from "./ids";
 import {
   validateSchemaSnapshot,
@@ -56,6 +61,9 @@ export interface SemanticEngine {
   applyOperation(
     input: ApplyOperationInput,
   ): SemanticResult<AppliedOperation>;
+  compareSnapshots(
+    input: CompareSnapshotsInput,
+  ): SemanticResult<SemanticDiff>;
 }
 
 function ownObject(
@@ -195,6 +203,7 @@ export function createSemanticEngine(
   registry: ObjectKindRegistry,
 ): SemanticEngine {
   return {
+    compareSnapshots: (input) => compareSchemaSnapshots(registry, input),
     applyOperation: ({ snapshot, operation }) => {
       switch (operation.kind) {
         case "add-table": {

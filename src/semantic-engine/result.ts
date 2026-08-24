@@ -1,4 +1,5 @@
 import type { ObjectId } from "./ids";
+import type { DatabaseObject } from "./model";
 
 export interface MissingObjectProblem {
   readonly kind: "missing-object";
@@ -40,6 +41,13 @@ export interface DuplicateObjectIdentityProblem {
   readonly objectId: ObjectId;
 }
 
+export interface ObjectIdentityKindMismatchProblem {
+  readonly kind: "object-identity-kind-mismatch";
+  readonly objectId: ObjectId;
+  readonly baseKind: DatabaseObject["kind"];
+  readonly targetKind: DatabaseObject["kind"];
+}
+
 export type InvalidSchemaInvariantRule =
   | "relation-name-collision"
   | "constraint-name-collision"
@@ -68,6 +76,7 @@ export type SemanticProblem =
   | InvalidAddressProblem
   | InvalidReferenceProblem
   | DuplicateObjectIdentityProblem
+  | ObjectIdentityKindMismatchProblem
   | InvalidSchemaInvariantProblem
   | InvalidSchemaOperationProblem;
 

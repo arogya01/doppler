@@ -2,10 +2,14 @@ import { describe, expect, expectTypeOf, test } from "vitest";
 
 import {
   objectId,
+  type ColumnObject,
   type DatabaseObject,
   type ForeignKeyObject,
+  type IndexObject,
+  type PrimaryKeyObject,
   type SchemaSnapshot,
   type TableObject,
+  type UniqueConstraintObject,
 } from "../semantic-engine";
 import { objectKindRegistry, type ObjectKindRegistry } from "./registry";
 
@@ -106,6 +110,149 @@ describe("object-kind registry", () => {
         objectId: emptyIndex.id,
         reason: "empty-column-reference-list",
       },
+    ]);
+  });
+
+  test("compares every persisted non-header property owned by each kind", () => {
+    const otherTable = objectId("table_other");
+    const otherColumn = objectId("column_other");
+    const changedColumnIds = [otherColumn, columnCustomerId] as const;
+    const column = snapshot.objects[columnCustomerId] as ColumnObject;
+    const primaryKey = snapshot.objects[primaryKeyCustomers] as PrimaryKeyObject;
+    const uniqueConstraint: UniqueConstraintObject = {
+      ...primaryKey,
+      id: objectId("unique_customers"),
+      kind: "unique-constraint",
+      name: "customers_email_key",
+    };
+    const foreignKey: ForeignKeyObject = {
+      ...primaryKey,
+      id: objectId("foreign_key_customers"),
+      kind: "foreign-key",
+      name: "customers_parent_fkey",
+      referencedTableId: tableCustomers,
+      referencedColumnIds: [columnCustomerId],
+    };
+    const index: IndexObject = {
+      ...primaryKey,
+      id: objectId("index_customers"),
+      kind: "index",
+      name: "customers_email_idx",
+      unique: false,
+    };
+
+    expect(
+      objectKindRegistry.table.compareProperties(table, {
+        ...table,
+        id: otherTable,
+        name: "renamed_header",
+        namespace: "audit",
+        columnIds: changedColumnIds,
+      }),
+    ).toEqual([
+      { property: "namespace", before: "public", after: "audit" },
+      {
+        property: "columnIds",
+        before: [columnCustomerId],
+        after: changedColumnIds,
+      },
+    ]);
+    expect(
+      objectKindRegistry.column.compareProperties(column, {
+        ...column,
+        namespace: "audit",
+        parentId: otherTable,
+        dataType: "text",
+        nullable: true,
+        position: 2,
+      }),
+    ).toEqual([
+      { property: "namespace", before: "public", after: "audit" },
+      { property: "parentId", before: tableCustomers, after: otherTable },
+      { property: "dataType", before: "bigint", after: "text" },
+      { property: "nullable", before: false, after: true },
+      { property: "position", before: 0, after: 2 },
+    ]);
+    expect(
+      objectKindRegistry["primary-key"].compareProperties(primaryKey, {
+        ...primaryKey,
+        namespace: "audit",
+        parentId: otherTable,
+        columnIds: changedColumnIds,
+      }),
+    ).toEqual([
+      { property: "namespace", before: "public", after: "audit" },
+      { property: "parentId", before: tableCustomers, after: otherTable },
+      {
+        property: "columnIds",
+        before: [columnCustomerId],
+        after: changedColumnIds,
+      },
+    ]);
+    expect(
+      objectKindRegistry["unique-constraint"].compareProperties(
+        uniqueConstraint,
+        {
+          ...uniqueConstraint,
+          namespace: "audit",
+          parentId: otherTable,
+          columnIds: changedColumnIds,
+        },
+      ),
+    ).toEqual([
+      { property: "namespace", before: "public", after: "audit" },
+      { property: "parentId", before: tableCustomers, after: otherTable },
+      {
+        property: "columnIds",
+        before: [columnCustomerId],
+        after: changedColumnIds,
+      },
+    ]);
+    expect(
+      objectKindRegistry["foreign-key"].compareProperties(foreignKey, {
+        ...foreignKey,
+        namespace: "audit",
+        parentId: otherTable,
+        columnIds: changedColumnIds,
+        referencedTableId: otherTable,
+        referencedColumnIds: [otherColumn],
+      }),
+    ).toEqual([
+      { property: "namespace", before: "public", after: "audit" },
+      { property: "parentId", before: tableCustomers, after: otherTable },
+      {
+        property: "columnIds",
+        before: [columnCustomerId],
+        after: changedColumnIds,
+      },
+      {
+        property: "referencedTableId",
+        before: tableCustomers,
+        after: otherTable,
+      },
+      {
+        property: "referencedColumnIds",
+        before: [columnCustomerId],
+        after: [otherColumn],
+      },
+    ]);
+    expect(
+      objectKindRegistry.index.compareProperties(index, {
+        ...index,
+        namespace: "audit",
+        parentId: otherTable,
+        columnIds: changedColumnIds,
+        unique: true,
+      }),
+    ).toEqual([
+      { property: "namespace", before: "public", after: "audit" },
+      { property: "parentId", before: tableCustomers, after: otherTable },
+      {
+        property: "columnIds",
+        before: [columnCustomerId],
+        after: changedColumnIds,
+      },
+      { property: "unique", before: false, after: true },
     ]);
   });
 
