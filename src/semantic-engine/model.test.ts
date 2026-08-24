@@ -186,6 +186,7 @@ test("validation rejects a table column-list entry that is missing", () => {
 test("validation rejects a table column-list entry that is not a column", () => {
   const tableId = objectId("table_customers");
   const indexId = objectId("index_customers_email");
+  const columnId = objectId("column_email");
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
     objects: {
@@ -194,7 +195,7 @@ test("validation rejects a table column-list entry that is not a column", () => 
         kind: "table",
         namespace: "public",
         name: "customers",
-        columnIds: [indexId],
+        columnIds: [indexId, columnId],
       },
       [indexId]: {
         id: indexId,
@@ -202,8 +203,18 @@ test("validation rejects a table column-list entry that is not a column", () => 
         namespace: "public",
         parentId: tableId,
         name: "customers_email_idx",
-        columnIds: [],
+        columnIds: [columnId],
         unique: false,
+      },
+      [columnId]: {
+        id: columnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 1,
       },
     },
   };
@@ -556,6 +567,7 @@ test("validation rejects an owned object whose direct parent is not a table", ()
   const tableId = objectId("table_customers");
   const indexId = objectId("index_customers_email");
   const columnId = objectId("column_email");
+  const validColumnId = objectId("column_valid");
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
     objects: {
@@ -564,7 +576,7 @@ test("validation rejects an owned object whose direct parent is not a table", ()
         kind: "table",
         namespace: "public",
         name: "customers",
-        columnIds: [],
+        columnIds: [validColumnId],
       },
       [indexId]: {
         id: indexId,
@@ -572,8 +584,18 @@ test("validation rejects an owned object whose direct parent is not a table", ()
         namespace: "public",
         parentId: tableId,
         name: "customers_email_idx",
-        columnIds: [],
+        columnIds: [validColumnId],
         unique: false,
+      },
+      [validColumnId]: {
+        id: validColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "valid",
+        dataType: "text",
+        nullable: false,
+        position: 0,
       },
       [columnId]: {
         id: columnId,
@@ -601,6 +623,619 @@ test("validation rejects an owned object whose direct parent is not a table", ()
 });
 
 const tableId = objectId("table_customers");
+const localColumnId = objectId("column_customer_account_id");
+const referencedTableId = objectId("table_accounts");
+const referencedColumnId = objectId("column_account_id");
+
+function localReferenceObject(
+  kind: "primary-key" | "unique-constraint" | "index",
+  id: ObjectId,
+  columnIds: readonly ObjectId[],
+): DatabaseObject {
+  const base = {
+    id,
+    namespace: "public",
+    parentId: tableId,
+    name: `${kind}_customers`,
+    columnIds,
+  } as const;
+
+  switch (kind) {
+    case "primary-key":
+      return { ...base, kind };
+    case "unique-constraint":
+      return { ...base, kind };
+    case "index":
+      return { ...base, kind, unique: false };
+  }
+}
+
+test.each(["primary-key", "unique-constraint", "index"] as const)(
+  "validation rejects an empty %s column reference list",
+  (kind) => {
+    const object = localReferenceObject(
+      kind,
+      objectId(`${kind}_customers`),
+      [],
+    );
+    const snapshot: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [tableId]: {
+          id: tableId,
+          kind: "table",
+          namespace: "public",
+          name: "customers",
+          columnIds: [],
+        },
+        [object.id]: object,
+      },
+    };
+
+    expect(validateSchemaSnapshot(snapshot)).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-address",
+          objectId: object.id,
+          reason: "empty-column-reference-list",
+        },
+      ],
+    });
+  },
+);
+
+test.each(["primary-key", "unique-constraint", "index"] as const)(
+  "validation rejects duplicate and invalid %s column references in stable order",
+  (kind) => {
+    const otherTableId = objectId("table_other");
+    const otherColumnId = objectId("column_other");
+    const missingColumnId = objectId("column_missing");
+    const object = localReferenceObject(
+      kind,
+      objectId(`${kind}_customers`),
+      [missingColumnId, tableId, otherColumnId, otherColumnId],
+    );
+    const snapshot: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [tableId]: {
+          id: tableId,
+          kind: "table",
+          namespace: "public",
+          name: "customers",
+          columnIds: [],
+        },
+        [otherTableId]: {
+          id: otherTableId,
+          kind: "table",
+          namespace: "public",
+          name: "other",
+          columnIds: [otherColumnId],
+        },
+        [otherColumnId]: {
+          id: otherColumnId,
+          kind: "column",
+          namespace: "public",
+          parentId: otherTableId,
+          name: "other_id",
+          dataType: "uuid",
+          nullable: false,
+          position: 0,
+        },
+        [object.id]: object,
+      },
+    };
+
+    expect(validateSchemaSnapshot(snapshot)).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-address",
+          objectId: object.id,
+          reason: "duplicate-column-reference",
+        },
+        {
+          kind: "invalid-reference",
+          objectId: object.id,
+          referencedId: missingColumnId,
+        },
+        {
+          kind: "invalid-reference",
+          objectId: object.id,
+          referencedId: tableId,
+        },
+        {
+          kind: "invalid-reference",
+          objectId: object.id,
+          referencedId: otherColumnId,
+        },
+      ],
+    });
+  },
+);
+
+test("validation rejects malformed foreign-key references in stable order", () => {
+  const foreignKeyId = objectId("foreign_key_customers_account");
+  const missingColumnId = objectId("column_missing");
+  const otherTableId = objectId("table_other");
+  const otherColumnId = objectId("column_other");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "account_id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [referencedTableId]: {
+        id: referencedTableId,
+        kind: "table",
+        namespace: "public",
+        name: "accounts",
+        columnIds: [referencedColumnId],
+      },
+      [referencedColumnId]: {
+        id: referencedColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: referencedTableId,
+        name: "id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [otherTableId]: {
+        id: otherTableId,
+        kind: "table",
+        namespace: "public",
+        name: "other",
+        columnIds: [otherColumnId],
+      },
+      [otherColumnId]: {
+        id: otherColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: otherTableId,
+        name: "id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [foreignKeyId]: {
+        id: foreignKeyId,
+        kind: "foreign-key",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_account_fkey",
+        columnIds: [missingColumnId, tableId, otherColumnId],
+        referencedTableId,
+        referencedColumnIds: [missingColumnId, tableId, localColumnId],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: missingColumnId,
+      },
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: tableId,
+      },
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: otherColumnId,
+      },
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: missingColumnId,
+      },
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: tableId,
+      },
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: localColumnId,
+      },
+    ],
+  });
+});
+
+test("validation rejects a foreign key whose referenced table is not a table", () => {
+  const foreignKeyId = objectId("foreign_key_customers_account");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "account_id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [foreignKeyId]: {
+        id: foreignKeyId,
+        kind: "foreign-key",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_account_fkey",
+        columnIds: [localColumnId],
+        referencedTableId: localColumnId,
+        referencedColumnIds: [localColumnId],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: localColumnId,
+      },
+    ],
+  });
+});
+
+test("validation rejects a foreign key whose referenced table is missing", () => {
+  const foreignKeyId = objectId("foreign_key_customers_account");
+  const missingTableId = objectId("table_missing");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "account_id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [foreignKeyId]: {
+        id: foreignKeyId,
+        kind: "foreign-key",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_account_fkey",
+        columnIds: [localColumnId],
+        referencedTableId: missingTableId,
+        referencedColumnIds: [localColumnId],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-reference",
+        objectId: foreignKeyId,
+        referencedId: missingTableId,
+      },
+    ],
+  });
+});
+
+test("validation rejects foreign-key list shape violations", () => {
+  const foreignKeyId = objectId("foreign_key_customers_account");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "account_id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [referencedTableId]: {
+        id: referencedTableId,
+        kind: "table",
+        namespace: "public",
+        name: "accounts",
+        columnIds: [referencedColumnId],
+      },
+      [referencedColumnId]: {
+        id: referencedColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: referencedTableId,
+        name: "id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [foreignKeyId]: {
+        id: foreignKeyId,
+        kind: "foreign-key",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_account_fkey",
+        columnIds: [localColumnId, localColumnId],
+        referencedTableId,
+        referencedColumnIds: [],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: foreignKeyId,
+        reason: "duplicate-column-reference",
+      },
+      {
+        kind: "invalid-address",
+        objectId: foreignKeyId,
+        reason: "empty-referenced-column-list",
+      },
+      {
+        kind: "invalid-address",
+        objectId: foreignKeyId,
+        reason: "foreign-key-column-count-mismatch",
+      },
+    ],
+  });
+});
+
+test("validation rejects duplicate referenced foreign-key columns", () => {
+  const foreignKeyId = objectId("foreign_key_customers_account");
+  const secondLocalColumnId = objectId("column_customer_region_id");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId, secondLocalColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "account_id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [secondLocalColumnId]: {
+        id: secondLocalColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "region_id",
+        dataType: "uuid",
+        nullable: false,
+        position: 1,
+      },
+      [referencedTableId]: {
+        id: referencedTableId,
+        kind: "table",
+        namespace: "public",
+        name: "accounts",
+        columnIds: [referencedColumnId],
+      },
+      [referencedColumnId]: {
+        id: referencedColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: referencedTableId,
+        name: "id",
+        dataType: "uuid",
+        nullable: false,
+        position: 0,
+      },
+      [foreignKeyId]: {
+        id: foreignKeyId,
+        kind: "foreign-key",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_account_fkey",
+        columnIds: [localColumnId, secondLocalColumnId],
+        referencedTableId,
+        referencedColumnIds: [referencedColumnId, referencedColumnId],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: foreignKeyId,
+        reason: "duplicate-referenced-column-reference",
+      },
+    ],
+  });
+});
+
+test("validation accepts a self-referencing foreign key", () => {
+  const foreignKeyId = objectId("foreign_key_customers_parent");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "parent_id",
+        dataType: "uuid",
+        nullable: true,
+        position: 0,
+      },
+      [foreignKeyId]: {
+        id: foreignKeyId,
+        kind: "foreign-key",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_parent_fkey",
+        columnIds: [localColumnId],
+        referencedTableId: tableId,
+        referencedColumnIds: [localColumnId],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({ ok: true, value: snapshot });
+});
+
+test("validation rejects duplicate table semantic addresses deterministically", () => {
+  const firstId = objectId("table_a");
+  const secondId = objectId("table_b");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [secondId]: {
+        id: secondId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [],
+      },
+      [firstId]: {
+        id: firstId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [],
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: secondId,
+        reason: "duplicate-object-address",
+      },
+    ],
+  });
+});
+
+test("validation rejects duplicate owned semantic addresses deterministically", () => {
+  const firstId = objectId("index_a");
+  const secondId = objectId("index_b");
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
+      [secondId]: {
+        id: secondId,
+        kind: "index",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_email_idx",
+        columnIds: [localColumnId],
+        unique: false,
+      },
+      [firstId]: {
+        id: firstId,
+        kind: "index",
+        namespace: "public",
+        parentId: tableId,
+        name: "customers_email_idx",
+        columnIds: [localColumnId],
+        unique: true,
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: secondId,
+        reason: "duplicate-object-address",
+      },
+    ],
+  });
+});
 
 const ownedObjects = [
   {
@@ -619,7 +1254,7 @@ const ownedObjects = [
     namespace: "public",
     parentId: tableId,
     name: "customers_pkey",
-    columnIds: [],
+    columnIds: [localColumnId],
   },
   {
     id: objectId("unique_customers_email"),
@@ -627,7 +1262,7 @@ const ownedObjects = [
     namespace: "public",
     parentId: tableId,
     name: "customers_email_key",
-    columnIds: [objectId("column_email")],
+    columnIds: [localColumnId],
   },
   {
     id: objectId("foreign_key_customers_account"),
@@ -635,9 +1270,9 @@ const ownedObjects = [
     namespace: "public",
     parentId: tableId,
     name: "customers_account_fkey",
-    columnIds: [objectId("column_account_id")],
-    referencedTableId: objectId("table_accounts"),
-    referencedColumnIds: [objectId("column_account_pk")],
+    columnIds: [localColumnId],
+    referencedTableId,
+    referencedColumnIds: [referencedColumnId],
   },
   {
     id: objectId("index_customers_email"),
@@ -645,12 +1280,14 @@ const ownedObjects = [
     namespace: "public",
     parentId: tableId,
     name: "customers_email_idx",
-    columnIds: [objectId("column_email")],
+    columnIds: [localColumnId],
     unique: false,
   },
 ] as const satisfies readonly Exclude<DatabaseObject, TableObject>[];
 
 test.each(ownedObjects)("derives a $kind address through its table", (owned) => {
+  const isColumn = owned.kind === "column";
+  const isForeignKey = owned.kind === "foreign-key";
   const snapshot: SchemaSnapshot = {
     formatVersion: 1,
     objects: {
@@ -659,8 +1296,39 @@ test.each(ownedObjects)("derives a $kind address through its table", (owned) => 
         kind: "table",
         namespace: "public",
         name: "customers",
-        columnIds: owned.kind === "column" ? [owned.id] : [],
+        columnIds: isColumn ? [owned.id] : [localColumnId],
       },
+      ...(!isColumn && {
+        [localColumnId]: {
+          id: localColumnId,
+          kind: "column" as const,
+          namespace: "public",
+          parentId: tableId,
+          name: "account_id",
+          dataType: "uuid" as const,
+          nullable: false,
+          position: 0,
+        },
+      }),
+      ...(isForeignKey && {
+        [referencedTableId]: {
+          id: referencedTableId,
+          kind: "table" as const,
+          namespace: "public",
+          name: "accounts",
+          columnIds: [referencedColumnId],
+        },
+        [referencedColumnId]: {
+          id: referencedColumnId,
+          kind: "column" as const,
+          namespace: "public",
+          parentId: referencedTableId,
+          name: "id",
+          dataType: "uuid" as const,
+          nullable: false,
+          position: 0,
+        },
+      }),
       [owned.id]: owned,
     },
   };

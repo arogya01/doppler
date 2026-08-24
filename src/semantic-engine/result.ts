@@ -15,7 +15,13 @@ export type InvalidAddressReason =
   | "listed-child-not-column"
   | "listed-column-parent-mismatch"
   | "column-not-listed"
-  | "column-position-mismatch";
+  | "column-position-mismatch"
+  | "empty-column-reference-list"
+  | "duplicate-column-reference"
+  | "empty-referenced-column-list"
+  | "duplicate-referenced-column-reference"
+  | "foreign-key-column-count-mismatch"
+  | "duplicate-object-address";
 
 export interface InvalidAddressProblem {
   readonly kind: "invalid-address";

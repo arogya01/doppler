@@ -112,6 +112,13 @@ function invalidAddressProblem(
   return { kind: "invalid-address", objectId, reason };
 }
 
+function invalidReferenceProblem(
+  objectId: ObjectId,
+  referencedId: ObjectId,
+): SemanticProblem {
+  return { kind: "invalid-reference", objectId, referencedId };
+}
+
 function sortedOwnEntries(
   snapshot: SchemaSnapshot,
 ): readonly (readonly [ObjectId, DatabaseObject])[] {
@@ -148,6 +155,156 @@ function ownershipHasCycle(
   }
 
   return false;
+}
+
+function hasDuplicates(ids: readonly ObjectId[]): boolean {
+  return new Set(ids).size !== ids.length;
+}
+
+function validateColumnReferences(
+  snapshot: SchemaSnapshot,
+  objectId: ObjectId,
+  parentId: ObjectId,
+  columnIds: readonly ObjectId[],
+  problems: SemanticProblem[],
+): void {
+  const seen = new Set<ObjectId>();
+
+  for (const columnId of columnIds) {
+    if (seen.has(columnId)) {
+      continue;
+    }
+
+    seen.add(columnId);
+    const column = ownObject(snapshot, columnId);
+
+    if (
+      !column ||
+      column.kind !== "column" ||
+      column.parentId !== parentId
+    ) {
+      problems.push(invalidReferenceProblem(objectId, columnId));
+    }
+  }
+}
+
+function validateObjectReferences(
+  snapshot: SchemaSnapshot,
+  entries: readonly (readonly [ObjectId, DatabaseObject])[],
+  problems: SemanticProblem[],
+): void {
+  for (const [, object] of entries) {
+    if (
+      object.kind !== "primary-key" &&
+      object.kind !== "unique-constraint" &&
+      object.kind !== "foreign-key" &&
+      object.kind !== "index"
+    ) {
+      continue;
+    }
+
+    if (object.columnIds.length === 0) {
+      problems.push(
+        invalidAddressProblem(object.id, "empty-column-reference-list"),
+      );
+    }
+
+    if (hasDuplicates(object.columnIds)) {
+      problems.push(
+        invalidAddressProblem(object.id, "duplicate-column-reference"),
+      );
+    }
+
+    validateColumnReferences(
+      snapshot,
+      object.id,
+      object.parentId,
+      object.columnIds,
+      problems,
+    );
+
+    if (object.kind !== "foreign-key") {
+      continue;
+    }
+
+    const referencedTable = ownObject(snapshot, object.referencedTableId);
+    const referencedTableIsValid = referencedTable?.kind === "table";
+
+    if (!referencedTableIsValid) {
+      problems.push(
+        invalidReferenceProblem(object.id, object.referencedTableId),
+      );
+    }
+
+    if (object.referencedColumnIds.length === 0) {
+      problems.push(
+        invalidAddressProblem(object.id, "empty-referenced-column-list"),
+      );
+    }
+
+    if (hasDuplicates(object.referencedColumnIds)) {
+      problems.push(
+        invalidAddressProblem(
+          object.id,
+          "duplicate-referenced-column-reference",
+        ),
+      );
+    }
+
+    const seenReferencedColumns = new Set<ObjectId>();
+
+    for (const columnId of object.referencedColumnIds) {
+      if (seenReferencedColumns.has(columnId)) {
+        continue;
+      }
+
+      seenReferencedColumns.add(columnId);
+      const column = ownObject(snapshot, columnId);
+
+      if (
+        !column ||
+        column.kind !== "column" ||
+        (referencedTableIsValid &&
+          column.parentId !== object.referencedTableId)
+      ) {
+        problems.push(invalidReferenceProblem(object.id, columnId));
+      }
+    }
+
+    if (object.columnIds.length !== object.referencedColumnIds.length) {
+      problems.push(
+        invalidAddressProblem(
+          object.id,
+          "foreign-key-column-count-mismatch",
+        ),
+      );
+    }
+  }
+}
+
+function validateUniqueObjectAddresses(
+  entries: readonly (readonly [ObjectId, DatabaseObject])[],
+  problems: SemanticProblem[],
+): void {
+  const tableAddresses = new Set<string>();
+  const ownedAddresses = new Set<string>();
+
+  for (const [registryId, object] of entries) {
+    const addressKey =
+      object.kind === "table"
+        ? JSON.stringify([object.namespace, object.name])
+        : JSON.stringify([object.parentId, object.kind, object.name]);
+    const seenAddresses =
+      object.kind === "table" ? tableAddresses : ownedAddresses;
+
+    if (seenAddresses.has(addressKey)) {
+      problems.push(
+        invalidAddressProblem(registryId, "duplicate-object-address"),
+      );
+    } else {
+      seenAddresses.add(addressKey);
+    }
+  }
 }
 
 export function validateSchemaSnapshot(
@@ -248,6 +405,9 @@ export function validateSchemaSnapshot(
       problems.push(invalidAddressProblem(object.id, "column-not-listed"));
     }
   }
+
+  validateObjectReferences(snapshot, entries, problems);
+  validateUniqueObjectAddresses(entries, problems);
 
   if (problems.length > 0) {
     return { ok: false, problems };
