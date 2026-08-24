@@ -48,6 +48,11 @@ export interface ObjectIdentityKindMismatchProblem {
   readonly targetKind: DatabaseObject["kind"];
 }
 
+export interface UnsupportedObjectKindProblem {
+  readonly kind: "unsupported-object-kind";
+  readonly objectId: ObjectId;
+}
+
 export type InvalidSchemaInvariantRule =
   | "relation-name-collision"
   | "constraint-name-collision"
@@ -77,6 +82,7 @@ export type SemanticProblem =
   | InvalidReferenceProblem
   | DuplicateObjectIdentityProblem
   | ObjectIdentityKindMismatchProblem
+  | UnsupportedObjectKindProblem
   | InvalidSchemaInvariantProblem
   | InvalidSchemaOperationProblem;
 

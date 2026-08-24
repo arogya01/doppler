@@ -10,6 +10,7 @@ import {
   type ObjectId,
   type SchemaSnapshot,
   type TableObject,
+  validateSchemaSnapshot,
 } from ".";
 
 function deepFreeze<T>(value: T): T {
@@ -216,6 +217,59 @@ describe("semantic snapshot comparison", () => {
           baseKind: "table",
           targetKind: "column",
         },
+      ],
+    });
+  });
+
+  test("rejects a one-sided unsupported kind instead of reporting an addition", () => {
+    const viewId = objectId("view_customer_emails");
+    const unknownTarget = {
+      formatVersion: 1,
+      objects: {
+        [viewId]: {
+          id: viewId,
+          kind: "view",
+          namespace: "public",
+          name: "customer_emails",
+        },
+      },
+    } as unknown as SchemaSnapshot;
+
+    expect(
+      createSemanticEngine(objectKindRegistry).compareSnapshots({
+        base: { formatVersion: 1, objects: {} },
+        target: unknownTarget,
+      }),
+    ).toEqual({
+      ok: false,
+      problems: [{ kind: "unsupported-object-kind", objectId: viewId }],
+    });
+  });
+
+  test("rejects a shared unsupported kind without dispatching a handler", () => {
+    const viewId = objectId("view_customer_emails");
+    const unknownSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [viewId]: {
+          id: viewId,
+          kind: "view",
+          namespace: "public",
+          name: "customer_emails",
+        },
+      },
+    } as unknown as SchemaSnapshot;
+
+    expect(
+      createSemanticEngine(objectKindRegistry).compareSnapshots({
+        base: unknownSnapshot,
+        target: structuredClone(unknownSnapshot),
+      }),
+    ).toEqual({
+      ok: false,
+      problems: [
+        { kind: "unsupported-object-kind", objectId: viewId },
+        { kind: "unsupported-object-kind", objectId: viewId },
       ],
     });
   });
@@ -544,5 +598,84 @@ describe("semantic snapshot comparison", () => {
     ]);
     expect(rerun.value.changes).toEqual(first.value.changes);
     expect(reversed.value.changes).toEqual(first.value.changes);
+  });
+
+  test("detaches diff snapshots from caller-owned registries, objects, and arrays", () => {
+    const prototypeId = objectId("__proto__");
+    const mutableBase = structuredClone(base);
+    const mutableTarget = structuredClone(target);
+    const baseObjects = mutableBase.objects as Record<ObjectId, DatabaseObject>;
+    const targetObjects = mutableTarget.objects as Record<
+      ObjectId,
+      DatabaseObject
+    >;
+    const prototypeTable: TableObject = {
+      id: prototypeId,
+      kind: "table",
+      namespace: "public",
+      name: "prototype_table",
+      columnIds: [],
+    };
+    Object.defineProperty(baseObjects, prototypeId, {
+      value: prototypeTable,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(targetObjects, prototypeId, {
+      value: structuredClone(prototypeTable),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    const expectedBase = structuredClone(mutableBase);
+    const expectedTarget = structuredClone(mutableTarget);
+    const result = createSemanticEngine(objectKindRegistry).compareSnapshots({
+      base: mutableBase,
+      target: mutableTarget,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const expectedChanges = structuredClone(result.value.changes);
+    expect(Object.getPrototypeOf(result.value.base.objects)).toBeNull();
+    expect(Object.getPrototypeOf(result.value.target.objects)).toBeNull();
+    expect(result.value.base.objects).not.toBe(mutableBase.objects);
+    expect(result.value.target.objects).not.toBe(mutableTarget.objects);
+    expect(result.value.base.objects[tableCustomers]).not.toBe(
+      mutableBase.objects[tableCustomers],
+    );
+    expect(tableAt(result.value.base, tableCustomers).columnIds).not.toBe(
+      tableAt(mutableBase, tableCustomers).columnIds,
+    );
+
+    const mutableBaseTable = tableAt(mutableBase, tableCustomers) as unknown as {
+      name: string;
+      columnIds: ObjectId[];
+    };
+    const mutableTargetColumn = columnAt(
+      mutableTarget,
+      columnEmail,
+    ) as unknown as { name: string };
+    const mutableTargetIndex = indexAt(
+      mutableTarget,
+      indexEmail,
+    ) as unknown as { columnIds: ObjectId[] };
+
+    delete baseObjects[prototypeId];
+    delete targetObjects[indexEmail];
+    mutableBaseTable.name = "caller_changed_table";
+    mutableBaseTable.columnIds.push(objectId("caller_added_column"));
+    mutableTargetColumn.name = "caller_changed_column";
+    mutableTargetIndex.columnIds.push(objectId("caller_added_index_column"));
+
+    expect(result.value.base).toEqual(expectedBase);
+    expect(result.value.target).toEqual(expectedTarget);
+    expect(result.value.changes).toEqual(expectedChanges);
+    expect(validateSchemaSnapshot(result.value.base).ok).toBe(true);
+    expect(validateSchemaSnapshot(result.value.target).ok).toBe(true);
+    expect(result.value.base.objects[prototypeId]?.id).toBe(prototypeId);
+    expect(result.value.target.objects[prototypeId]?.id).toBe(prototypeId);
   });
 });

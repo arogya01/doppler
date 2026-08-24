@@ -48,6 +48,26 @@ test("validation brands a valid snapshot without copying or mutating it", () => 
   expect(validateSchemaSnapshot(snapshot)).toEqual({ ok: true, value: snapshot });
 });
 
+test("validation rejects an unsupported runtime object kind before branding", () => {
+  const viewId = objectId("view_customer_emails");
+  const snapshot = {
+    formatVersion: 1,
+    objects: {
+      [viewId]: {
+        id: viewId,
+        kind: "view",
+        namespace: "public",
+        name: "customer_emails",
+      },
+    },
+  } as unknown as SchemaSnapshot;
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [{ kind: "unsupported-object-kind", objectId: viewId }],
+  });
+});
+
 test("validation rejects a correctly positioned column in another namespace", () => {
   const tableId = objectId("table_customers");
   const columnId = objectId("column_email");

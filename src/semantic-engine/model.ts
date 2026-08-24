@@ -81,6 +81,17 @@ export type DatabaseObject =
   | ForeignKeyObject
   | IndexObject;
 
+const supportedObjectKinds: ReadonlySet<unknown> = new Set<
+  DatabaseObject["kind"]
+>([
+  "table",
+  "column",
+  "primary-key",
+  "unique-constraint",
+  "foreign-key",
+  "index",
+]);
+
 export interface SchemaSnapshot {
   readonly formatVersion: 1;
   readonly objects: Readonly<Record<ObjectId, DatabaseObject>>;
@@ -334,14 +345,21 @@ export function validateSchemaSnapshot(
 ): SemanticResult<ValidatedSchemaSnapshot> {
   const entries = sortedOwnEntries(snapshot);
   const problems: SemanticProblem[] = [];
+  const supportedEntries: (readonly [ObjectId, DatabaseObject])[] = [];
 
   for (const [registryId, object] of entries) {
     if (object.id !== registryId) {
       problems.push(invalidAddressProblem(registryId, "registry-key-mismatch"));
     }
+
+    if (!supportedObjectKinds.has(object.kind)) {
+      problems.push({ kind: "unsupported-object-kind", objectId: registryId });
+    } else {
+      supportedEntries.push([registryId, object]);
+    }
   }
 
-  for (const [, object] of entries) {
+  for (const [, object] of supportedEntries) {
     if (object.kind === "table") {
       continue;
     }
@@ -367,7 +385,7 @@ export function validateSchemaSnapshot(
     }
   }
 
-  for (const [, object] of entries) {
+  for (const [, object] of supportedEntries) {
     if (object.kind !== "table") {
       continue;
     }
@@ -412,7 +430,7 @@ export function validateSchemaSnapshot(
     }
   }
 
-  for (const [, object] of entries) {
+  for (const [, object] of supportedEntries) {
     if (object.kind !== "column") {
       continue;
     }
@@ -428,8 +446,8 @@ export function validateSchemaSnapshot(
     }
   }
 
-  validateObjectReferences(snapshot, entries, problems);
-  validateUniqueObjectAddresses(snapshot, entries, problems);
+  validateObjectReferences(snapshot, supportedEntries, problems);
+  validateUniqueObjectAddresses(snapshot, supportedEntries, problems);
 
   if (problems.length > 0) {
     return { ok: false, problems };

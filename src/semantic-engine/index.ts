@@ -39,6 +39,7 @@ export {
   type ObjectIdentityKindMismatchProblem,
   type SemanticProblem,
   type SemanticResult,
+  type UnsupportedObjectKindProblem,
 } from "./result";
 export {
   type CompareSnapshotsInput,

@@ -143,6 +143,20 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+function detachedSnapshot(
+  snapshot: ValidatedSchemaSnapshot,
+): SemanticResult<ValidatedSchemaSnapshot> {
+  const objects = Object.create(null) as Record<ObjectId, DatabaseObject>;
+
+  for (const objectId of (Object.keys(snapshot.objects) as ObjectId[]).sort(
+    compareCodeUnits,
+  )) {
+    objects[objectId] = detachedObject(ownObject(snapshot, objectId)!);
+  }
+
+  return validateSchemaSnapshot({ formatVersion: 1, objects });
+}
+
 function compareAddresses(
   left: readonly string[],
   right: readonly string[],
@@ -215,8 +229,21 @@ export function compareSchemaSnapshots(
     };
   }
 
-  const base = baseResult.value;
-  const target = targetResult.value;
+  const detachedBaseResult = detachedSnapshot(baseResult.value);
+  const detachedTargetResult = detachedSnapshot(targetResult.value);
+
+  if (!detachedBaseResult.ok || !detachedTargetResult.ok) {
+    return {
+      ok: false,
+      problems: [
+        ...(detachedBaseResult.ok ? [] : detachedBaseResult.problems),
+        ...(detachedTargetResult.ok ? [] : detachedTargetResult.problems),
+      ],
+    };
+  }
+
+  const base = detachedBaseResult.value;
+  const target = detachedTargetResult.value;
   const objectIds = [...new Set<ObjectId>([
     ...(Object.keys(base.objects) as ObjectId[]),
     ...(Object.keys(target.objects) as ObjectId[]),
