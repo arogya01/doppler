@@ -57,7 +57,8 @@ export type InvalidSchemaInvariantRule =
   | "relation-name-collision"
   | "constraint-name-collision"
   | "multiple-primary-keys"
-  | "foreign-key-target-not-unique";
+  | "foreign-key-target-not-unique"
+  | "foreign-key-type-mismatch";
 
 export interface InvalidSchemaInvariantProblem {
   readonly kind: "invalid-schema-invariant";

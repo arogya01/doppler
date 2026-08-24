@@ -48,22 +48,25 @@ function unsupported(
 }
 
 interface SqlAction {
+  readonly key: string;
   readonly objectId: ObjectId;
   readonly sql: string | undefined;
+  readonly stage: number;
+  readonly sequence: number;
 }
 
 class SqlActionMinHeap {
-  readonly #values: ObjectId[] = [];
+  readonly #values: string[] = [];
 
   constructor(
-    private readonly compare: (left: ObjectId, right: ObjectId) => number,
+    private readonly compare: (left: string, right: string) => number,
   ) {}
 
   get size(): number {
     return this.#values.length;
   }
 
-  push(value: ObjectId): void {
+  push(value: string): void {
     let index = this.#values.push(value) - 1;
     while (index > 0) {
       const parentIndex = Math.floor((index - 1) / 2);
@@ -74,7 +77,7 @@ class SqlActionMinHeap {
     this.#values[index] = value;
   }
 
-  pop(): ObjectId | undefined {
+  pop(): string | undefined {
     const first = this.#values[0];
     const last = this.#values.pop();
     if (first === undefined || last === undefined || this.#values.length === 0) {
@@ -106,9 +109,17 @@ function sqlActionComparator(
   snapshot: ValidatedSchemaSnapshot,
   registry: ObjectKindRegistry,
   positionOrderedAdditions: ReadonlySet<ObjectId>,
+  actionByKey: ReadonlyMap<string, SqlAction>,
 ) {
   const canonical = postgresObjectComparator(snapshot, registry);
-  return (leftId: ObjectId, rightId: ObjectId): number => {
+  return (leftKey: string, rightKey: string): number => {
+    const leftAction = actionByKey.get(leftKey)!;
+    const rightAction = actionByKey.get(rightKey)!;
+    if (leftAction.stage !== rightAction.stage) {
+      return leftAction.stage - rightAction.stage;
+    }
+    const leftId = leftAction.objectId;
+    const rightId = rightAction.objectId;
     const left = snapshot.objects[leftId]!;
     const right = snapshot.objects[rightId]!;
     if (
@@ -134,7 +145,12 @@ function sqlActionComparator(
         return leftOrder - rightOrder;
       }
     }
-    return canonical(left, right);
+    const canonicalOrder = canonical(left, right);
+    if (canonicalOrder !== 0) return canonicalOrder;
+    if (leftAction.sequence !== rightAction.sequence) {
+      return leftAction.sequence - rightAction.sequence;
+    }
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
   };
 }
 
@@ -149,33 +165,53 @@ function orderSqlActions(input: {
 }):
   | { readonly ok: true; readonly actions: readonly SqlAction[] }
   | { readonly ok: false; readonly problem: UnsupportedRenderingProblem } {
-  const actionById = new Map(
-    input.actions.map((action) => [action.objectId, action]),
+  const actionByKey = new Map(
+    input.actions.map((action) => [action.key, action]),
   );
-  const dependencies = new Map<ObjectId, Set<ObjectId>>(
-    [...actionById.keys()].map((objectId) => [objectId, new Set()]),
+  const actionKeysByObjectId = new Map<ObjectId, string[]>();
+  for (const action of input.actions) {
+    const keys = actionKeysByObjectId.get(action.objectId) ?? [];
+    keys.push(action.key);
+    actionKeysByObjectId.set(action.objectId, keys);
+  }
+  const dependencies = new Map<string, Set<string>>(
+    [...actionByKey.keys()].map((actionKey) => [actionKey, new Set()]),
   );
-  for (const objectId of actionById.keys()) {
+  for (const action of input.actions) {
     const creationDependencies = [
-      ...input.graph.directDependencyIds(objectId),
-      ...input.proof.providerIds(objectId),
+      ...input.graph.directDependencyIds(action.objectId),
+      ...input.proof.providerIds(action.objectId),
+      ...input.proof.endpointColumnIds(action.objectId),
     ];
     for (const dependencyId of creationDependencies) {
-      if (!actionById.has(dependencyId)) continue;
-      if (input.direction === "creation") {
-        dependencies.get(objectId)!.add(dependencyId);
-      } else {
-        dependencies.get(dependencyId)!.add(objectId);
+      for (const dependencyKey of actionKeysByObjectId.get(dependencyId) ?? []) {
+        if (dependencyKey === action.key) continue;
+        if (input.direction === "creation") {
+          dependencies.get(action.key)!.add(dependencyKey);
+        } else {
+          dependencies.get(dependencyKey)!.add(action.key);
+        }
       }
     }
   }
 
-  const dependents = new Map<ObjectId, Set<ObjectId>>();
-  for (const [objectId, objectDependencies] of dependencies) {
-    for (const dependencyId of objectDependencies) {
-      const current = dependents.get(dependencyId) ?? new Set<ObjectId>();
-      current.add(objectId);
-      dependents.set(dependencyId, current);
+  for (const actionKeys of actionKeysByObjectId.values()) {
+    const orderedKeys = [...actionKeys].sort((leftKey, rightKey) => {
+      const left = actionByKey.get(leftKey)!;
+      const right = actionByKey.get(rightKey)!;
+      return left.sequence - right.sequence;
+    });
+    for (let index = 1; index < orderedKeys.length; index += 1) {
+      dependencies.get(orderedKeys[index]!)!.add(orderedKeys[index - 1]!);
+    }
+  }
+
+  const dependents = new Map<string, Set<string>>();
+  for (const [actionKey, actionDependencies] of dependencies) {
+    for (const dependencyKey of actionDependencies) {
+      const current = dependents.get(dependencyKey) ?? new Set<string>();
+      current.add(actionKey);
+      dependents.set(dependencyKey, current);
     }
   }
   const ready = new SqlActionMinHeap(
@@ -183,31 +219,34 @@ function orderSqlActions(input: {
       input.snapshot,
       input.registry,
       input.positionOrderedAdditions ?? new Set(),
+      actionByKey,
     ),
   );
-  for (const [objectId, objectDependencies] of dependencies) {
-    if (objectDependencies.size === 0) ready.push(objectId);
+  for (const [actionKey, actionDependencies] of dependencies) {
+    if (actionDependencies.size === 0) ready.push(actionKey);
   }
 
   const ordered: SqlAction[] = [];
   while (ready.size > 0) {
-    const objectId = ready.pop()!;
-    ordered.push(actionById.get(objectId)!);
-    for (const dependentId of dependents.get(objectId) ?? []) {
-      const remaining = dependencies.get(dependentId)!;
-      remaining.delete(objectId);
-      if (remaining.size === 0) ready.push(dependentId);
+    const actionKey = ready.pop()!;
+    ordered.push(actionByKey.get(actionKey)!);
+    for (const dependentKey of dependents.get(actionKey) ?? []) {
+      const remaining = dependencies.get(dependentKey)!;
+      remaining.delete(actionKey);
+      if (remaining.size === 0) ready.push(dependentKey);
     }
   }
-  if (ordered.length !== actionById.size) {
-    const orderedIds = new Set(ordered.map((action) => action.objectId));
+  if (ordered.length !== actionByKey.size) {
+    const orderedKeys = new Set(ordered.map((action) => action.key));
     return {
       ok: false,
       problem: unsupported(
         "sql-dependency-cycle",
-        [...actionById.keys()]
-          .filter((objectId) => !orderedIds.has(objectId))
-          .sort(compareIds),
+        [...new Set(
+          [...actionByKey]
+            .filter(([actionKey]) => !orderedKeys.has(actionKey))
+            .map(([, action]) => action.objectId),
+        )].sort(compareIds),
       ),
     };
   }
@@ -514,10 +553,11 @@ export function renderMigration(
       problems.push({ kind: "unsupported-rendering", ...problem });
     }
   }
-  const immediate: string[] = [];
+  const immediate: SqlAction[] = [];
+  const typeChangedColumnIds = new Set<ObjectId>();
   const preDrops = new Map<ObjectId, string>();
   const deferredAdds = new Map<ObjectId, string>();
-  for (const change of properties) {
+  for (const [sequence, change] of properties.entries()) {
     const base = diff.base.objects[change.objectId]!;
     const target = diff.target.objects[change.objectId]!;
     const rendered = handlerFor(registry, target).postgres.propertyChanged(
@@ -529,7 +569,18 @@ export function renderMigration(
     if (rendered.problem) {
       problems.push({ kind: "unsupported-rendering", ...rendered.problem });
     }
-    if (rendered.immediate) immediate.push(rendered.immediate);
+    if (rendered.immediate) {
+      immediate.push({
+        key: `property:${change.objectId}:${change.property}`,
+        objectId: change.objectId,
+        sql: rendered.immediate,
+        stage: 0,
+        sequence,
+      });
+      if (change.property === "dataType" && target.kind === "column") {
+        typeChangedColumnIds.add(target.id);
+      }
+    }
     if (rendered.preDrop) preDrops.set(change.objectId, rendered.preDrop);
     if (rendered.deferredAdd) {
       deferredAdds.set(change.objectId, rendered.deferredAdd);
@@ -539,7 +590,6 @@ export function renderMigration(
     const base = diff.base.objects[target.id];
     if (base === undefined) continue;
     const baseProviderIds = baseProof.providerIds(target.id);
-    if (baseProviderIds.length === 0) continue;
     const targetProviderIds = new Set(targetProof.providerIds(target.id));
     const providerWillBeReplaced = baseProviderIds.some(
       (providerId) =>
@@ -548,7 +598,10 @@ export function renderMigration(
         recreateFromBaseIds.has(providerId) ||
         preDrops.has(providerId),
     );
-    if (!providerWillBeReplaced) continue;
+    const endpointWillBeCast = targetProof
+      .endpointColumnIds(target.id)
+      .some((columnId) => typeChangedColumnIds.has(columnId));
+    if (!providerWillBeReplaced && !endpointWillBeCast) continue;
     const drop = handlerFor(registry, target).postgres.removed(target, context);
     const add = handlerFor(registry, target).postgres.added(target, context);
     if (drop && !preDrops.has(target.id)) preDrops.set(target.id, drop);
@@ -560,13 +613,22 @@ export function renderMigration(
 
   const destructivePlan = orderSqlActions({
     actions: [
-      ...[...preDrops].map(([objectId, sql]) => ({ objectId, sql })),
+      ...[...preDrops].map(([objectId, sql], sequence) => ({
+        key: `pre-drop:${objectId}`,
+        objectId,
+        sql,
+        stage: 0,
+        sequence,
+      })),
       ...removals.map((change) => ({
+        key: `remove:${change.objectId}`,
         objectId: change.objectId,
         sql: handlerFor(registry, change.base).postgres.removed(
           change.base,
           context,
         ),
+        stage: 1,
+        sequence: 0,
       })),
     ],
     snapshot: diff.base,
@@ -579,14 +641,24 @@ export function renderMigration(
     return { ok: false, problems: [destructivePlan.problem] };
   }
   const creationActions = [
-    ...additions.map((change) => ({
+    ...immediate,
+    ...additions.map((change, sequence) => ({
+      key: `add:${change.objectId}`,
       objectId: change.objectId,
       sql: handlerFor(registry, change.target).postgres.added(
         change.target,
         context,
       ),
+      stage: 1,
+      sequence,
     })),
-    ...[...deferredAdds].map(([objectId, sql]) => ({ objectId, sql })),
+    ...[...deferredAdds].map(([objectId, sql], sequence) => ({
+      key: `deferred-add:${objectId}`,
+      objectId,
+      sql,
+      stage: 1,
+      sequence,
+    })),
   ];
   const creationPlan = orderSqlActions({
     actions: creationActions,
@@ -610,7 +682,6 @@ export function renderMigration(
     ...renamePlan.statements,
     ...namespaceRelocationPlan.statements,
     ...destructiveStatements,
-    ...immediate,
     ...creationStatements,
   ];
   return {

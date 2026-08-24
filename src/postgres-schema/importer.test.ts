@@ -611,6 +611,32 @@ test("reports an omitted foreign-key target when the table has no primary key", 
   });
 });
 
+test("rejects imported foreign keys whose endpoint types differ", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE child (parent_id integer REFERENCES parent (id));
+      CREATE TABLE parent (id text PRIMARY KEY);
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          {
+            kind: "invalid-schema-invariant",
+            rule: "foreign-key-type-mismatch",
+            objectIds: ["object-3", "object-2", "object-5"],
+          },
+        ],
+      },
+    ],
+  });
+});
+
 test("reports an omitted foreign-key target when the table has ambiguous primary keys", async () => {
   const result = await postgresSchema.importSql({
     sql: `

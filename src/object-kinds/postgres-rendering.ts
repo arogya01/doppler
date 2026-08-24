@@ -64,6 +64,10 @@ export interface PostgresInvariantClaims {
     readonly tableId: ObjectId;
     readonly columnIds: readonly ObjectId[];
   };
+  readonly foreignKeyEndpoints?: {
+    readonly localColumnIds: readonly ObjectId[];
+    readonly referencedColumnIds: readonly ObjectId[];
+  };
 }
 
 export interface PostgresPropertyRendering {
@@ -462,12 +466,20 @@ export const uniqueConstraintPostgres =
 export const foreignKeyPostgres: PostgresObjectRendering<ForeignKeyObject> = {
   sortRank: 4,
   invariantClaims: (object, snapshot) => {
+    const localColumnsExist = object.columnIds.every((columnId) => {
+      const column = snapshot.objects[columnId];
+      return column?.kind === "column" && column.parentId === object.parentId;
+    });
     const targetColumnsExist = object.referencedColumnIds.every((columnId) => {
       const column = snapshot.objects[columnId];
       return (
         column?.kind === "column" && column.parentId === object.referencedTableId
       );
     });
+    const endpointsExist =
+      localColumnsExist &&
+      targetColumnsExist &&
+      object.columnIds.length === object.referencedColumnIds.length;
     return {
       constraint: { ownerId: object.parentId, name: object.name },
       ...(targetColumnsExist
@@ -475,6 +487,14 @@ export const foreignKeyPostgres: PostgresObjectRendering<ForeignKeyObject> = {
             foreignKeyTarget: {
               tableId: object.referencedTableId,
               columnIds: object.referencedColumnIds,
+            },
+          }
+        : {}),
+      ...(endpointsExist
+        ? {
+            foreignKeyEndpoints: {
+              localColumnIds: object.columnIds,
+              referencedColumnIds: object.referencedColumnIds,
             },
           }
         : {}),

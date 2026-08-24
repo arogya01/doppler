@@ -42,6 +42,7 @@ function collisionProblems(
 export interface PostgresInvariantProof {
   readonly problems: readonly InvalidSchemaInvariantProblem[];
   providerIds(objectId: ObjectId): readonly ObjectId[];
+  endpointColumnIds(objectId: ObjectId): readonly ObjectId[];
   isDependency(objectId: ObjectId): boolean;
 }
 
@@ -58,6 +59,13 @@ export function buildPostgresInvariantProof(
     readonly tableId: ObjectId;
     readonly columnIds: readonly ObjectId[];
   }[] = [];
+  const foreignKeyEndpoints = new Map<
+    ObjectId,
+    {
+      readonly localColumnIds: readonly ObjectId[];
+      readonly referencedColumnIds: readonly ObjectId[];
+    }
+  >();
 
   for (const object of Object.values(snapshot.objects).sort((left, right) =>
     compareText(left.id, right.id),
@@ -99,6 +107,9 @@ export function buildPostgresInvariantProof(
         ...claims.foreignKeyTarget,
       });
     }
+    if (claims.foreignKeyEndpoints !== undefined) {
+      foreignKeyEndpoints.set(object.id, claims.foreignKeyEndpoints);
+    }
   }
 
   const problems: InvalidSchemaInvariantProblem[] = [
@@ -134,12 +145,44 @@ export function buildPostgresInvariantProof(
     }
   }
 
+  for (const [foreignKeyId, endpoints] of [...foreignKeyEndpoints].sort(
+    ([left], [right]) => compareText(left, right),
+  )) {
+    const mismatchedIds: ObjectId[] = [];
+    for (let index = 0; index < endpoints.localColumnIds.length; index += 1) {
+      const localColumnId = endpoints.localColumnIds[index]!;
+      const referencedColumnId = endpoints.referencedColumnIds[index]!;
+      const localColumn = snapshot.objects[localColumnId];
+      const referencedColumn = snapshot.objects[referencedColumnId];
+      if (
+        localColumn?.kind === "column" &&
+        referencedColumn?.kind === "column" &&
+        localColumn.dataType !== referencedColumn.dataType
+      ) {
+        mismatchedIds.push(localColumnId, referencedColumnId);
+      }
+    }
+    if (mismatchedIds.length > 0) {
+      problems.push({
+        kind: "invalid-schema-invariant",
+        rule: "foreign-key-type-mismatch",
+        objectIds: [foreignKeyId, ...mismatchedIds],
+      });
+    }
+  }
+
   const dependencyObjectIds = new Set(
     [...providersByForeignKey.values()].flat(),
   );
   return {
     problems,
     providerIds: (objectId) => providersByForeignKey.get(objectId) ?? [],
+    endpointColumnIds: (objectId) => {
+      const endpoints = foreignKeyEndpoints.get(objectId);
+      return endpoints === undefined
+        ? []
+        : [...endpoints.localColumnIds, ...endpoints.referencedColumnIds];
+    },
     isDependency: (objectId) => dependencyObjectIds.has(objectId),
   };
 }

@@ -552,6 +552,160 @@ ALTER TABLE "public"."destination"
   });
 });
 
+test("rebinds an unchanged foreign key around both supported endpoint casts", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const parentPk = id("primary_key_parent");
+  const child = id("table_child");
+  const childParent = id("column_child_parent");
+  const fk = id("foreign_key_child_parent");
+  const base = schema(
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+    {
+      id: parentPk,
+      kind: "primary-key",
+      namespace: "public",
+      name: "parent_pkey",
+      parentId: parent,
+      columnIds: [parentId],
+    },
+    table(child, "child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    foreignKey(
+      fk,
+      child,
+      "child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  );
+  const target = schema(
+    ...Object.values(base.objects).map((object) =>
+      object.id === parentId || object.id === childParent
+        ? { ...object, dataType: "text" as const }
+        : object,
+    ),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."child"
+  DROP CONSTRAINT "child_parent_fkey";
+
+ALTER TABLE "public"."child"
+  ALTER COLUMN "parent_id" TYPE TEXT USING "parent_id"::TEXT;
+
+ALTER TABLE "public"."parent"
+  ALTER COLUMN "id" TYPE TEXT USING "id"::TEXT;
+
+ALTER TABLE "public"."child"
+  ADD CONSTRAINT "child_parent_fkey" FOREIGN KEY ("parent_id") REFERENCES "public"."parent" ("id");
+`,
+  });
+});
+
+test("rejects a full schema whose foreign-key endpoint types differ", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const parentPk = id("primary_key_parent");
+  const child = id("table_child");
+  const childParent = id("column_child_parent");
+  const fk = id("foreign_key_child_parent");
+  const invalid = schema(
+    table(parent, "parent", [parentId]),
+    {
+      id: parentId,
+      kind: "column",
+      namespace: "public",
+      name: "id",
+      parentId: parent,
+      dataType: "text",
+      nullable: false,
+      position: 0,
+    },
+    {
+      id: parentPk,
+      kind: "primary-key",
+      namespace: "public",
+      name: "parent_pkey",
+      parentId: parent,
+      columnIds: [parentId],
+    },
+    table(child, "child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    foreignKey(
+      fk,
+      child,
+      "child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  );
+
+  expect(postgresSchema.renderSnapshot(invalid)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-invariant",
+        rule: "foreign-key-type-mismatch",
+        objectIds: [fk, childParent, parentId],
+      },
+    ],
+  });
+});
+
+test("rejects a migration target whose foreign-key endpoint types differ", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const parentPk = id("primary_key_parent");
+  const child = id("table_child");
+  const childParent = id("column_child_parent");
+  const fk = id("foreign_key_child_parent");
+  const base = schema(
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+    {
+      id: parentPk,
+      kind: "primary-key",
+      namespace: "public",
+      name: "parent_pkey",
+      parentId: parent,
+      columnIds: [parentId],
+    },
+    table(child, "child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    foreignKey(
+      fk,
+      child,
+      "child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  );
+  const target = schema(
+    ...Object.values(base.objects).map((object) =>
+      object.id === parentId
+        ? { ...object, dataType: "text" as const }
+        : object,
+    ),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-invariant",
+        rule: "foreign-key-type-mismatch",
+        objectIds: [fk, childParent, parentId],
+      },
+    ],
+  });
+});
+
 test("rejects adding a column into the middle of an existing table", () => {
   const users = id("table_users");
   const first = id("column_first");
