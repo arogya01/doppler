@@ -302,6 +302,14 @@ describe("proof-based three-way merge", () => {
           objects: { [columnEmail]: { dataType: "uuid" } },
         },
         conflicts: [],
+        proofs: [
+          {
+            outcome: "resolved",
+            status: "resolved",
+            resolution: { kind: "use-right" },
+          },
+        ],
+        changeCards: [{ outcome: "resolved", status: "resolved" }],
       },
     });
   });
@@ -325,6 +333,14 @@ describe("proof-based three-way merge", () => {
       value: {
         conflicts: [],
         proposedSnapshot: { objects: { [columnEmail]: { name: "email" } } },
+        proofs: [
+          {
+            outcome: "resolved",
+            status: "resolved",
+            resolution: { kind: "keep-base", conflictId: conflict },
+            conclusion: "The conflict is resolved by keep-base.",
+          },
+        ],
       },
     });
     expect(
@@ -351,6 +367,24 @@ describe("proof-based three-way merge", () => {
         proposedSnapshot: {
           objects: { [columnEmail]: { name: "contact_email" } },
         },
+        proofs: [
+          {
+            outcome: "resolved",
+            status: "resolved",
+            resolution: {
+              kind: "guided",
+              conflictId: conflict,
+              operations: [
+                {
+                  kind: "rename-object",
+                  objectId: columnEmail,
+                  name: "contact_email",
+                },
+              ],
+            },
+            conclusion: "The conflict is resolved by guided.",
+          },
+        ],
       },
     });
   });
@@ -384,6 +418,117 @@ describe("proof-based three-way merge", () => {
       ok: false,
       problems: [
         { kind: "invalid-conflict-resolution", conflictId: competing, reason: "duplicate-resolution" },
+      ],
+    });
+
+  });
+
+  test("rejects empty and semantically no-op guided resolutions", () => {
+    const conflict = mergeConflictId("competing-rename", [columnEmail]);
+    const input = {
+      base,
+      left: withColumn(base, { name: "primary_email" }),
+      right: withColumn(base, { name: "login_email" }),
+    };
+    const engine = createSemanticEngine(objectKindRegistry);
+
+    expect(
+      engine.analyzeMerge({
+        ...input,
+        resolutions: [{ kind: "guided", conflictId: conflict, operations: [] }],
+      }),
+    ).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-conflict-resolution",
+          conflictId: conflict,
+          path: ["resolutions", 0, "operations"],
+          reason: "empty-guided-resolution",
+        },
+      ],
+    });
+
+    expect(
+      engine.analyzeMerge({
+        ...input,
+        resolutions: [
+          {
+            kind: "guided",
+            conflictId: conflict,
+            operations: [
+              { kind: "rename-object", objectId: columnEmail, name: "email" },
+            ],
+          },
+        ],
+      }),
+    ).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-conflict-resolution",
+          conflictId: conflict,
+          reason: "no-op-guided-resolution",
+        },
+      ],
+    });
+
+    expect(
+      engine.analyzeMerge({
+        ...input,
+        resolutions: [
+          {
+            kind: "guided",
+            conflictId: conflict,
+            operations: [
+              {
+                kind: "rename-object",
+                objectId: tableCustomers,
+                name: "renamed_customers",
+              },
+            ],
+          },
+        ],
+      }),
+    ).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-conflict-resolution",
+          conflictId: conflict,
+          reason: "irrelevant-guided-resolution",
+        },
+      ],
+    });
+  });
+
+  test("never throws when a merge snapshot is a hostile proxy", () => {
+    const hostile = new Proxy(base, {
+      ownKeys: () => {
+        throw new Error("hostile ownKeys trap");
+      },
+    });
+    const engine = createSemanticEngine(objectKindRegistry);
+
+    expect(() =>
+      engine.analyzeMerge({
+        base: hostile,
+        left: base,
+        right: base,
+        resolutions: [],
+      }),
+    ).not.toThrow();
+    expect(
+      engine.analyzeMerge({
+        base: hostile,
+        left: base,
+        right: base,
+        resolutions: [],
+      }),
+    ).toMatchObject({
+      ok: false,
+      problems: [
+        { kind: "invalid-schema-shape", reason: "uninspectable-value" },
       ],
     });
   });
@@ -592,6 +737,77 @@ describe("proof-based three-way merge", () => {
     );
   });
 
+  test("groups removed reference dependents into one symmetric lifecycle", () => {
+    const referenceBase = indexedEmail;
+    const dropColumnAndIndex: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [tableCustomers]: {
+          ...(base.objects[tableCustomers] as TableObject),
+          columnIds: [],
+        },
+      },
+    };
+    const renameIndex: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...referenceBase.objects,
+        [indexEmail]: {
+          ...referenceBase.objects[indexEmail]!,
+          name: "customers_email_lookup_idx",
+        },
+      },
+    };
+    const engine = createSemanticEngine(objectKindRegistry);
+    const forward = engine.analyzeMerge({
+      base: referenceBase,
+      left: dropColumnAndIndex,
+      right: renameIndex,
+      resolutions: [],
+    });
+    const swapped = engine.analyzeMerge({
+      base: referenceBase,
+      left: renameIndex,
+      right: dropColumnAndIndex,
+      resolutions: [],
+    });
+
+    expect(forward.ok && swapped.ok).toBe(true);
+    if (!forward.ok || !swapped.ok) return;
+    expect(forward.value.conflicts).toHaveLength(1);
+    expect(forward.value.conflicts[0]).toMatchObject({
+      rule: { code: "drop-versus-modify" },
+      objectIds: [columnEmail, indexEmail].sort(),
+    });
+    expect(forward.value.validation[0]).toMatchObject({ ok: true });
+    expect(swapped.value.conflicts).toEqual(forward.value.conflicts);
+    expect(swapped.value.proofs.map(({ proofKey }) => proofKey)).toEqual(
+      forward.value.proofs.map(({ proofKey }) => proofKey),
+    );
+
+    const conflict = forward.value.conflicts[0]!;
+    const useLeft = engine.analyzeMerge({
+      base: referenceBase,
+      left: dropColumnAndIndex,
+      right: renameIndex,
+      resolutions: [{ kind: "use-left", conflictId: conflict.id }],
+    });
+    const useRight = engine.analyzeMerge({
+      base: referenceBase,
+      left: dropColumnAndIndex,
+      right: renameIndex,
+      resolutions: [{ kind: "use-right", conflictId: conflict.id }],
+    });
+    expect(useLeft).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: dropColumnAndIndex },
+    });
+    expect(useRight).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: renameIndex },
+    });
+  });
+
   test("conflicts on a drop opposed by a new dependency and shows its shortest path", () => {
     const droppingColumn: SchemaSnapshot = {
       formatVersion: 1,
@@ -716,6 +932,140 @@ describe("proof-based three-way merge", () => {
       expect(result.value.proposedSnapshot.objects[leftId]).toBeUndefined();
       expect(result.value.proposedSnapshot.objects[rightId]).toBeUndefined();
     }
+  });
+
+  test("reserves complete owned closures for independent owners at one address", () => {
+    const leftTable = objectId("table_same_address_left");
+    const rightTable = objectId("table_same_address_right");
+    const leftColumn = objectId("column_same_address_left");
+    const rightColumn = objectId("column_same_address_right");
+    const empty: SchemaSnapshot = { formatVersion: 1, objects: {} };
+    const branch = (
+      tableId: ObjectId,
+      columnId: ObjectId,
+      columnName: string,
+    ): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        [tableId]: {
+          id: tableId,
+          kind: "table",
+          namespace: "public",
+          name: "accounts",
+          columnIds: [columnId],
+        },
+        [columnId]: {
+          id: columnId,
+          kind: "column",
+          namespace: "public",
+          name: columnName,
+          parentId: tableId,
+          dataType: "text",
+          nullable: false,
+          position: 0,
+        },
+      },
+    });
+    const left = branch(leftTable, leftColumn, "left_value");
+    const right = branch(rightTable, rightColumn, "right_value");
+    const engine = createSemanticEngine(objectKindRegistry);
+    const unresolved = engine.analyzeMerge({
+      base: empty,
+      left,
+      right,
+      resolutions: [],
+    });
+
+    expect(unresolved.ok).toBe(true);
+    if (!unresolved.ok) return;
+    expect(unresolved.value.conflicts).toHaveLength(1);
+    expect(unresolved.value.conflicts[0]).toMatchObject({
+      rule: { code: "independent-creations-same-address" },
+      objectIds: [leftColumn, rightColumn, leftTable, rightTable].sort(),
+    });
+    expect(unresolved.value.validation).toEqual([
+      { code: "proposed-snapshot-valid", ok: true, problems: [] },
+    ]);
+    const conflict = unresolved.value.conflicts[0]!;
+    const useLeft = engine.analyzeMerge({
+      base: empty,
+      left,
+      right,
+      resolutions: [{ kind: "use-left", conflictId: conflict.id }],
+    });
+    const useRight = engine.analyzeMerge({
+      base: empty,
+      left,
+      right,
+      resolutions: [{ kind: "use-right", conflictId: conflict.id }],
+    });
+    expect(useLeft).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: left },
+    });
+    expect(useRight).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: right },
+    });
+  });
+
+  test("reserves member identities named by a conflicting owner property", () => {
+    const leftColumn = objectId("column_member_left");
+    const rightColumn = objectId("column_member_right");
+    const branch = (columnId: ObjectId, name: string): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        [tableCustomers]: {
+          ...(base.objects[tableCustomers] as TableObject),
+          columnIds: [columnEmail, columnId],
+        },
+        [columnEmail]: base.objects[columnEmail]!,
+        [columnId]: {
+          id: columnId,
+          kind: "column",
+          namespace: "public",
+          name,
+          parentId: tableCustomers,
+          dataType: "text",
+          nullable: true,
+          position: 1,
+        },
+      },
+    });
+    const left = branch(leftColumn, "left_member");
+    const right = branch(rightColumn, "right_member");
+    const engine = createSemanticEngine(objectKindRegistry);
+    const unresolved = engine.analyzeMerge({ base, left, right, resolutions: [] });
+
+    expect(unresolved.ok).toBe(true);
+    if (!unresolved.ok) return;
+    expect(unresolved.value.conflicts).toHaveLength(1);
+    expect(unresolved.value.conflicts[0]).toMatchObject({
+      rule: { code: "same-property" },
+      objectIds: [leftColumn, rightColumn, tableCustomers].sort(),
+    });
+    expect(unresolved.value.validation[0]).toMatchObject({ ok: true });
+    const conflict = unresolved.value.conflicts[0]!;
+    const useLeft = engine.analyzeMerge({
+      base,
+      left,
+      right,
+      resolutions: [{ kind: "use-left", conflictId: conflict.id }],
+    });
+    const useRight = engine.analyzeMerge({
+      base,
+      left,
+      right,
+      resolutions: [{ kind: "use-right", conflictId: conflict.id }],
+    });
+    expect(useLeft).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: left },
+    });
+    expect(useRight).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: right },
+    });
   });
 
   test("turns whole-proposal validation failures into explicit conflicts", () => {
@@ -1221,6 +1571,17 @@ describe("proof-based three-way merge", () => {
         validation: [{ ok: false, problems: [{ kind: "dependency-cycle" }] }],
       },
     });
+    if (result.ok) {
+      expect(new Set(result.value.proofs.map(({ proofKey }) => proofKey)).size)
+        .toBe(result.value.proofs.length);
+      for (const conflict of result.value.conflicts) {
+        expect(
+          result.value.proofs.filter(
+            ({ proofKey }) => proofKey === conflict.proofKey,
+          ),
+        ).toHaveLength(1);
+      }
+    }
   });
 
   test("rejects malformed resolution data without throwing", () => {

@@ -228,7 +228,7 @@ function deduplicateProblems(
   });
 }
 
-export function validateSchemaSnapshotWithRegistry(
+function validateSchemaSnapshotWithRegistryUnsafe(
   snapshot: SchemaSnapshot,
   registry: ObjectKindRegistry,
 ): SemanticResult<ValidatedSchemaSnapshot> {
@@ -369,6 +369,26 @@ export function validateSchemaSnapshotWithRegistry(
   return uniqueProblems.length > 0
     ? { ok: false, problems: uniqueProblems }
     : { ok: true, value: safeSnapshot as ValidatedSchemaSnapshot };
+}
+
+export function validateSchemaSnapshotWithRegistry(
+  snapshot: SchemaSnapshot,
+  registry: ObjectKindRegistry,
+): SemanticResult<ValidatedSchemaSnapshot> {
+  try {
+    return validateSchemaSnapshotWithRegistryUnsafe(snapshot, registry);
+  } catch {
+    return {
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-schema-shape",
+          path: [],
+          reason: "uninspectable-value",
+        },
+      ],
+    };
+  }
 }
 
 export function validateSchemaSnapshot(

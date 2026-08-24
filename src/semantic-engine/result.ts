@@ -107,7 +107,8 @@ export type SchemaShapeReason =
   | "unsupported-version"
   | "unsupported-value"
   | "unknown-field"
-  | "sparse-array-element";
+  | "sparse-array-element"
+  | "uninspectable-value";
 
 export interface InvalidSchemaShapeProblem {
   readonly kind: "invalid-schema-shape";
@@ -133,7 +134,10 @@ export interface InvalidConflictResolutionProblem {
     | "malformed-resolution"
     | "unknown-resolution-kind"
     | "malformed-conflict-id"
-    | "invalid-guided-operation";
+    | "invalid-guided-operation"
+    | "empty-guided-resolution"
+    | "no-op-guided-resolution"
+    | "irrelevant-guided-resolution";
 }
 
 export type SemanticProblem =

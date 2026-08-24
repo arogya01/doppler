@@ -49,6 +49,29 @@ test.each([
   });
 });
 
+test("turns hostile proxy reflection traps into deterministic shape evidence", () => {
+  const hostile = new Proxy(
+    { formatVersion: 1, objects: {} },
+    {
+      ownKeys: () => {
+        throw new Error("hostile ownKeys trap");
+      },
+    },
+  );
+
+  expect(() => validateRaw(hostile)).not.toThrow();
+  expect(validateRaw(hostile)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-shape",
+        path: [],
+        reason: "uninspectable-value",
+      },
+    ],
+  });
+});
+
 test("rejects an inherited format version", () => {
   const input = Object.assign(Object.create({ formatVersion: 1 }), {
     objects: {},
