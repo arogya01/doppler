@@ -33,6 +33,7 @@ export type BuiltInMergeRuleCode =
   | "drop-versus-modify"
   | "drop-versus-new-dependency"
   | "independent-creations-same-address"
+  | "ambiguous-identity-after-lineage-loss"
   | "overlapping-automatic-changes"
   | "overlapping-change"
   | "invalid-proposed-snapshot";
@@ -547,6 +548,8 @@ const ruleSummaries: Readonly<Record<BuiltInMergeRuleCode, string>> = {
     "One branch drops an identity required by a new dependency.",
   "independent-creations-same-address":
     "Independent identities claim the same database address.",
+  "ambiguous-identity-after-lineage-loss":
+    "Both branches remove one known identity and introduce different unlinked successors at the same address.",
   "overlapping-automatic-changes":
     "Compatible lifecycle decisions overlap and must be applied together.",
   "overlapping-change":
@@ -809,6 +812,102 @@ function crossBranchDecisions(
   // Owner removal and all owned descendants form one lifecycle intention.
   const leftRemovals = removalIntentions(registry, leftDiff);
   const rightRemovals = removalIntentions(registry, rightDiff);
+  const leftAdditions = leftDiff.changes.filter(
+    (change): change is Extract<SemanticChange, { kind: "added" }> =>
+      change.kind === "added",
+  );
+  const rightAdditions = rightDiff.changes.filter(
+    (change): change is Extract<SemanticChange, { kind: "added" }> =>
+      change.kind === "added",
+  );
+  const leftRemovedIds = new Set(
+    leftDiff.changes
+      .filter(
+        (change): change is Extract<SemanticChange, { kind: "removed" }> =>
+          change.kind === "removed",
+      )
+      .map(({ objectId }) => objectId),
+  );
+  const rightRemovedIds = new Set(
+    rightDiff.changes
+      .filter(
+        (change): change is Extract<SemanticChange, { kind: "removed" }> =>
+          change.kind === "removed",
+      )
+      .map(({ objectId }) => objectId),
+  );
+
+  // When both branches discard a known identity and independently create
+  // same-address successors, the shared shape is evidence of ambiguity, not
+  // evidence that either new identity continues the old one.
+  for (const leftAddition of leftAdditions) {
+    for (const rightAddition of rightAdditions) {
+      if (
+        leftAddition.objectId === rightAddition.objectId ||
+        stableValue(leftAddition.address) !== stableValue(rightAddition.address)
+      ) {
+        continue;
+      }
+      const leftObject = ownObject(leftDiff.target, leftAddition.objectId);
+      const rightObject = ownObject(rightDiff.target, rightAddition.objectId);
+      if (
+        !leftObject ||
+        !rightObject ||
+        leftObject.kind !== rightObject.kind ||
+        objectOwnerId(leftObject) !== objectOwnerId(rightObject)
+      ) {
+        continue;
+      }
+      const oldIds = [...leftRemovedIds]
+        .filter((oldId) => rightRemovedIds.has(oldId))
+        .filter((oldId) => {
+          const oldObject = ownObject(leftDiff.base, oldId);
+          return (
+            oldObject?.kind === leftObject.kind &&
+            objectOwnerId(oldObject) === objectOwnerId(leftObject)
+          );
+        })
+        .sort(compareText);
+      if (oldIds.length !== 1) continue;
+      const oldId = oldIds[0]!;
+      const leftRemoval = [...leftRemovals.values()].find(({ closureIds }) =>
+        closureIds.includes(oldId),
+      );
+      const rightRemoval = [...rightRemovals.values()].find(({ closureIds }) =>
+        closureIds.includes(oldId),
+      );
+      if (!leftRemoval || !rightRemoval) continue;
+      const affectedIds = [...new Set([
+        ...leftRemoval.affectedIds,
+        ...rightRemoval.affectedIds,
+        leftAddition.objectId,
+        rightAddition.objectId,
+        ...branchChangesRelatedToRemoval(
+          leftDiff.changes,
+          leftAddition.objectId,
+        ),
+        ...branchChangesRelatedToRemoval(
+          rightDiff.changes,
+          rightAddition.objectId,
+        ),
+      ])].sort(compareText);
+      if (affectedIds.some((id) => reserved.has(id))) continue;
+      for (const id of affectedIds) reserved.add(id);
+      decisions.push({
+        outcome: "conflict",
+        rule: mergeRule("ambiguous-identity-after-lineage-loss"),
+        objectIds: [
+          oldId,
+          leftAddition.objectId,
+          rightAddition.objectId,
+        ].sort(compareText),
+        affectedIds,
+        leftChanges: changesForIds(leftGrouped, affectedIds),
+        rightChanges: changesForIds(rightGrouped, affectedIds),
+      });
+    }
+  }
+
   for (const component of removalComponents(leftRemovals, rightRemovals)) {
     const leftClosureIds = [...new Set(
       component.left.flatMap(({ closureIds }) => closureIds),
@@ -825,6 +924,7 @@ function crossBranchDecisions(
         ({ affectedIds: ids }) => ids,
       ),
     )].sort(compareText);
+    if (closureIds.some((id) => reserved.has(id))) continue;
 
     if (component.left.length > 0 && component.right.length > 0) {
       for (const id of affectedIds) reserved.add(id);
@@ -933,14 +1033,6 @@ function crossBranchDecisions(
   }
 
   // Different new identities claiming one address cannot be silently paired.
-  const leftAdditions = leftDiff.changes.filter(
-    (change): change is Extract<SemanticChange, { kind: "added" }> =>
-      change.kind === "added",
-  );
-  const rightAdditions = rightDiff.changes.filter(
-    (change): change is Extract<SemanticChange, { kind: "added" }> =>
-      change.kind === "added",
-  );
   const leftAddedIds = new Set(leftAdditions.map(({ objectId }) => objectId));
   const rightAddedIds = new Set(rightAdditions.map(({ objectId }) => objectId));
   const leftTargetGraph = buildDependencyGraph(leftDiff.target, registry);
@@ -1494,13 +1586,20 @@ function decisionProof(
       : { dependencyPath: decision.dependencyPath }),
     validation: cloneValue(validation),
     ...(resolution === undefined ? {} : { resolution: cloneValue(resolution) }),
-    conclusion: status === "automatic"
-      ? "The proven intentions are retained automatically."
-      : status === "resolved"
-        ? `The conflict is resolved by ${resolution!.kind}.`
-        : resolution === undefined
-          ? "A reviewer must choose a semantic resolution."
-          : "The supplied resolution does not produce a valid proposal.",
+    conclusion:
+      decision.rule.code === "ambiguous-identity-after-lineage-loss"
+        ? status === "resolved"
+          ? `The reviewer selected ${resolution!.kind} without treating either successor as a proven continuation of the removed identity.`
+          : status === "unresolved"
+            ? "Lineage does not prove either new identity continues the removed identity; a reviewer must choose without heuristic pairing."
+            : "The lineage-loss conflict cannot be automatic."
+        : status === "automatic"
+          ? "The proven intentions are retained automatically."
+          : status === "resolved"
+            ? `The conflict is resolved by ${resolution!.kind}.`
+            : resolution === undefined
+              ? "A reviewer must choose a semantic resolution."
+              : "The supplied resolution does not produce a valid proposal.",
   };
 }
 

@@ -1,19 +1,59 @@
 {
   "branches": {
-    "branch_customer_experience": {
-      "headRevisionId": "revision_customer_email_rename",
-      "id": "branch_customer_experience",
-      "name": "customer-experience"
+    "branch_drop_dependency_left": {
+      "headRevisionId": "revision_drop_dependency_left",
+      "id": "branch_drop_dependency_left",
+      "name": "remove-order-status"
+    },
+    "branch_drop_dependency_right": {
+      "headRevisionId": "revision_drop_dependency_right",
+      "id": "branch_drop_dependency_right",
+      "name": "index-order-status"
+    },
+    "branch_lineage_loss_left": {
+      "headRevisionId": "revision_lineage_loss_left",
+      "id": "branch_lineage_loss_left",
+      "name": "restore-contact-name-a"
+    },
+    "branch_lineage_loss_right": {
+      "headRevisionId": "revision_lineage_loss_right",
+      "id": "branch_lineage_loss_right",
+      "name": "restore-contact-name-b"
     },
     "branch_main": {
       "headRevisionId": "revision_commerce_base",
       "id": "branch_main",
       "name": "main"
     },
-    "branch_query_performance": {
-      "headRevisionId": "revision_customer_email_index",
-      "id": "branch_query_performance",
+    "branch_rename_index_left": {
+      "headRevisionId": "revision_rename_index_left",
+      "id": "branch_rename_index_left",
+      "name": "customer-experience"
+    },
+    "branch_rename_index_right": {
+      "headRevisionId": "revision_rename_index_right",
+      "id": "branch_rename_index_right",
       "name": "query-performance"
+    },
+    "branch_same_address_left": {
+      "headRevisionId": "revision_same_address_left",
+      "id": "branch_same_address_left",
+      "name": "index-payment-amount"
+    },
+    "branch_same_address_right": {
+      "headRevisionId": "revision_same_address_right",
+      "id": "branch_same_address_right",
+      "name": "index-payment-reference"
+    },
+    "branch_same_property_left": {
+      "headRevisionId": "revision_same_property_left",
+      "id": "branch_same_property_left",
+      "name": "narrow-payment-amount"
+    },
+    "branch_same_property_right": {
+      "headRevisionId": "revision_same_property_right",
+      "id": "branch_same_property_right",
+      "name": "text-payment-amount"
     }
   },
   "createdAt": "2026-08-25T00:00:00.000Z",
@@ -280,8 +320,2328 @@
         }
       }
     },
-    "revision_customer_email_index": {
-      "createdAt": "2026-08-25T00:02:00.000Z",
+    "revision_drop_dependency_left": {
+      "createdAt": "2026-08-25T00:05:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "kind": "remove-object",
+          "objectId": "column_order_status"
+        }
+      },
+      "id": "revision_drop_dependency_left",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_customers_name": {
+            "columnIds": [
+              "column_customer_name"
+            ],
+            "id": "index_customers_name",
+            "kind": "index",
+            "name": "customers_name_idx",
+            "namespace": "public",
+            "parentId": "table_customers",
+            "unique": false
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_drop_dependency_right": {
+      "createdAt": "2026-08-25T00:06:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "index": {
+            "columnIds": [
+              "column_order_status"
+            ],
+            "id": "index_orders_status",
+            "kind": "index",
+            "name": "orders_status_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "kind": "add-index",
+          "tableId": "table_orders"
+        }
+      },
+      "id": "revision_drop_dependency_right",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_customers_name": {
+            "columnIds": [
+              "column_customer_name"
+            ],
+            "id": "index_customers_name",
+            "kind": "index",
+            "name": "customers_name_idx",
+            "namespace": "public",
+            "parentId": "table_customers",
+            "unique": false
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_orders_status": {
+            "columnIds": [
+              "column_order_status"
+            ],
+            "id": "index_orders_status",
+            "kind": "index",
+            "name": "orders_status_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_lineage_loss_left": {
+      "createdAt": "2026-08-25T00:13:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "column": {
+            "dataType": "text",
+            "id": "column_customer_contact_name_left",
+            "kind": "column",
+            "name": "contact_name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "kind": "add-column",
+          "tableId": "table_customers"
+        }
+      },
+      "id": "revision_lineage_loss_left",
+      "parentIds": [
+        "revision_lineage_loss_left_step_2"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_contact_name_left": {
+            "dataType": "text",
+            "id": "column_customer_contact_name_left",
+            "kind": "column",
+            "name": "contact_name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_contact_name_left"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_lineage_loss_left_step_1": {
+      "createdAt": "2026-08-25T00:11:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "kind": "remove-object",
+          "objectId": "index_customers_name"
+        }
+      },
+      "id": "revision_lineage_loss_left_step_1",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_lineage_loss_left_step_2": {
+      "createdAt": "2026-08-25T00:12:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "kind": "remove-object",
+          "objectId": "column_customer_name"
+        }
+      },
+      "id": "revision_lineage_loss_left_step_2",
+      "parentIds": [
+        "revision_lineage_loss_left_step_1"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_lineage_loss_right": {
+      "createdAt": "2026-08-25T00:16:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "column": {
+            "dataType": "text",
+            "id": "column_customer_contact_name_right",
+            "kind": "column",
+            "name": "contact_name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "kind": "add-column",
+          "tableId": "table_customers"
+        }
+      },
+      "id": "revision_lineage_loss_right",
+      "parentIds": [
+        "revision_lineage_loss_right_step_2"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_contact_name_right": {
+            "dataType": "text",
+            "id": "column_customer_contact_name_right",
+            "kind": "column",
+            "name": "contact_name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_contact_name_right"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_lineage_loss_right_step_1": {
+      "createdAt": "2026-08-25T00:14:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "kind": "remove-object",
+          "objectId": "index_customers_name"
+        }
+      },
+      "id": "revision_lineage_loss_right_step_1",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_lineage_loss_right_step_2": {
+      "createdAt": "2026-08-25T00:15:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "kind": "remove-object",
+          "objectId": "column_customer_name"
+        }
+      },
+      "id": "revision_lineage_loss_right_step_2",
+      "parentIds": [
+        "revision_lineage_loss_right_step_1"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_rename_index_left": {
+      "createdAt": "2026-08-25T00:03:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "kind": "rename-object",
+          "name": "email_address",
+          "objectId": "column_customer_email"
+        }
+      },
+      "id": "revision_rename_index_left",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email_address",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_customers_name": {
+            "columnIds": [
+              "column_customer_name"
+            ],
+            "id": "index_customers_name",
+            "kind": "index",
+            "name": "customers_name_idx",
+            "namespace": "public",
+            "parentId": "table_customers",
+            "unique": false
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_rename_index_right": {
+      "createdAt": "2026-08-25T00:04:00.000Z",
       "evidence": {
         "kind": "operation",
         "operation": {
@@ -300,7 +2660,7 @@
           "tableId": "table_customers"
         }
       },
-      "id": "revision_customer_email_index",
+      "id": "revision_rename_index_right",
       "parentIds": [
         "revision_commerce_base"
       ],
@@ -566,17 +2926,27 @@
         }
       }
     },
-    "revision_customer_email_rename": {
-      "createdAt": "2026-08-25T00:01:00.000Z",
+    "revision_same_address_left": {
+      "createdAt": "2026-08-25T00:07:00.000Z",
       "evidence": {
         "kind": "operation",
         "operation": {
-          "kind": "rename-object",
-          "name": "email_address",
-          "objectId": "column_customer_email"
+          "index": {
+            "columnIds": [
+              "column_payment_amount_cents"
+            ],
+            "id": "index_payments_amount_left",
+            "kind": "index",
+            "name": "payments_lookup_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "kind": "add-index",
+          "tableId": "table_payments"
         }
       },
-      "id": "revision_customer_email_rename",
+      "id": "revision_same_address_left",
       "parentIds": [
         "revision_commerce_base"
       ],
@@ -587,7 +2957,7 @@
             "dataType": "text",
             "id": "column_customer_email",
             "kind": "column",
-            "name": "email_address",
+            "name": "email",
             "namespace": "public",
             "nullable": false,
             "parentId": "table_customers",
@@ -645,6 +3015,833 @@
           },
           "column_payment_amount_cents": {
             "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_customers_name": {
+            "columnIds": [
+              "column_customer_name"
+            ],
+            "id": "index_customers_name",
+            "kind": "index",
+            "name": "customers_name_idx",
+            "namespace": "public",
+            "parentId": "table_customers",
+            "unique": false
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_amount_left": {
+            "columnIds": [
+              "column_payment_amount_cents"
+            ],
+            "id": "index_payments_amount_left",
+            "kind": "index",
+            "name": "payments_lookup_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_same_address_right": {
+      "createdAt": "2026-08-25T00:08:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "index": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "index_payments_amount_right",
+            "kind": "index",
+            "name": "payments_lookup_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "kind": "add-index",
+          "tableId": "table_payments"
+        }
+      },
+      "id": "revision_same_address_right",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "bigint",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_customers_name": {
+            "columnIds": [
+              "column_customer_name"
+            ],
+            "id": "index_customers_name",
+            "kind": "index",
+            "name": "customers_name_idx",
+            "namespace": "public",
+            "parentId": "table_customers",
+            "unique": false
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_amount_right": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "index_payments_amount_right",
+            "kind": "index",
+            "name": "payments_lookup_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_same_property_left": {
+      "createdAt": "2026-08-25T00:09:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "dataType": "integer",
+          "kind": "change-column",
+          "objectId": "column_payment_amount_cents"
+        }
+      },
+      "id": "revision_same_property_left",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "integer",
+            "id": "column_payment_amount_cents",
+            "kind": "column",
+            "name": "amount_cents",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 3
+          },
+          "column_payment_id": {
+            "dataType": "bigint",
+            "id": "column_payment_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 0
+          },
+          "column_payment_order_id": {
+            "dataType": "bigint",
+            "id": "column_payment_order_id",
+            "kind": "column",
+            "name": "order_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 1
+          },
+          "column_payment_reference": {
+            "dataType": "text",
+            "id": "column_payment_reference",
+            "kind": "column",
+            "name": "transaction_reference",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_payments",
+            "position": 2
+          },
+          "fk_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "fk_orders_customer",
+            "kind": "foreign-key",
+            "name": "orders_customer_fkey",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "referencedColumnIds": [
+              "column_customer_id"
+            ],
+            "referencedTableId": "table_customers"
+          },
+          "fk_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "fk_payments_order",
+            "kind": "foreign-key",
+            "name": "payments_order_fkey",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "referencedColumnIds": [
+              "column_order_id"
+            ],
+            "referencedTableId": "table_orders"
+          },
+          "index_customers_name": {
+            "columnIds": [
+              "column_customer_name"
+            ],
+            "id": "index_customers_name",
+            "kind": "index",
+            "name": "customers_name_idx",
+            "namespace": "public",
+            "parentId": "table_customers",
+            "unique": false
+          },
+          "index_orders_customer": {
+            "columnIds": [
+              "column_order_customer_id"
+            ],
+            "id": "index_orders_customer",
+            "kind": "index",
+            "name": "orders_customer_idx",
+            "namespace": "public",
+            "parentId": "table_orders",
+            "unique": false
+          },
+          "index_payments_order": {
+            "columnIds": [
+              "column_payment_order_id"
+            ],
+            "id": "index_payments_order",
+            "kind": "index",
+            "name": "payments_order_idx",
+            "namespace": "public",
+            "parentId": "table_payments",
+            "unique": false
+          },
+          "pk_customers": {
+            "columnIds": [
+              "column_customer_id"
+            ],
+            "id": "pk_customers",
+            "kind": "primary-key",
+            "name": "customers_pkey",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "pk_orders": {
+            "columnIds": [
+              "column_order_id"
+            ],
+            "id": "pk_orders",
+            "kind": "primary-key",
+            "name": "orders_pkey",
+            "namespace": "public",
+            "parentId": "table_orders"
+          },
+          "pk_payments": {
+            "columnIds": [
+              "column_payment_id"
+            ],
+            "id": "pk_payments",
+            "kind": "primary-key",
+            "name": "payments_pkey",
+            "namespace": "public",
+            "parentId": "table_payments"
+          },
+          "table_customers": {
+            "columnIds": [
+              "column_customer_id",
+              "column_customer_email",
+              "column_customer_name"
+            ],
+            "id": "table_customers",
+            "kind": "table",
+            "name": "customers",
+            "namespace": "public"
+          },
+          "table_orders": {
+            "columnIds": [
+              "column_order_id",
+              "column_order_customer_id",
+              "column_order_status"
+            ],
+            "id": "table_orders",
+            "kind": "table",
+            "name": "orders",
+            "namespace": "public"
+          },
+          "table_payments": {
+            "columnIds": [
+              "column_payment_id",
+              "column_payment_order_id",
+              "column_payment_reference",
+              "column_payment_amount_cents"
+            ],
+            "id": "table_payments",
+            "kind": "table",
+            "name": "payments",
+            "namespace": "public"
+          },
+          "unique_customers_email": {
+            "columnIds": [
+              "column_customer_email"
+            ],
+            "id": "unique_customers_email",
+            "kind": "unique-constraint",
+            "name": "customers_email_key",
+            "namespace": "public",
+            "parentId": "table_customers"
+          },
+          "unique_payments_reference": {
+            "columnIds": [
+              "column_payment_reference"
+            ],
+            "id": "unique_payments_reference",
+            "kind": "unique-constraint",
+            "name": "payments_transaction_reference_key",
+            "namespace": "public",
+            "parentId": "table_payments"
+          }
+        }
+      }
+    },
+    "revision_same_property_right": {
+      "createdAt": "2026-08-25T00:10:00.000Z",
+      "evidence": {
+        "kind": "operation",
+        "operation": {
+          "dataType": "text",
+          "kind": "change-column",
+          "objectId": "column_payment_amount_cents"
+        }
+      },
+      "id": "revision_same_property_right",
+      "parentIds": [
+        "revision_commerce_base"
+      ],
+      "snapshot": {
+        "formatVersion": 1,
+        "objects": {
+          "column_customer_email": {
+            "dataType": "text",
+            "id": "column_customer_email",
+            "kind": "column",
+            "name": "email",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 1
+          },
+          "column_customer_id": {
+            "dataType": "uuid",
+            "id": "column_customer_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 0
+          },
+          "column_customer_name": {
+            "dataType": "text",
+            "id": "column_customer_name",
+            "kind": "column",
+            "name": "name",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_customers",
+            "position": 2
+          },
+          "column_order_customer_id": {
+            "dataType": "uuid",
+            "id": "column_order_customer_id",
+            "kind": "column",
+            "name": "customer_id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 1
+          },
+          "column_order_id": {
+            "dataType": "bigint",
+            "id": "column_order_id",
+            "kind": "column",
+            "name": "id",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 0
+          },
+          "column_order_status": {
+            "dataType": "text",
+            "id": "column_order_status",
+            "kind": "column",
+            "name": "status",
+            "namespace": "public",
+            "nullable": false,
+            "parentId": "table_orders",
+            "position": 2
+          },
+          "column_payment_amount_cents": {
+            "dataType": "text",
             "id": "column_payment_amount_cents",
             "kind": "column",
             "name": "amount_cents",
@@ -832,15 +4029,47 @@
       }
     }
   },
-  "updatedAt": "2026-08-25T00:02:00.000Z"
+  "updatedAt": "2026-08-25T00:17:00.000Z"
 }
 
 [
   {
+    "expectedResolved": null,
+    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email_address\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email_address\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_email_idx\"\n  ON \"public\".\"customers\" (\"email_address\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n",
+    "expectedUnresolved": {
+      "conflicts": [],
+      "proofs": [
+        {
+          "dependencyPath": [
+            "index_customers_email",
+            "column_customer_email"
+          ],
+          "objectIds": [
+            "column_customer_email",
+            "index_customers_email"
+          ],
+          "outcome": "automatic",
+          "proofKey": "proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
+          "resolution": null,
+          "ruleCode": "rename-with-dependent-addition",
+          "status": "automatic",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
     "kind": "merge",
     "name": "rename plus new index merges automatically",
     "pins": {
-      "baseRevisionId": "revision_rename_index_base",
+      "baseRevisionId": "revision_commerce_base",
       "left": {
         "branchId": "branch_rename_index_left",
         "branchName": "customer-experience",
@@ -852,26 +4081,264 @@
         "revisionId": "revision_rename_index_right"
       }
     },
-    "expectedUnresolved": {
-      "conflicts": [],
-      "proofs": [
+    "resolvedEvidence": {
+      "changeCards": [
         {
-          "proofKey": "proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
-          "outcome": "automatic",
-          "status": "automatic",
-          "ruleCode": "rename-with-dependent-addition",
+          "key": "card|proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
           "objectIds": [
             "column_customer_email",
             "index_customers_email"
           ],
+          "outcome": "automatic",
+          "proofKey": "proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
+          "status": "automatic",
+          "summary": "The proven intentions are retained automatically."
+        }
+      ],
+      "conflicts": [],
+      "proofs": [
+        {
+          "baseFacts": [
+            {
+              "code": "base-address",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "email"
+                ]
+              },
+              "objectIds": [
+                "column_customer_email"
+              ],
+              "summary": "Base records the prior address for this identity."
+            },
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_email"
+              ],
+              "summary": "Base does not contain this new identity."
+            }
+          ],
+          "conclusion": "The proven intentions are retained automatically.",
           "dependencyPath": [
             "index_customers_email",
             "column_customer_email"
           ],
+          "leftIntent": [
+            {
+              "code": "renamed",
+              "details": {
+                "from": [
+                  "public",
+                  "customers",
+                  "email"
+                ],
+                "to": [
+                  "public",
+                  "customers",
+                  "email_address"
+                ]
+              },
+              "objectIds": [
+                "column_customer_email"
+              ],
+              "summary": "Renames this object."
+            }
+          ],
+          "objectIds": [
+            "column_customer_email",
+            "index_customers_email"
+          ],
+          "outcome": "automatic",
+          "proofKey": "proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_email_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_email"
+              ],
+              "summary": "Adds this object."
+            }
+          ],
+          "rule": {
+            "code": "rename-with-dependent-addition",
+            "summary": "Both intentions can survive."
+          },
+          "status": "automatic",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
+      ]
+    },
+    "unresolvedEvidence": {
+      "changeCards": [
+        {
+          "key": "card|proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
+          "objectIds": [
+            "column_customer_email",
+            "index_customers_email"
+          ],
+          "outcome": "automatic",
+          "proofKey": "proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
+          "status": "automatic",
+          "summary": "The proven intentions are retained automatically."
+        }
+      ],
+      "conflicts": [],
+      "proofs": [
+        {
+          "baseFacts": [
+            {
+              "code": "base-address",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "email"
+                ]
+              },
+              "objectIds": [
+                "column_customer_email"
+              ],
+              "summary": "Base records the prior address for this identity."
+            },
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_email"
+              ],
+              "summary": "Base does not contain this new identity."
+            }
+          ],
+          "conclusion": "The proven intentions are retained automatically.",
+          "dependencyPath": [
+            "index_customers_email",
+            "column_customer_email"
+          ],
+          "leftIntent": [
+            {
+              "code": "renamed",
+              "details": {
+                "from": [
+                  "public",
+                  "customers",
+                  "email"
+                ],
+                "to": [
+                  "public",
+                  "customers",
+                  "email_address"
+                ]
+              },
+              "objectIds": [
+                "column_customer_email"
+              ],
+              "summary": "Renames this object."
+            }
+          ],
+          "objectIds": [
+            "column_customer_email",
+            "index_customers_email"
+          ],
+          "outcome": "automatic",
+          "proofKey": "proof|30:rename-with-dependent-addition|21:column_customer_email|21:index_customers_email",
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_email_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_email"
+              ],
+              "summary": "Adds this object."
+            }
+          ],
+          "rule": {
+            "code": "rename-with-dependent-addition",
+            "summary": "Both intentions can survive."
+          },
+          "status": "automatic",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
+      ]
+    }
+  },
+  {
+    "expectedResolved": {
+      "conflicts": [],
+      "proofs": [
+        {
+          "dependencyPath": [
+            "index_orders_status",
+            "column_order_status"
+          ],
+          "objectIds": [
+            "column_order_status",
+            "index_orders_status"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "resolution": "use-right",
+          "ruleCode": "drop-versus-new-dependency",
+          "status": "resolved",
           "validationCodes": [
             "proposed-snapshot-valid"
-          ],
-          "resolution": null
+          ]
+        }
+      ],
+      "resolutions": [
+        {
+          "conflictId": "conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "kind": "use-right"
         }
       ],
       "validation": [
@@ -879,17 +4346,53 @@
           "code": "proposed-snapshot-valid",
           "ok": true
         }
-      ],
-      "resolutions": []
+      ]
     },
-    "expectedResolved": null,
-    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email_address\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email_address\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_email_idx\"\n  ON \"public\".\"customers\" (\"email_address\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n"
-  },
-  {
+    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"orders_status_idx\"\n  ON \"public\".\"orders\" (\"status\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n",
+    "expectedUnresolved": {
+      "conflicts": [
+        {
+          "id": "conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "objectIds": [
+            "column_order_status",
+            "index_orders_status"
+          ],
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "ruleCode": "drop-versus-new-dependency"
+        }
+      ],
+      "proofs": [
+        {
+          "dependencyPath": [
+            "index_orders_status",
+            "column_order_status"
+          ],
+          "objectIds": [
+            "column_order_status",
+            "index_orders_status"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "resolution": null,
+          "ruleCode": "drop-versus-new-dependency",
+          "status": "unresolved",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
     "kind": "merge",
     "name": "drop opposed by a new dependency stays explicit",
     "pins": {
-      "baseRevisionId": "revision_drop_dependency_base",
+      "baseRevisionId": "revision_commerce_base",
       "left": {
         "branchId": "branch_drop_dependency_left",
         "branchName": "remove-order-status",
@@ -901,72 +4404,147 @@
         "revisionId": "revision_drop_dependency_right"
       }
     },
-    "expectedUnresolved": {
-      "conflicts": [
+    "resolvedEvidence": {
+      "changeCards": [
         {
-          "id": "conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
-          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
-          "ruleCode": "drop-versus-new-dependency",
+          "key": "card|proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
           "objectIds": [
             "column_order_status",
             "index_orders_status"
-          ]
-        }
-      ],
-      "proofs": [
-        {
-          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          ],
           "outcome": "conflict",
-          "status": "unresolved",
-          "ruleCode": "drop-versus-new-dependency",
-          "objectIds": [
-            "column_order_status",
-            "index_orders_status"
-          ],
-          "dependencyPath": [
-            "index_orders_status",
-            "column_order_status"
-          ],
-          "validationCodes": [
-            "proposed-snapshot-valid"
-          ],
-          "resolution": null
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "status": "resolved",
+          "summary": "The conflict is resolved by use-right."
         }
       ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
-        }
-      ],
-      "resolutions": []
-    },
-    "expectedResolved": {
       "conflicts": [],
       "proofs": [
         {
-          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
-          "outcome": "conflict",
-          "status": "resolved",
-          "ruleCode": "drop-versus-new-dependency",
-          "objectIds": [
-            "column_order_status",
-            "index_orders_status"
+          "baseFacts": [
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_orders_status"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-present",
+              "details": {
+                "address": [
+                  "public",
+                  "orders",
+                  "status"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_order_status"
+              ],
+              "summary": "Base contains the identity at this address."
+            },
+            {
+              "code": "base-property",
+              "details": {
+                "property": "columnIds",
+                "value": [
+                  "column_order_id",
+                  "column_order_customer_id",
+                  "column_order_status"
+                ]
+              },
+              "objectIds": [
+                "table_orders"
+              ],
+              "property": "columnIds",
+              "summary": "Base records the prior columnIds value."
+            }
           ],
+          "conclusion": "The conflict is resolved by use-right.",
           "dependencyPath": [
             "index_orders_status",
             "column_order_status"
           ],
-          "validationCodes": [
-            "proposed-snapshot-valid"
+          "leftIntent": [
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "orders",
+                  "status"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_order_status"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "property-changed",
+              "details": {
+                "after": [
+                  "column_order_id",
+                  "column_order_customer_id"
+                ],
+                "before": [
+                  "column_order_id",
+                  "column_order_customer_id",
+                  "column_order_status"
+                ],
+                "property": "columnIds"
+              },
+              "objectIds": [
+                "table_orders"
+              ],
+              "property": "columnIds",
+              "summary": "Changes columnIds."
+            }
           ],
-          "resolution": "use-right"
-        }
-      ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
+          "objectIds": [
+            "column_order_status",
+            "index_orders_status"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "resolution": {
+            "conflictId": "conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+            "kind": "use-right"
+          },
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "orders",
+                  "orders_status_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_orders_status"
+              ],
+              "summary": "Adds this object."
+            }
+          ],
+          "rule": {
+            "code": "drop-versus-new-dependency",
+            "summary": "One branch drops an identity required by a new dependency."
+          },
+          "status": "resolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
         }
       ],
       "resolutions": [
@@ -974,15 +4552,253 @@
           "conflictId": "conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
           "kind": "use-right"
         }
+      ],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
       ]
     },
-    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"orders_status_idx\"\n  ON \"public\".\"orders\" (\"status\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n"
+    "unresolvedEvidence": {
+      "changeCards": [
+        {
+          "key": "card|proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "objectIds": [
+            "column_order_status",
+            "index_orders_status"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "status": "unresolved",
+          "summary": "A reviewer must choose a semantic resolution."
+        }
+      ],
+      "conflicts": [
+        {
+          "id": "conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "objectIds": [
+            "column_order_status",
+            "index_orders_status"
+          ],
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "rule": {
+            "code": "drop-versus-new-dependency",
+            "summary": "One branch drops an identity required by a new dependency."
+          },
+          "summary": "One branch drops an identity required by a new dependency."
+        }
+      ],
+      "proofs": [
+        {
+          "baseFacts": [
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_orders_status"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-present",
+              "details": {
+                "address": [
+                  "public",
+                  "orders",
+                  "status"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_order_status"
+              ],
+              "summary": "Base contains the identity at this address."
+            },
+            {
+              "code": "base-property",
+              "details": {
+                "property": "columnIds",
+                "value": [
+                  "column_order_id",
+                  "column_order_customer_id",
+                  "column_order_status"
+                ]
+              },
+              "objectIds": [
+                "table_orders"
+              ],
+              "property": "columnIds",
+              "summary": "Base records the prior columnIds value."
+            }
+          ],
+          "conclusion": "A reviewer must choose a semantic resolution.",
+          "dependencyPath": [
+            "index_orders_status",
+            "column_order_status"
+          ],
+          "leftIntent": [
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "orders",
+                  "status"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_order_status"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "property-changed",
+              "details": {
+                "after": [
+                  "column_order_id",
+                  "column_order_customer_id"
+                ],
+                "before": [
+                  "column_order_id",
+                  "column_order_customer_id",
+                  "column_order_status"
+                ],
+                "property": "columnIds"
+              },
+              "objectIds": [
+                "table_orders"
+              ],
+              "property": "columnIds",
+              "summary": "Changes columnIds."
+            }
+          ],
+          "objectIds": [
+            "column_order_status",
+            "index_orders_status"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status",
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "orders",
+                  "orders_status_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_orders_status"
+              ],
+              "summary": "Adds this object."
+            }
+          ],
+          "rule": {
+            "code": "drop-versus-new-dependency",
+            "summary": "One branch drops an identity required by a new dependency."
+          },
+          "status": "unresolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
+      ]
+    }
   },
   {
+    "expectedResolved": {
+      "conflicts": [],
+      "proofs": [
+        {
+          "dependencyPath": null,
+          "objectIds": [
+            "index_payments_amount_left",
+            "index_payments_amount_right"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "resolution": "use-left",
+          "ruleCode": "independent-creations-same-address",
+          "status": "resolved",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [
+        {
+          "conflictId": "conflict|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "kind": "use-left"
+        }
+      ],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
+    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_lookup_idx\"\n  ON \"public\".\"payments\" (\"amount_cents\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n",
+    "expectedUnresolved": {
+      "conflicts": [
+        {
+          "id": "conflict|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "objectIds": [
+            "index_payments_amount_left",
+            "index_payments_amount_right"
+          ],
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "ruleCode": "independent-creations-same-address"
+        }
+      ],
+      "proofs": [
+        {
+          "dependencyPath": null,
+          "objectIds": [
+            "index_payments_amount_left",
+            "index_payments_amount_right"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "resolution": null,
+          "ruleCode": "independent-creations-same-address",
+          "status": "unresolved",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
     "kind": "merge",
     "name": "incompatible independent additions at one address conflict",
     "pins": {
-      "baseRevisionId": "revision_same_address_base",
+      "baseRevisionId": "revision_commerce_base",
       "left": {
         "branchId": "branch_same_address_left",
         "branchName": "index-payment-amount",
@@ -994,66 +4810,102 @@
         "revisionId": "revision_same_address_right"
       }
     },
-    "expectedUnresolved": {
-      "conflicts": [
+    "resolvedEvidence": {
+      "changeCards": [
         {
-          "id": "conflict|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
-          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
-          "ruleCode": "independent-creations-same-address",
+          "key": "card|proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
           "objectIds": [
             "index_payments_amount_left",
             "index_payments_amount_right"
-          ]
-        }
-      ],
-      "proofs": [
-        {
-          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          ],
           "outcome": "conflict",
-          "status": "unresolved",
-          "ruleCode": "independent-creations-same-address",
-          "objectIds": [
-            "index_payments_amount_left",
-            "index_payments_amount_right"
-          ],
-          "dependencyPath": null,
-          "validationCodes": [
-            "proposed-snapshot-valid"
-          ],
-          "resolution": null
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "status": "resolved",
+          "summary": "The conflict is resolved by use-left."
         }
       ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
-        }
-      ],
-      "resolutions": []
-    },
-    "expectedResolved": {
       "conflicts": [],
       "proofs": [
         {
-          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
-          "outcome": "conflict",
-          "status": "resolved",
-          "ruleCode": "independent-creations-same-address",
+          "baseFacts": [
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_left"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_right"
+              ],
+              "summary": "Base does not contain this new identity."
+            }
+          ],
+          "conclusion": "The conflict is resolved by use-left.",
+          "leftIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "payments",
+                  "payments_lookup_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_left"
+              ],
+              "summary": "Adds this object."
+            }
+          ],
           "objectIds": [
             "index_payments_amount_left",
             "index_payments_amount_right"
           ],
-          "dependencyPath": null,
-          "validationCodes": [
-            "proposed-snapshot-valid"
+          "outcome": "conflict",
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "resolution": {
+            "conflictId": "conflict|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+            "kind": "use-left"
+          },
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "payments",
+                  "payments_lookup_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_right"
+              ],
+              "summary": "Adds this object."
+            }
           ],
-          "resolution": "use-left"
-        }
-      ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
+          "rule": {
+            "code": "independent-creations-same-address",
+            "summary": "Independent identities claim the same database address."
+          },
+          "status": "resolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
         }
       ],
       "resolutions": [
@@ -1061,15 +4913,205 @@
           "conflictId": "conflict|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
           "kind": "use-left"
         }
+      ],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
       ]
     },
-    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_lookup_idx\"\n  ON \"public\".\"payments\" (\"amount_cents\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n"
+    "unresolvedEvidence": {
+      "changeCards": [
+        {
+          "key": "card|proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "objectIds": [
+            "index_payments_amount_left",
+            "index_payments_amount_right"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "status": "unresolved",
+          "summary": "A reviewer must choose a semantic resolution."
+        }
+      ],
+      "conflicts": [
+        {
+          "id": "conflict|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "objectIds": [
+            "index_payments_amount_left",
+            "index_payments_amount_right"
+          ],
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "rule": {
+            "code": "independent-creations-same-address",
+            "summary": "Independent identities claim the same database address."
+          },
+          "summary": "Independent identities claim the same database address."
+        }
+      ],
+      "proofs": [
+        {
+          "baseFacts": [
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_left"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_right"
+              ],
+              "summary": "Base does not contain this new identity."
+            }
+          ],
+          "conclusion": "A reviewer must choose a semantic resolution.",
+          "leftIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "payments",
+                  "payments_lookup_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_left"
+              ],
+              "summary": "Adds this object."
+            }
+          ],
+          "objectIds": [
+            "index_payments_amount_left",
+            "index_payments_amount_right"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|34:independent-creations-same-address|26:index_payments_amount_left|27:index_payments_amount_right",
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "payments",
+                  "payments_lookup_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_payments_amount_right"
+              ],
+              "summary": "Adds this object."
+            }
+          ],
+          "rule": {
+            "code": "independent-creations-same-address",
+            "summary": "Independent identities claim the same database address."
+          },
+          "status": "unresolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
+      ]
+    }
   },
   {
+    "expectedResolved": {
+      "conflicts": [],
+      "proofs": [
+        {
+          "dependencyPath": null,
+          "objectIds": [
+            "column_payment_amount_cents"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "resolution": "use-left",
+          "ruleCode": "same-property",
+          "status": "resolved",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [
+        {
+          "conflictId": "conflict|13:same-property|27:column_payment_amount_cents",
+          "kind": "use-left"
+        }
+      ],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
+    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" INTEGER NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n",
+    "expectedUnresolved": {
+      "conflicts": [
+        {
+          "id": "conflict|13:same-property|27:column_payment_amount_cents",
+          "objectIds": [
+            "column_payment_amount_cents"
+          ],
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "ruleCode": "same-property"
+        }
+      ],
+      "proofs": [
+        {
+          "dependencyPath": null,
+          "objectIds": [
+            "column_payment_amount_cents"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "resolution": null,
+          "ruleCode": "same-property",
+          "status": "unresolved",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
     "kind": "merge",
     "name": "competing edits to one property require a reviewer",
     "pins": {
-      "baseRevisionId": "revision_same_property_base",
+      "baseRevisionId": "revision_commerce_base",
       "left": {
         "branchId": "branch_same_property_left",
         "branchName": "narrow-payment-amount",
@@ -1081,63 +5123,88 @@
         "revisionId": "revision_same_property_right"
       }
     },
-    "expectedUnresolved": {
-      "conflicts": [
+    "resolvedEvidence": {
+      "changeCards": [
         {
-          "id": "conflict|13:same-property|27:column_payment_amount_cents",
-          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
-          "ruleCode": "same-property",
+          "key": "card|proof|13:same-property|27:column_payment_amount_cents",
           "objectIds": [
             "column_payment_amount_cents"
-          ]
-        }
-      ],
-      "proofs": [
-        {
-          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          ],
           "outcome": "conflict",
-          "status": "unresolved",
-          "ruleCode": "same-property",
-          "objectIds": [
-            "column_payment_amount_cents"
-          ],
-          "dependencyPath": null,
-          "validationCodes": [
-            "proposed-snapshot-valid"
-          ],
-          "resolution": null
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "status": "resolved",
+          "summary": "The conflict is resolved by use-left."
         }
       ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
-        }
-      ],
-      "resolutions": []
-    },
-    "expectedResolved": {
       "conflicts": [],
       "proofs": [
         {
-          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
-          "outcome": "conflict",
-          "status": "resolved",
-          "ruleCode": "same-property",
+          "baseFacts": [
+            {
+              "code": "base-property",
+              "details": {
+                "property": "dataType",
+                "value": "bigint"
+              },
+              "objectIds": [
+                "column_payment_amount_cents"
+              ],
+              "property": "dataType",
+              "summary": "Base records the prior dataType value."
+            }
+          ],
+          "conclusion": "The conflict is resolved by use-left.",
+          "leftIntent": [
+            {
+              "code": "property-changed",
+              "details": {
+                "after": "integer",
+                "before": "bigint",
+                "property": "dataType"
+              },
+              "objectIds": [
+                "column_payment_amount_cents"
+              ],
+              "property": "dataType",
+              "summary": "Changes dataType."
+            }
+          ],
           "objectIds": [
             "column_payment_amount_cents"
           ],
-          "dependencyPath": null,
-          "validationCodes": [
-            "proposed-snapshot-valid"
+          "outcome": "conflict",
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "resolution": {
+            "conflictId": "conflict|13:same-property|27:column_payment_amount_cents",
+            "kind": "use-left"
+          },
+          "rightIntent": [
+            {
+              "code": "property-changed",
+              "details": {
+                "after": "text",
+                "before": "bigint",
+                "property": "dataType"
+              },
+              "objectIds": [
+                "column_payment_amount_cents"
+              ],
+              "property": "dataType",
+              "summary": "Changes dataType."
+            }
           ],
-          "resolution": "use-left"
-        }
-      ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
+          "rule": {
+            "code": "same-property",
+            "summary": "Both branches require different values for one property."
+          },
+          "status": "resolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
         }
       ],
       "resolutions": [
@@ -1145,15 +5212,196 @@
           "conflictId": "conflict|13:same-property|27:column_payment_amount_cents",
           "kind": "use-left"
         }
+      ],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
       ]
     },
-    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" INTEGER NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"customers_name_idx\"\n  ON \"public\".\"customers\" (\"name\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n"
+    "unresolvedEvidence": {
+      "changeCards": [
+        {
+          "key": "card|proof|13:same-property|27:column_payment_amount_cents",
+          "objectIds": [
+            "column_payment_amount_cents"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "status": "unresolved",
+          "summary": "A reviewer must choose a semantic resolution."
+        }
+      ],
+      "conflicts": [
+        {
+          "id": "conflict|13:same-property|27:column_payment_amount_cents",
+          "objectIds": [
+            "column_payment_amount_cents"
+          ],
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "rule": {
+            "code": "same-property",
+            "summary": "Both branches require different values for one property."
+          },
+          "summary": "Both branches require different values for one property."
+        }
+      ],
+      "proofs": [
+        {
+          "baseFacts": [
+            {
+              "code": "base-property",
+              "details": {
+                "property": "dataType",
+                "value": "bigint"
+              },
+              "objectIds": [
+                "column_payment_amount_cents"
+              ],
+              "property": "dataType",
+              "summary": "Base records the prior dataType value."
+            }
+          ],
+          "conclusion": "A reviewer must choose a semantic resolution.",
+          "leftIntent": [
+            {
+              "code": "property-changed",
+              "details": {
+                "after": "integer",
+                "before": "bigint",
+                "property": "dataType"
+              },
+              "objectIds": [
+                "column_payment_amount_cents"
+              ],
+              "property": "dataType",
+              "summary": "Changes dataType."
+            }
+          ],
+          "objectIds": [
+            "column_payment_amount_cents"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|13:same-property|27:column_payment_amount_cents",
+          "rightIntent": [
+            {
+              "code": "property-changed",
+              "details": {
+                "after": "text",
+                "before": "bigint",
+                "property": "dataType"
+              },
+              "objectIds": [
+                "column_payment_amount_cents"
+              ],
+              "property": "dataType",
+              "summary": "Changes dataType."
+            }
+          ],
+          "rule": {
+            "code": "same-property",
+            "summary": "Both branches require different values for one property."
+          },
+          "status": "unresolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
+      ]
+    }
   },
   {
+    "expectedResolved": {
+      "conflicts": [],
+      "proofs": [
+        {
+          "dependencyPath": null,
+          "objectIds": [
+            "column_customer_contact_name_left",
+            "column_customer_contact_name_right",
+            "column_customer_name"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "resolution": "use-left",
+          "ruleCode": "ambiguous-identity-after-lineage-loss",
+          "status": "resolved",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [
+        {
+          "conflictId": "conflict|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "kind": "use-left"
+        }
+      ],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
+    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"contact_name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n",
+    "expectedUnresolved": {
+      "conflicts": [
+        {
+          "id": "conflict|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "objectIds": [
+            "column_customer_contact_name_left",
+            "column_customer_contact_name_right",
+            "column_customer_name"
+          ],
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "ruleCode": "ambiguous-identity-after-lineage-loss"
+        }
+      ],
+      "proofs": [
+        {
+          "dependencyPath": null,
+          "objectIds": [
+            "column_customer_contact_name_left",
+            "column_customer_contact_name_right",
+            "column_customer_name"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "resolution": null,
+          "ruleCode": "ambiguous-identity-after-lineage-loss",
+          "status": "unresolved",
+          "validationCodes": [
+            "proposed-snapshot-valid"
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true
+        }
+      ]
+    },
     "kind": "merge",
     "name": "ambiguous rename identity after lineage loss remains a conflict",
     "pins": {
-      "baseRevisionId": "revision_lineage_loss_base",
+      "baseRevisionId": "revision_commerce_base",
       "left": {
         "branchId": "branch_lineage_loss_left",
         "branchName": "restore-contact-name-a",
@@ -1165,90 +5413,547 @@
         "revisionId": "revision_lineage_loss_right"
       }
     },
-    "expectedUnresolved": {
-      "conflicts": [
+    "resolvedEvidence": {
+      "changeCards": [
         {
-          "id": "conflict|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers",
-          "proofKey": "proof|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers",
-          "ruleCode": "overlapping-change",
+          "key": "card|proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
           "objectIds": [
             "column_customer_contact_name_left",
             "column_customer_contact_name_right",
-            "table_customers"
-          ]
-        }
-      ],
-      "proofs": [
-        {
-          "proofKey": "proof|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers",
+            "column_customer_name"
+          ],
           "outcome": "conflict",
-          "status": "unresolved",
-          "ruleCode": "overlapping-change",
-          "objectIds": [
-            "column_customer_contact_name_left",
-            "column_customer_contact_name_right",
-            "table_customers"
-          ],
-          "dependencyPath": null,
-          "validationCodes": [
-            "proposed-snapshot-valid"
-          ],
-          "resolution": null
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "status": "resolved",
+          "summary": "The reviewer selected use-left without treating either successor as a proven continuation of the removed identity."
         }
       ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
-        }
-      ],
-      "resolutions": []
-    },
-    "expectedResolved": {
       "conflicts": [],
       "proofs": [
         {
-          "proofKey": "proof|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers",
-          "outcome": "conflict",
-          "status": "resolved",
-          "ruleCode": "overlapping-change",
+          "baseFacts": [
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_left"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_right"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-present",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_name_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_name"
+              ],
+              "summary": "Base contains the identity at this address."
+            },
+            {
+              "code": "base-object-present",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_name"
+              ],
+              "summary": "Base contains the identity at this address."
+            },
+            {
+              "code": "base-property",
+              "details": {
+                "property": "columnIds",
+                "value": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_name"
+                ]
+              },
+              "objectIds": [
+                "table_customers"
+              ],
+              "property": "columnIds",
+              "summary": "Base records the prior columnIds value."
+            }
+          ],
+          "conclusion": "The reviewer selected use-left without treating either successor as a proven continuation of the removed identity.",
+          "leftIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "contact_name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_left"
+              ],
+              "summary": "Adds this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_name_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "property-changed",
+              "details": {
+                "after": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_contact_name_left"
+                ],
+                "before": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_name"
+                ],
+                "property": "columnIds"
+              },
+              "objectIds": [
+                "table_customers"
+              ],
+              "property": "columnIds",
+              "summary": "Changes columnIds."
+            }
+          ],
           "objectIds": [
             "column_customer_contact_name_left",
             "column_customer_contact_name_right",
-            "table_customers"
+            "column_customer_name"
           ],
-          "dependencyPath": null,
-          "validationCodes": [
-            "proposed-snapshot-valid"
+          "outcome": "conflict",
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "resolution": {
+            "conflictId": "conflict|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+            "kind": "use-left"
+          },
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "contact_name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_right"
+              ],
+              "summary": "Adds this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_name_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "property-changed",
+              "details": {
+                "after": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_contact_name_right"
+                ],
+                "before": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_name"
+                ],
+                "property": "columnIds"
+              },
+              "objectIds": [
+                "table_customers"
+              ],
+              "property": "columnIds",
+              "summary": "Changes columnIds."
+            }
           ],
-          "resolution": "use-left"
-        }
-      ],
-      "validation": [
-        {
-          "code": "proposed-snapshot-valid",
-          "ok": true
+          "rule": {
+            "code": "ambiguous-identity-after-lineage-loss",
+            "summary": "Both branches remove one known identity and introduce different unlinked successors at the same address."
+          },
+          "status": "resolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
         }
       ],
       "resolutions": [
         {
-          "conflictId": "conflict|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers",
+          "conflictId": "conflict|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
           "kind": "use-left"
+        }
+      ],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
         }
       ]
     },
-    "expectedSql": "CREATE TABLE \"public\".\"customers\" (\n  \"id\" UUID NOT NULL,\n  \"email\" TEXT NOT NULL,\n  \"contact_name\" TEXT NOT NULL,\n  CONSTRAINT \"customers_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"customers_email_key\" UNIQUE (\"email\")\n);\n\nCREATE TABLE \"public\".\"orders\" (\n  \"id\" BIGINT NOT NULL,\n  \"customer_id\" UUID NOT NULL,\n  \"status\" TEXT NOT NULL,\n  CONSTRAINT \"orders_pkey\" PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"public\".\"payments\" (\n  \"id\" BIGINT NOT NULL,\n  \"order_id\" BIGINT NOT NULL,\n  \"transaction_reference\" TEXT NOT NULL,\n  \"amount_cents\" BIGINT NOT NULL,\n  CONSTRAINT \"payments_pkey\" PRIMARY KEY (\"id\"),\n  CONSTRAINT \"payments_transaction_reference_key\" UNIQUE (\"transaction_reference\")\n);\n\nALTER TABLE \"public\".\"orders\"\n  ADD CONSTRAINT \"orders_customer_fkey\" FOREIGN KEY (\"customer_id\") REFERENCES \"public\".\"customers\" (\"id\");\n\nALTER TABLE \"public\".\"payments\"\n  ADD CONSTRAINT \"payments_order_fkey\" FOREIGN KEY (\"order_id\") REFERENCES \"public\".\"orders\" (\"id\");\n\nCREATE INDEX \"orders_customer_idx\"\n  ON \"public\".\"orders\" (\"customer_id\");\n\nCREATE INDEX \"payments_order_idx\"\n  ON \"public\".\"payments\" (\"order_id\");\n"
+    "unresolvedEvidence": {
+      "changeCards": [
+        {
+          "key": "card|proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "objectIds": [
+            "column_customer_contact_name_left",
+            "column_customer_contact_name_right",
+            "column_customer_name"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "status": "unresolved",
+          "summary": "Lineage does not prove either new identity continues the removed identity; a reviewer must choose without heuristic pairing."
+        }
+      ],
+      "conflicts": [
+        {
+          "id": "conflict|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "objectIds": [
+            "column_customer_contact_name_left",
+            "column_customer_contact_name_right",
+            "column_customer_name"
+          ],
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "rule": {
+            "code": "ambiguous-identity-after-lineage-loss",
+            "summary": "Both branches remove one known identity and introduce different unlinked successors at the same address."
+          },
+          "summary": "Both branches remove one known identity and introduce different unlinked successors at the same address."
+        }
+      ],
+      "proofs": [
+        {
+          "baseFacts": [
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_left"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-absent",
+              "details": {
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_right"
+              ],
+              "summary": "Base does not contain this new identity."
+            },
+            {
+              "code": "base-object-present",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_name_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_name"
+              ],
+              "summary": "Base contains the identity at this address."
+            },
+            {
+              "code": "base-object-present",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_name"
+              ],
+              "summary": "Base contains the identity at this address."
+            },
+            {
+              "code": "base-property",
+              "details": {
+                "property": "columnIds",
+                "value": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_name"
+                ]
+              },
+              "objectIds": [
+                "table_customers"
+              ],
+              "property": "columnIds",
+              "summary": "Base records the prior columnIds value."
+            }
+          ],
+          "conclusion": "Lineage does not prove either new identity continues the removed identity; a reviewer must choose without heuristic pairing.",
+          "leftIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "contact_name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_left"
+              ],
+              "summary": "Adds this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_name_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "property-changed",
+              "details": {
+                "after": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_contact_name_left"
+                ],
+                "before": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_name"
+                ],
+                "property": "columnIds"
+              },
+              "objectIds": [
+                "table_customers"
+              ],
+              "property": "columnIds",
+              "summary": "Changes columnIds."
+            }
+          ],
+          "objectIds": [
+            "column_customer_contact_name_left",
+            "column_customer_contact_name_right",
+            "column_customer_name"
+          ],
+          "outcome": "conflict",
+          "proofKey": "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+          "rightIntent": [
+            {
+              "code": "added",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "contact_name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_contact_name_right"
+              ],
+              "summary": "Adds this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "name"
+                ],
+                "objectKind": "column"
+              },
+              "objectIds": [
+                "column_customer_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "removed",
+              "details": {
+                "address": [
+                  "public",
+                  "customers",
+                  "customers_name_idx"
+                ],
+                "objectKind": "index"
+              },
+              "objectIds": [
+                "index_customers_name"
+              ],
+              "summary": "Removes this object."
+            },
+            {
+              "code": "property-changed",
+              "details": {
+                "after": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_contact_name_right"
+                ],
+                "before": [
+                  "column_customer_id",
+                  "column_customer_email",
+                  "column_customer_name"
+                ],
+                "property": "columnIds"
+              },
+              "objectIds": [
+                "table_customers"
+              ],
+              "property": "columnIds",
+              "summary": "Changes columnIds."
+            }
+          ],
+          "rule": {
+            "code": "ambiguous-identity-after-lineage-loss",
+            "summary": "Both branches remove one known identity and introduce different unlinked successors at the same address."
+          },
+          "status": "unresolved",
+          "validation": [
+            {
+              "code": "proposed-snapshot-valid",
+              "ok": true,
+              "problems": []
+            }
+          ]
+        }
+      ],
+      "resolutions": [],
+      "validation": [
+        {
+          "code": "proposed-snapshot-valid",
+          "ok": true,
+          "problems": []
+        }
+      ]
+    }
   },
   {
-    "kind": "import",
-    "name": "unsupported PostgreSQL construct is reported explicitly",
-    "sql": "CREATE VIEW customer_order_totals AS SELECT customer_id, count(*) FROM orders GROUP BY customer_id;",
     "expectedProblems": [
       {
+        "construct": "ViewStmt",
         "kind": "unsupported-construct",
-        "path": "stmts[0].stmt.ViewStmt",
-        "construct": "ViewStmt"
+        "path": "stmts[1].stmt.ViewStmt"
       }
-    ]
+    ],
+    "kind": "import",
+    "name": "unsupported PostgreSQL construct is reported explicitly",
+    "sql": "CREATE TABLE public.fixture_probe (id uuid PRIMARY KEY); CREATE VIEW customer_order_totals AS SELECT customer_id, count(*) FROM orders GROUP BY customer_id;"
   }
 ]

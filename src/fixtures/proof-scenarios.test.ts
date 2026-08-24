@@ -7,16 +7,19 @@ import {
   serializeProjectDocument,
 } from "../project-workspace";
 import {
+  analyzeHistory,
   createSemanticEngine,
   objectId,
   type MergeProposalContent,
 } from "../semantic-engine";
 import {
-  commerceProjectDocument,
   commerceProjectIds,
   commerceSnapshot,
 } from "./commerce-project";
-import { proofScenarios } from "./proof-scenarios";
+import {
+  commerceProofProjectDocument,
+  proofScenarios,
+} from "./proof-scenarios";
 
 test("defines the six accepted executable proof scenarios", () => {
   expect(proofScenarios).toHaveLength(6);
@@ -57,6 +60,7 @@ for (const scenario of proofScenarios) {
         nextId: () => objectId(`unsupported_${++next}`),
       });
       expect(result).toEqual({ ok: false, problems: scenario.expectedProblems });
+      expect(next).toBe(0);
       return;
     }
 
@@ -127,7 +131,7 @@ test("keeps lineage-loss identities separate instead of guessing a rename", () =
   expect(result.value.conflicts[0]?.objectIds).toEqual([
     objectId("column_customer_contact_name_left"),
     objectId("column_customer_contact_name_right"),
-    objectId("table_customers"),
+    objectId("column_customer_name"),
   ]);
   expect(
     [...result.value.leftDiff.changes, ...result.value.rightDiff.changes].some(
@@ -136,8 +140,8 @@ test("keeps lineage-loss identities separate instead of guessing a rename", () =
   ).toBe(false);
 });
 
-test("round-trips the demo Project Document without changing identity or history", () => {
-  const parsed = parseProjectDocument(commerceProjectDocument);
+test("round-trips the extended demo Project Document with executable scenario pins", () => {
+  const parsed = parseProjectDocument(commerceProofProjectDocument);
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) return;
   const bytes = serializeProjectDocument(parsed.value);
@@ -145,38 +149,142 @@ test("round-trips the demo Project Document without changing identity or history
   expect(parseProjectDocument(bytes)).toEqual(parsed);
   expect(parsed.value.id).toBe(commerceProjectIds.project);
   expect(Object.keys(parsed.value.revisions).sort()).toEqual(
-    Object.keys(commerceProjectDocument.revisions).sort(),
+    Object.keys(commerceProofProjectDocument.revisions).sort(),
   );
   expect(Object.keys(parsed.value.branches).sort()).toEqual(
-    Object.keys(commerceProjectDocument.branches).sort(),
+    Object.keys(commerceProofProjectDocument.branches).sort(),
   );
   expect(parsed.value.revisions[commerceProjectIds.baseRevision]?.snapshot).toEqual(
     commerceSnapshot,
   );
+  const history = analyzeHistory(parsed.value.revisions, parsed.value.branches);
+  expect(history.ok).toBe(true);
+  if (!history.ok) return;
+  const engine = createSemanticEngine(objectKindRegistry);
+  for (const revision of Object.values(parsed.value.revisions)) {
+    if (revision.evidence.kind !== "operation") continue;
+    const parentId = revision.parentIds[0];
+    expect(parentId).toBeDefined();
+    if (!parentId) continue;
+    const parent = parsed.value.revisions[parentId];
+    expect(parent).toBeDefined();
+    if (!parent) continue;
+    const replayed = engine.applyOperation({
+      snapshot: parent.snapshot,
+      operation: revision.evidence.operation,
+    });
+    expect(replayed).toMatchObject({ ok: true });
+    if (replayed.ok) expect(replayed.value.snapshot).toEqual(revision.snapshot);
+  }
+  const branchIds = new Set<string>();
+  const revisionIds = new Set<string>();
+  for (const scenario of proofScenarios) {
+    if (scenario.kind !== "merge") continue;
+    expect(scenario.pins.baseRevisionId).toBe(commerceProjectIds.baseRevision);
+    expect(branchIds.has(scenario.pins.left.branchId)).toBe(false);
+    expect(branchIds.has(scenario.pins.right.branchId)).toBe(false);
+    expect(revisionIds.has(scenario.pins.left.revisionId)).toBe(false);
+    expect(revisionIds.has(scenario.pins.right.revisionId)).toBe(false);
+    branchIds.add(scenario.pins.left.branchId);
+    branchIds.add(scenario.pins.right.branchId);
+    revisionIds.add(scenario.pins.left.revisionId);
+    revisionIds.add(scenario.pins.right.revisionId);
+    const base = parsed.value.revisions[scenario.pins.baseRevisionId];
+    const leftBranch = parsed.value.branches[scenario.pins.left.branchId];
+    const rightBranch = parsed.value.branches[scenario.pins.right.branchId];
+    const left = parsed.value.revisions[scenario.pins.left.revisionId];
+    const right = parsed.value.revisions[scenario.pins.right.revisionId];
+    expect(base?.snapshot).toEqual(scenario.input.base);
+    expect(leftBranch).toEqual({
+      id: scenario.pins.left.branchId,
+      name: scenario.pins.left.branchName,
+      headRevisionId: scenario.pins.left.revisionId,
+    });
+    expect(rightBranch).toEqual({
+      id: scenario.pins.right.branchId,
+      name: scenario.pins.right.branchName,
+      headRevisionId: scenario.pins.right.revisionId,
+    });
+    expect(left?.snapshot).toEqual(scenario.input.left);
+    expect(right?.snapshot).toEqual(scenario.input.right);
+    expect(
+      history.value.findMergeBase(
+        scenario.pins.left.revisionId,
+        scenario.pins.right.revisionId,
+      ),
+    ).toEqual({ ok: true, value: scenario.pins.baseRevisionId });
+  }
 });
 
+function fullEvidence(proposal: MergeProposalContent) {
+  return {
+    conflicts: proposal.conflicts,
+    proofs: proposal.proofs,
+    changeCards: proposal.changeCards,
+    validation: proposal.validation,
+    resolutions: proposal.resolutions,
+  };
+}
+
+function normalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeJson);
+  if (value && typeof value === "object") {
+    const record = value as Readonly<Record<string, unknown>>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((key) => [key, normalizeJson(record[key])]),
+    );
+  }
+  return value;
+}
+
 test("pins the complete proof contract and canonical SQL bytes", async () => {
-  const project = parseProjectDocument(commerceProjectDocument);
+  const project = parseProjectDocument(commerceProofProjectDocument);
   expect(project.ok).toBe(true);
   if (!project.ok) return;
-  const contract = proofScenarios.map((scenario) =>
-    scenario.kind === "import"
-      ? {
-          kind: scenario.kind,
-          name: scenario.name,
-          sql: scenario.sql,
-          expectedProblems: scenario.expectedProblems,
-        }
-      : {
-          kind: scenario.kind,
-          name: scenario.name,
-          pins: scenario.pins,
-          expectedUnresolved: scenario.expectedUnresolved,
-          expectedResolved: scenario.expectedResolved ?? null,
-          expectedSql: scenario.expectedSql,
-        },
-  );
+  const engine = createSemanticEngine(objectKindRegistry);
+  const contract = proofScenarios.map((scenario) => {
+    if (scenario.kind === "import") {
+      return {
+        kind: scenario.kind,
+        name: scenario.name,
+        sql: scenario.sql,
+        expectedProblems: scenario.expectedProblems,
+      };
+    }
+    const unresolved = engine.analyzeMerge(scenario.input);
+    expect(unresolved.ok).toBe(true);
+    if (!unresolved.ok) throw new Error("Expected unresolved proof proposal");
+    const resolved = scenario.resolutions
+      ? engine.analyzeMerge({
+          ...scenario.input,
+          resolutions: scenario.resolutions,
+        })
+      : unresolved;
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) throw new Error("Expected resolved proof proposal");
+    for (const proof of unresolved.value.proofs) {
+      expect(proof.baseFacts.length).toBeGreaterThan(0);
+      expect(proof.rule.summary.length).toBeGreaterThan(0);
+      expect(proof.conclusion.length).toBeGreaterThan(0);
+      expect(proof.validation.length).toBeGreaterThan(0);
+    }
+    expect(unresolved.value.changeCards).toHaveLength(
+      unresolved.value.proofs.length,
+    );
+    return {
+      kind: scenario.kind,
+      name: scenario.name,
+      pins: scenario.pins,
+      expectedUnresolved: scenario.expectedUnresolved,
+      expectedResolved: scenario.expectedResolved ?? null,
+      unresolvedEvidence: fullEvidence(unresolved.value),
+      resolvedEvidence: fullEvidence(resolved.value),
+      expectedSql: scenario.expectedSql,
+    };
+  });
   await expect(
-    `${serializeProjectDocument(project.value)}\n${JSON.stringify(contract, null, 2)}\n`,
+    `${serializeProjectDocument(project.value)}\n${JSON.stringify(normalizeJson(contract), null, 2)}\n`,
   ).toMatchFileSnapshot("./__snapshots__/proof-scenarios.txt");
 });

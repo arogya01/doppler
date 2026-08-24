@@ -1,18 +1,31 @@
 import {
   branchId,
   conflictId,
+  createSemanticEngine,
   objectId,
   revisionId,
   type AnalyzeMergeInput,
+  type Branch,
   type BranchId,
   type ConflictId,
   type ConflictResolution,
   type ObjectId,
   type RevisionId,
+  type SchemaOperation,
+  type SchemaRevision,
   type SchemaSnapshot,
+  type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import { objectKindRegistry } from "../object-kinds/registry";
 import type { ImportSqlProblem } from "../postgres-schema";
-import { commerceIds, commerceSnapshot } from "./commerce-project";
+import type { ProjectDocumentV1 } from "../project-workspace";
+import {
+  commerceIds,
+  commerceProjectDocument,
+  commerceProjectIds,
+  commerceSnapshot,
+  commerceValidatedSnapshot,
+} from "./commerce-project";
 
 export interface ScenarioPins {
   readonly baseRevisionId: RevisionId;
@@ -62,6 +75,10 @@ export interface MergeProofScenario {
   readonly name: string;
   readonly pins: ScenarioPins;
   readonly input: AnalyzeMergeInput;
+  readonly historyOperations: {
+    readonly left: readonly SchemaOperation[];
+    readonly right: readonly SchemaOperation[];
+  };
   readonly expectedUnresolved: ExpectedMergeArtifact;
   readonly resolutions?: readonly ConflictResolution[];
   readonly expectedResolved?: ExpectedMergeArtifact;
@@ -112,7 +129,7 @@ function omitObjects(
 
 function pins(slug: string, leftName: string, rightName: string): ScenarioPins {
   return {
-    baseRevisionId: revisionId(`revision_${slug}_base`),
+    baseRevisionId: commerceProjectIds.baseRevision,
     left: {
       branchId: branchId(`branch_${slug}_left`),
       branchName: leftName,
@@ -191,7 +208,7 @@ const customerNameAbsent = replaceObject(
   { columnIds: [commerceIds.customerId, commerceIds.customerEmail] },
 );
 
-function addCustomerNameWithoutLineage(id: ObjectId): SchemaSnapshot {
+function replaceCustomerNameIdentity(id: ObjectId): SchemaSnapshot {
   const withTable = replaceObject(customerNameAbsent, commerceIds.customers, {
     columnIds: [commerceIds.customerId, commerceIds.customerEmail, id],
   });
@@ -310,21 +327,21 @@ const samePropertyArtifact: ExpectedMergeArtifact = {
   resolutions: [],
 };
 
-const lineageLossConflictId = conflictId("conflict|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers");
+const lineageLossConflictId = conflictId("conflict|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name");
 const lineageLossResolution = { kind: "use-left", conflictId: lineageLossConflictId } as const;
 const lineageLossArtifact: ExpectedMergeArtifact = {
   conflicts: [{
     id: lineageLossConflictId,
-    proofKey: "proof|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers",
-    ruleCode: "overlapping-change",
-    objectIds: [leftContactNameId, rightContactNameId, commerceIds.customers],
+    proofKey: "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
+    ruleCode: "ambiguous-identity-after-lineage-loss",
+    objectIds: [leftContactNameId, rightContactNameId, commerceIds.customerName],
   }],
   proofs: [{
-    proofKey: "proof|18:overlapping-change|33:column_customer_contact_name_left|34:column_customer_contact_name_right|15:table_customers",
+    proofKey: "proof|37:ambiguous-identity-after-lineage-loss|33:column_customer_contact_name_left|34:column_customer_contact_name_right|20:column_customer_name",
     outcome: "conflict",
     status: "unresolved",
-    ruleCode: "overlapping-change",
-    objectIds: [leftContactNameId, rightContactNameId, commerceIds.customers],
+    ruleCode: "ambiguous-identity-after-lineage-loss",
+    objectIds: [leftContactNameId, rightContactNameId, commerceIds.customerName],
     dependencyPath: null,
     validationCodes: ["proposed-snapshot-valid"],
     resolution: null,
@@ -399,6 +416,14 @@ export const proofScenarios: readonly ProofScenario[] = [
     name: "rename plus new index merges automatically",
     pins: pins("rename_index", "customer-experience", "query-performance"),
     input: { base: commerceSnapshot, left: renamedEmail, right: indexedEmail, resolutions: [] },
+    historyOperations: {
+      left: [{ kind: "rename-object", objectId: commerceIds.customerEmail, name: "email_address" }],
+      right: [{
+        kind: "add-index",
+        tableId: commerceIds.customers,
+        index: indexedEmail.objects[emailIndexId] as Extract<SchemaSnapshot["objects"][ObjectId], { kind: "index" }>,
+      }],
+    },
     expectedUnresolved: renameIndexArtifact,
     expectedSql: canonicalCommerceSql({
       customerEmail: "email_address",
@@ -413,6 +438,14 @@ export const proofScenarios: readonly ProofScenario[] = [
     name: "drop opposed by a new dependency stays explicit",
     pins: pins("drop_dependency", "remove-order-status", "index-order-status"),
     input: { base: commerceSnapshot, left: withoutOrderStatus, right: indexedOrderStatus, resolutions: [] },
+    historyOperations: {
+      left: [{ kind: "remove-object", objectId: commerceIds.orderStatus }],
+      right: [{
+        kind: "add-index",
+        tableId: commerceIds.orders,
+        index: indexedOrderStatus.objects[orderStatusIndexId] as Extract<SchemaSnapshot["objects"][ObjectId], { kind: "index" }>,
+      }],
+    },
     expectedUnresolved: dropDependencyArtifact,
     resolutions: [dropDependencyResolution],
     expectedResolved: resolvedArtifact(dropDependencyArtifact, dropDependencyResolution),
@@ -435,6 +468,18 @@ export const proofScenarios: readonly ProofScenario[] = [
       right: addPaymentIndex(rightPaymentIndexId, commerceIds.paymentReference),
       resolutions: [],
     },
+    historyOperations: {
+      left: [{
+        kind: "add-index",
+        tableId: commerceIds.payments,
+        index: addPaymentIndex(leftPaymentIndexId, commerceIds.paymentAmountCents).objects[leftPaymentIndexId] as Extract<SchemaSnapshot["objects"][ObjectId], { kind: "index" }>,
+      }],
+      right: [{
+        kind: "add-index",
+        tableId: commerceIds.payments,
+        index: addPaymentIndex(rightPaymentIndexId, commerceIds.paymentReference).objects[rightPaymentIndexId] as Extract<SchemaSnapshot["objects"][ObjectId], { kind: "index" }>,
+      }],
+    },
     expectedUnresolved: sameAddressArtifact,
     resolutions: [sameAddressResolution],
     expectedResolved: resolvedArtifact(sameAddressArtifact, sameAddressResolution),
@@ -452,6 +497,10 @@ export const proofScenarios: readonly ProofScenario[] = [
     name: "competing edits to one property require a reviewer",
     pins: pins("same_property", "narrow-payment-amount", "text-payment-amount"),
     input: { base: commerceSnapshot, left: amountAsInteger, right: amountAsText, resolutions: [] },
+    historyOperations: {
+      left: [{ kind: "change-column", objectId: commerceIds.paymentAmountCents, dataType: "integer" }],
+      right: [{ kind: "change-column", objectId: commerceIds.paymentAmountCents, dataType: "text" }],
+    },
     expectedUnresolved: samePropertyArtifact,
     resolutions: [samePropertyResolution],
     expectedResolved: resolvedArtifact(samePropertyArtifact, samePropertyResolution),
@@ -462,10 +511,30 @@ export const proofScenarios: readonly ProofScenario[] = [
     name: "ambiguous rename identity after lineage loss remains a conflict",
     pins: pins("lineage_loss", "restore-contact-name-a", "restore-contact-name-b"),
     input: {
-      base: customerNameAbsent,
-      left: addCustomerNameWithoutLineage(leftContactNameId),
-      right: addCustomerNameWithoutLineage(rightContactNameId),
+      base: commerceSnapshot,
+      left: replaceCustomerNameIdentity(leftContactNameId),
+      right: replaceCustomerNameIdentity(rightContactNameId),
       resolutions: [],
+    },
+    historyOperations: {
+      left: [
+        { kind: "remove-object", objectId: commerceIds.customersNameIndex },
+        { kind: "remove-object", objectId: commerceIds.customerName },
+        {
+          kind: "add-column",
+          tableId: commerceIds.customers,
+          column: replaceCustomerNameIdentity(leftContactNameId).objects[leftContactNameId] as Extract<SchemaSnapshot["objects"][ObjectId], { kind: "column" }>,
+        },
+      ],
+      right: [
+        { kind: "remove-object", objectId: commerceIds.customersNameIndex },
+        { kind: "remove-object", objectId: commerceIds.customerName },
+        {
+          kind: "add-column",
+          tableId: commerceIds.customers,
+          column: replaceCustomerNameIdentity(rightContactNameId).objects[rightContactNameId] as Extract<SchemaSnapshot["objects"][ObjectId], { kind: "column" }>,
+        },
+      ],
     },
     expectedUnresolved: lineageLossArtifact,
     resolutions: [lineageLossResolution],
@@ -478,9 +547,82 @@ export const proofScenarios: readonly ProofScenario[] = [
   {
     kind: "import",
     name: "unsupported PostgreSQL construct is reported explicitly",
-    sql: "CREATE VIEW customer_order_totals AS SELECT customer_id, count(*) FROM orders GROUP BY customer_id;",
+    sql: "CREATE TABLE public.fixture_probe (id uuid PRIMARY KEY); CREATE VIEW customer_order_totals AS SELECT customer_id, count(*) FROM orders GROUP BY customer_id;",
     expectedProblems: [
-      { kind: "unsupported-construct", path: "stmts[0].stmt.ViewStmt", construct: "ViewStmt" },
+      { kind: "unsupported-construct", path: "stmts[1].stmt.ViewStmt", construct: "ViewStmt" },
     ],
   },
 ];
+
+function applyHistoryOperation(
+  snapshot: ValidatedSchemaSnapshot,
+  operation: SchemaOperation,
+): ValidatedSchemaSnapshot {
+  const applied = createSemanticEngine(objectKindRegistry).applyOperation({
+    snapshot,
+    operation,
+  });
+  if (!applied.ok) {
+    throw new Error(`Invalid proof history operation: ${JSON.stringify(applied.problems)}`);
+  }
+  return applied.value.snapshot;
+}
+
+const proofRevisions: Record<RevisionId, SchemaRevision> = {
+  [commerceProjectIds.baseRevision]:
+    commerceProjectDocument.revisions[commerceProjectIds.baseRevision]!,
+};
+const proofBranches: Record<BranchId, Branch> = {
+  [commerceProjectIds.mainBranch]:
+    commerceProjectDocument.branches[commerceProjectIds.mainBranch]!,
+};
+let proofRevisionMinute = 3;
+
+function appendBranchHistory(input: {
+  readonly pin: ScenarioPins["left"] | ScenarioPins["right"];
+  readonly operations: readonly SchemaOperation[];
+}): void {
+  let parentRevisionId = commerceProjectIds.baseRevision;
+  let snapshot = commerceValidatedSnapshot;
+  input.operations.forEach((operation, index) => {
+    snapshot = applyHistoryOperation(snapshot, operation);
+    const isHead = index === input.operations.length - 1;
+    const id = isHead
+      ? input.pin.revisionId
+      : revisionId(`${input.pin.revisionId}_step_${index + 1}`);
+    proofRevisions[id] = {
+      id,
+      parentIds: [parentRevisionId],
+      snapshot,
+      evidence: { kind: "operation", operation },
+      createdAt: `2026-08-25T00:${String(proofRevisionMinute).padStart(2, "0")}:00.000Z`,
+    };
+    proofRevisionMinute += 1;
+    parentRevisionId = id;
+  });
+  proofBranches[input.pin.branchId] = {
+    id: input.pin.branchId,
+    name: input.pin.branchName,
+    headRevisionId: input.pin.revisionId,
+  };
+}
+
+for (const scenario of proofScenarios) {
+  if (scenario.kind !== "merge") continue;
+  appendBranchHistory({
+    pin: scenario.pins.left,
+    operations: scenario.historyOperations.left,
+  });
+  appendBranchHistory({
+    pin: scenario.pins.right,
+    operations: scenario.historyOperations.right,
+  });
+}
+
+export const commerceProofProjectDocument: ProjectDocumentV1 = {
+  ...commerceProjectDocument,
+  updatedAt: "2026-08-25T00:17:00.000Z",
+  revisions: proofRevisions,
+  branches: proofBranches,
+  proposals: {},
+};

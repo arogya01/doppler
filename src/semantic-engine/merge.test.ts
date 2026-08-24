@@ -102,6 +102,73 @@ const indexedEmail: SchemaSnapshot = {
 };
 
 describe("proof-based three-way merge", () => {
+  test("keeps lineage-loss successors as distinct identities behind an explicit conflict", () => {
+    const leftSuccessorId = objectId("column_contact_left");
+    const rightSuccessorId = objectId("column_contact_right");
+    const successor = (id: ObjectId): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        [tableCustomers]: {
+          ...(base.objects[tableCustomers] as TableObject),
+          columnIds: [id],
+        },
+        [id]: {
+          id,
+          kind: "column",
+          namespace: "public",
+          name: "contact",
+          parentId: tableCustomers,
+          dataType: "text",
+          nullable: false,
+          position: 0,
+        },
+      },
+    });
+    const result = createSemanticEngine(objectKindRegistry).analyzeMerge({
+      base,
+      left: successor(leftSuccessorId),
+      right: successor(rightSuccessorId),
+      resolutions: [],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.conflicts).toHaveLength(1);
+    expect(result.value.conflicts[0]).toMatchObject({
+      objectIds: [columnEmail, leftSuccessorId, rightSuccessorId].sort(),
+      rule: {
+        code: "ambiguous-identity-after-lineage-loss",
+        summary:
+          "Both branches remove one known identity and introduce different unlinked successors at the same address.",
+      },
+    });
+    expect(result.value.proofs[0]).toMatchObject({
+      outcome: "conflict",
+      status: "unresolved",
+      objectIds: [columnEmail, leftSuccessorId, rightSuccessorId].sort(),
+      conclusion:
+        "Lineage does not prove either new identity continues the removed identity; a reviewer must choose without heuristic pairing.",
+    });
+    const proof = result.value.proofs[0]!;
+    expect(
+      [...new Set(proof.baseFacts.flatMap(({ objectIds }) => objectIds))].sort(),
+    ).toEqual(expect.arrayContaining(
+      [columnEmail, leftSuccessorId, rightSuccessorId].sort(),
+    ));
+    expect(
+      [...new Set(proof.leftIntent.flatMap(({ objectIds }) => objectIds))].sort(),
+    ).toEqual([columnEmail, leftSuccessorId, tableCustomers].sort());
+    expect(
+      [...new Set(proof.rightIntent.flatMap(({ objectIds }) => objectIds))].sort(),
+    ).toEqual([columnEmail, rightSuccessorId, tableCustomers].sort());
+    expect(result.value.leftDiff.changes).not.toContainEqual(
+      expect.objectContaining({ kind: "renamed" }),
+    );
+    expect(result.value.rightDiff.changes).not.toContainEqual(
+      expect.objectContaining({ kind: "renamed" }),
+    );
+  });
+
   test("automatically combines a rename with an index that references the same identity", () => {
     const engine = createSemanticEngine(objectKindRegistry);
     const result = engine.analyzeMerge({
