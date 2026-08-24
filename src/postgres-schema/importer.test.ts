@@ -600,7 +600,7 @@ test("derives deterministic names for colliding unnamed indexes", async () => {
     Object.values(result.value.snapshot.objects)
       .filter((object) => object.kind === "index")
       .map((index) => index.name),
-  ).toEqual(["t_a_idx", "t_a_idx_2"]);
+  ).toEqual(["t_a_idx", "t_a_idx1"]);
 });
 
 test("reserves explicit index names before deriving unnamed index names", async () => {
@@ -619,5 +619,39 @@ test("reserves explicit index names before deriving unnamed index names", async 
     Object.values(result.value.snapshot.objects)
       .filter((object) => object.kind === "index")
       .map((index) => index.name),
-  ).toEqual(["t_a_idx_2", "t_a_idx"]);
+  ).toEqual(["t_a_idx1", "t_a_idx"]);
+});
+
+test("clips generated index names to 63 UTF-8 bytes while preserving labels", async () => {
+  const tableName = "表".repeat(15);
+  const columnName = "😀".repeat(15);
+  const sql = `
+    CREATE TABLE "${tableName}" ("${columnName}" integer);
+    CREATE INDEX ON "${tableName}" ("${columnName}");
+    CREATE INDEX ON "${tableName}" ("${columnName}");
+  `;
+
+  const first = await postgresSchema.importSql({
+    sql,
+    nextId: fixedIdSource(),
+  });
+  const second = await postgresSchema.importSql({
+    sql,
+    nextId: fixedIdSource(),
+  });
+
+  expect(first).toEqual(second);
+  expect(first.ok).toBe(true);
+  if (!first.ok) return;
+  const names = Object.values(first.value.snapshot.objects)
+    .filter((object) => object.kind === "index")
+    .map((index) => index.name);
+  expect(names).toEqual([
+    `${"表".repeat(9)}_${"😀".repeat(7)}_idx`,
+    `${"表".repeat(9)}_${"😀".repeat(7)}_idx1`,
+  ]);
+  expect(names.every((name) => new TextEncoder().encode(name).length <= 63)).toBe(
+    true,
+  );
+  expect(names.every((name) => !name.includes("�"))).toBe(true);
 });

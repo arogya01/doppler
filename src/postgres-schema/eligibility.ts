@@ -686,6 +686,51 @@ function schemaNameKey(namespace: string, name: string): string {
   return JSON.stringify([namespace, name]);
 }
 
+const maxPostgresIdentifierBytes = 63;
+const utf8Encoder = new TextEncoder();
+
+function utf8Length(value: string): number {
+  return utf8Encoder.encode(value).length;
+}
+
+function clipUtf8(value: string, byteLimit: number): string {
+  let bytes = 0;
+  let clipped = "";
+
+  for (const character of value) {
+    const characterBytes = utf8Length(character);
+    if (bytes + characterBytes > byteLimit) {
+      break;
+    }
+    clipped += character;
+    bytes += characterBytes;
+  }
+
+  return clipped;
+}
+
+function makePostgresObjectName(
+  name1: string,
+  name2: string,
+  label: string,
+): string {
+  const separatorBytes = 2;
+  const availableBytes = maxPostgresIdentifierBytes - separatorBytes;
+  let name1Bytes = utf8Length(name1);
+  let name2Bytes = utf8Length(name2);
+  const labelBytes = utf8Length(label);
+
+  while (name1Bytes + name2Bytes + labelBytes > availableBytes) {
+    if (name1Bytes > name2Bytes) {
+      name1Bytes -= 1;
+    } else {
+      name2Bytes -= 1;
+    }
+  }
+
+  return `${clipUtf8(name1, name1Bytes)}_${clipUtf8(name2, name2Bytes)}_${label}`;
+}
+
 function assignUnnamedIndexNames(
   statements: readonly (NormalizedTable | NormalizedIndex)[],
 ): readonly (NormalizedTable | NormalizedIndex)[] {
@@ -717,11 +762,16 @@ function assignUnnamedIndexNames(
       return statement;
     }
 
-    const baseName = `${statement.tableName}_${statement.columnNames.join("_")}_idx`;
-    let name = baseName;
-    let suffix = 2;
+    const columnNames = statement.columnNames.join("_");
+    let collision = 0;
+    let name = makePostgresObjectName(statement.tableName, columnNames, "idx");
     while (occupiedNames.has(schemaNameKey(statement.namespace, name))) {
-      name = `${baseName}_${suffix++}`;
+      collision += 1;
+      name = makePostgresObjectName(
+        statement.tableName,
+        columnNames,
+        `idx${collision}`,
+      );
     }
     occupiedNames.add(schemaNameKey(statement.namespace, name));
     return { ...statement, name };
