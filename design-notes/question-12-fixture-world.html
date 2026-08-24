@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Question 12: Which fixtures should prove Doppler?</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8f4e9;
+      --muted: #bbb4a7;
+      --line: #3e3a34;
+      --amber: #ffd06a;
+      --blue: #79d9ff;
+      --green: #a5eb9a;
+      --red: #ff9188;
+      --violet: #c3abff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 7% 5%, #173d4a 0, transparent 31rem),
+        radial-gradient(circle at 94% 88%, #432918 0, transparent 35rem),
+        #11100f;
+      font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    }
+    main { width: min(1180px, 94vw); margin: auto; padding: 50px 0 76px; }
+    .eyebrow { color: var(--amber); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { max-width: 1000px; margin: 10px 0 14px; font-size: clamp(42px, 6vw, 76px); line-height: .98; }
+    .lede { max-width: 880px; margin: 0; color: var(--muted); font-size: clamp(19px, 2.2vw, 25px); line-height: 1.45; }
+    section { margin-top: 42px; }
+    h2 { margin: 0 0 18px; font-size: 30px; }
+    .schema { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 14px; align-items: center; }
+    .table { overflow: hidden; border: 1px solid #46565e; border-radius: 22px; background: #191d1f; }
+    .table h3 { margin: 0; padding: 16px 19px; color: var(--blue); background: #202a2e; font-size: 21px; }
+    .field { padding: 10px 18px; color: var(--muted); border-top: 1px solid #333c40; }
+    .field b { color: var(--ink); }
+    .relation { text-align: center; color: var(--amber); font-weight: 900; }
+    .relation span { display: block; font-size: 29px; }
+    .why { margin-top: 17px; padding: 20px 24px; border-left: 5px solid var(--blue); border-radius: 12px 19px 19px 12px; background: #172329; font-size: 18px; line-height: 1.47; }
+    .scenarios { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
+    .scenario { min-height: 245px; padding: 23px; border: 1px solid var(--line); border-radius: 22px; background: #191816e8; }
+    .scenario .icon { font-size: 39px; }
+    .scenario h3 { margin: 11px 0 7px; font-size: 20px; }
+    .scenario p { margin: 0; color: var(--muted); line-height: 1.43; }
+    .happy { border-color: #507245; }
+    .happy h3 { color: var(--green); }
+    .danger { border-color: #70433e; }
+    .danger h3 { color: var(--red); }
+    .uncertain { border-color: #66588c; }
+    .uncertain h3 { color: var(--violet); }
+    .proof { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .proof-item { padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: #191816; text-align: center; }
+    .proof-item span { font-size: 39px; }
+    .proof-item strong { display: block; margin: 10px 0 6px; color: var(--amber); font-size: 18px; }
+    .proof-item p { margin: 0; color: var(--muted); line-height: 1.4; }
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .fixture-type { padding: 27px; border: 1px solid var(--line); border-radius: 25px; background: #191816; }
+    .fixture-type .icon { font-size: 46px; }
+    .fixture-type h3 { margin: 12px 0 8px; font-size: 23px; }
+    .fixture-type p { margin: 0; color: var(--muted); font-size: 17px; line-height: 1.48; }
+    .main-fixture { border-color: #58724b; }
+    .main-fixture h3 { color: var(--green); }
+    .micro { border-color: #605584; }
+    .micro h3 { color: var(--violet); }
+    .recommendation { padding: 29px; border: 1px solid #557248; border-radius: 27px; background: linear-gradient(145deg, #1d2919, #171815); }
+    .recommendation strong { display: block; color: var(--green); font-size: clamp(26px, 3.2vw, 41px); line-height: 1.18; }
+    .recommendation p { margin: 13px 0 0; color: #d3cdbf; font-size: 19px; line-height: 1.48; }
+    .question { margin: 37px 0 0; font-size: clamp(27px, 3.4vw, 41px); line-height: 1.18; }
+    .question strong { color: var(--amber); }
+    @media (max-width: 850px) {
+      .schema, .scenarios, .proof, .split { grid-template-columns: 1fr; }
+      .relation { transform: rotate(90deg); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Doppler design · question 12</div>
+    <h1>Which tiny database should prove the engine is honest?</h1>
+    <p class="lede">A good fixture is not filler data. It is an executable story: every branch has a reason, every outcome is known, and every explanation can be checked.</p>
+
+    <section>
+      <h2>One familiar commerce world</h2>
+      <div class="schema">
+        <article class="table"><h3>customers</h3><div class="field"><b>id</b> · primary key</div><div class="field"><b>email</b> · unique</div></article>
+        <div class="relation"><span>←</span>FK</div>
+        <article class="table"><h3>orders</h3><div class="field"><b>id</b> · primary key</div><div class="field"><b>customer_id</b> · foreign key</div><div class="field"><b>status</b> · text</div></article>
+        <div class="relation"><span>←</span>FK</div>
+        <article class="table"><h3>payments</h3><div class="field"><b>id</b> · primary key</div><div class="field"><b>order_id</b> · foreign key</div></article>
+      </div>
+      <div class="why">Three tables are enough to show ownership, a multi-step dependency path, keys, uniqueness, indexes, renames, type changes, and deletion impact—without turning the demo into archaeology.</div>
+    </section>
+
+    <section>
+      <h2>Six stories derived from that world</h2>
+      <div class="scenarios">
+        <article class="scenario happy"><div class="icon">🏷️➕🔎</div><h3>Rename + index</h3><p>One branch renames <code>email</code>; another adds an index to its stable identity. Expected: Automatic Merge.</p></article>
+        <article class="scenario danger"><div class="icon">🗑️↔️🪢</div><h3>Drop + new reference</h3><p>One branch drops an unused legacy table; another adds a foreign key to it. Expected: dependency conflict.</p></article>
+        <article class="scenario danger"><div class="icon">➕≠➕</div><h3>Same address, different shape</h3><p>Both add <code>orders.reference</code> with incompatible types. Expected: address collision.</p></article>
+        <article class="scenario danger"><div class="icon">🔧≠🔧</div><h3>Competing property edits</h3><p>Both change the same column property differently. Expected: one explained property conflict.</p></article>
+        <article class="scenario uncertain"><div class="icon">🕵️</div><h3>Lost rename lineage</h3><p>External SQL removes and adds similar columns. Expected: Rename Candidate, never automatic identity.</p></article>
+        <article class="scenario uncertain"><div class="icon">🚧</div><h3>Unsupported construct</h3><p>Import a partial index or check constraint. Expected: precise rejection and recovery guidance.</p></article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Every scenario carries four expected artifacts</h2>
+      <div class="proof">
+        <article class="proof-item"><span>🌱↙️↘️</span><strong>Three inputs</strong><p>Fixed Base and named branch snapshots.</p></article>
+        <article class="proof-item"><span>⚖️</span><strong>Semantic outcome</strong><p>Exact automatic decisions and conflicts.</p></article>
+        <article class="proof-item"><span>🧾</span><strong>Explanation</strong><p>Expected identities, properties, and dependency paths.</p></article>
+        <article class="proof-item"><span>📜</span><strong>Final SQL</strong><p>Canonical deterministic output after resolutions.</p></article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Use two fixture sizes</h2>
+      <div class="split">
+        <article class="fixture-type main-fixture"><div class="icon">🏪</div><h3>One canonical Demo Project</h3><p>The evaluator journey and end-to-end integration tests use the same understandable commerce structure and fixed identities.</p></article>
+        <article class="fixture-type micro"><div class="icon">🧫</div><h3>Focused micro-fixtures</h3><p>Small handler tests isolate each property rule, malformed input, ordering edge, symmetry check, and export/import round trip.</p></article>
+      </div>
+    </section>
+
+    <section class="recommendation">
+      <strong>The demo data should also be the executable specification.</strong>
+      <p>Repeat runs must match byte-for-byte where promised; swapping Left and Right must preserve semantic outcomes; project export/import must preserve identity and history.</p>
+    </section>
+
+    <p class="question"><strong>Recommended decision:</strong> should Doppler use one commerce Demo Project plus focused micro-fixtures as its proof suite?</p>
+  </main>
+</body>
+</html>

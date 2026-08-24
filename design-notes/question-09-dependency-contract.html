@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Question 9: How should dependencies influence a merge?</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8f4e9;
+      --muted: #bbb4a7;
+      --line: #3d3933;
+      --amber: #ffd06a;
+      --blue: #79d9ff;
+      --green: #a5eb9a;
+      --red: #ff9288;
+      --violet: #c4adff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 7% 5%, #153d4b 0, transparent 31rem),
+        radial-gradient(circle at 94% 88%, #432918 0, transparent 35rem),
+        #11100f;
+      font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    }
+    main { width: min(1160px, 92vw); margin: auto; padding: 50px 0 76px; }
+    .eyebrow { color: var(--amber); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { max-width: 1000px; margin: 10px 0 14px; font-size: clamp(42px, 6vw, 76px); line-height: .98; }
+    .lede { max-width: 880px; margin: 0; color: var(--muted); font-size: clamp(19px, 2.2vw, 25px); line-height: 1.45; }
+    section { margin-top: 42px; }
+    h2 { margin: 0 0 18px; font-size: 30px; }
+    .map {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      gap: 14px;
+      align-items: center;
+      padding: 27px;
+      border: 1px solid #425861;
+      border-radius: 28px;
+      background: #151c1ee8;
+    }
+    .object { padding: 23px; border-radius: 20px; background: #19262b; text-align: center; }
+    .object .icon { font-size: 44px; }
+    .object strong { display: block; margin: 10px 0 6px; color: var(--blue); font-size: 20px; }
+    .object code { color: #dbeaf0; }
+    .depends { color: var(--amber); font-weight: 900; text-align: center; }
+    .depends span { display: block; font-size: 28px; }
+    .types { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .type { padding: 27px; border: 1px solid var(--line); border-radius: 25px; background: #191816e8; }
+    .type .icon { font-size: 46px; }
+    .type h3 { margin: 12px 0 8px; font-size: 24px; }
+    .type p { margin: 0; color: var(--muted); font-size: 17px; line-height: 1.48; }
+    .owned { border-color: #5b5680; }
+    .owned h3 { color: var(--violet); }
+    .reference { border-color: #5a7049; }
+    .reference h3 { color: var(--green); }
+    .cases { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .case { padding: 27px; border-radius: 25px; background: #191816e8; }
+    .safe { border: 1px solid #4e7342; }
+    .conflict { border: 1px solid #75433e; }
+    .case h3 { margin: 0 0 15px; font-size: 24px; }
+    .safe h3 { color: var(--green); }
+    .conflict h3 { color: var(--red); }
+    .change { margin-top: 10px; padding: 14px 16px; border-radius: 15px; background: #24221e; line-height: 1.43; }
+    .change b { color: var(--amber); }
+    .result { margin-top: 16px; padding-top: 15px; border-top: 1px solid var(--line); color: #ddd6ca; font-size: 18px; line-height: 1.46; }
+    .rules { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
+    .rule { padding: 23px; border: 1px solid var(--line); border-radius: 21px; background: #191816; }
+    .rule .icon { font-size: 40px; }
+    .rule h3 { margin: 11px 0 7px; font-size: 20px; }
+    .rule p { margin: 0; color: var(--muted); line-height: 1.43; }
+    .boundary { margin-top: 18px; padding: 22px 25px; border-left: 5px solid var(--red); border-radius: 12px 20px 20px 12px; background: #291c1a; font-size: 18px; line-height: 1.48; }
+    .recommendation { padding: 29px; border: 1px solid #557247; border-radius: 27px; background: linear-gradient(145deg, #1d2919, #171815); }
+    .recommendation strong { display: block; color: var(--green); font-size: clamp(26px, 3.2vw, 41px); line-height: 1.18; }
+    .recommendation p { margin: 13px 0 0; color: #d3cdbf; font-size: 19px; line-height: 1.48; }
+    .question { margin: 37px 0 0; font-size: clamp(27px, 3.4vw, 41px); line-height: 1.18; }
+    .question strong { color: var(--amber); }
+    @media (max-width: 850px) {
+      .map, .types, .cases, .rules { grid-template-columns: 1fr; }
+      .depends { transform: rotate(90deg); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Doppler design · question 9</div>
+    <h1>What happens when one object leans on another?</h1>
+    <p class="lede">A table, column, key, foreign key, and index are not loose cards. Dependencies form a map that tells Doppler what must survive, what may move, and what would break.</p>
+
+    <section>
+      <h2>A tiny dependency chain</h2>
+      <div class="map">
+        <div class="object"><div class="icon">📇</div><strong>Foreign key</strong><code>orders_user_fk</code></div>
+        <div class="depends"><span>→</span>needs</div>
+        <div class="object"><div class="icon">🧱</div><strong>Target column</strong><code>users.id</code></div>
+        <div class="depends"><span>→</span>lives in</div>
+        <div class="object"><div class="icon">🗄️</div><strong>Table</strong><code>users</code></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Two kinds of relationship</h2>
+      <div class="types">
+        <article class="type owned"><div class="icon">🪆</div><h3>Ownership</h3><p>A table owns its columns, keys, constraints, and indexes. An explicit table drop may remove that owned bundle as one declared intention.</p></article>
+        <article class="type reference"><div class="icon">🪢</div><h3>Reference</h3><p>An index needs its columns; a foreign key needs local and target columns. Doppler may not silently remove an independent dependent object just to make a merge pass.</p></article>
+      </div>
+    </section>
+
+    <section>
+      <h2>The dependency map changes the answer</h2>
+      <div class="cases">
+        <article class="case safe">
+          <h3>✓ Identity lets it follow</h3>
+          <div class="change"><b>Left:</b> rename <code>users.id</code> to <code>users.account_id</code></div>
+          <div class="change"><b>Right:</b> add a foreign key targeting that stable column identity</div>
+          <div class="result">The target moved, but still exists. Doppler renders the foreign key with its new address.</div>
+        </article>
+        <article class="case conflict">
+          <h3>✕ A missing target breaks intent</h3>
+          <div class="change"><b>Left:</b> drop <code>users.id</code></div>
+          <div class="change"><b>Right:</b> add a foreign key targeting it</div>
+          <div class="result">Doppler shows one root conflict plus the dependency path. It does not discard the foreign key silently.</div>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Three jobs for the dependency map</h2>
+      <div class="rules">
+        <article class="rule"><div class="icon">🔍</div><h3>Find impact</h3><p>Trace every object affected by a rename, change, or deletion.</p></article>
+        <article class="rule"><div class="icon">🧭</div><h3>Order work</h3><p>Create targets before dependents; remove dependents before targets.</p></article>
+        <article class="rule"><div class="icon">🧾</div><h3>Explain conflict</h3><p>Show the root change and the shortest “depends on” path to each broken object.</p></article>
+      </div>
+      <div class="boundary"><strong>No hidden external cascade:</strong> Doppler must not make one branch “valid” by silently deleting another branch's foreign key, index, or constraint. Only an explicitly selected operation may remove that intention.</div>
+    </section>
+
+    <section class="recommendation">
+      <strong>Make dependencies first-class, but keep the machinery small.</strong>
+      <p>Each registered object-kind handler declares ownership and reference edges. The merge engine builds an in-memory graph, validates it, orders operations, and produces human-readable impact paths—no separate graph database required.</p>
+    </section>
+
+    <p class="question"><strong>Recommended decision:</strong> should Doppler use this ownership/reference dependency contract with no hidden external cascades?</p>
+  </main>
+</body>
+</html>

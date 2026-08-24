@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>How projects remember a renamed database object</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8f4e9;
+      --muted: #bab4a8;
+      --line: #37342f;
+      --amber: #ffc45e;
+      --blue: #73d9ff;
+      --green: #a6e997;
+      --red: #ff8d82;
+      --violet: #bea7ff;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 7% 4%, #204251 0, transparent 30rem),
+        radial-gradient(circle at 94% 76%, #432b18 0, transparent 34rem),
+        #11100f;
+      font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    }
+    main { width: min(1200px, 92vw); margin: auto; padding: 50px 0 74px; }
+    .eyebrow { color: var(--amber); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { max-width: 1000px; margin: 10px 0 14px; font-size: clamp(40px, 5.9vw, 74px); line-height: .98; }
+    .lede { max-width: 900px; margin: 0; color: var(--muted); font-size: clamp(18px, 2.2vw, 25px); line-height: 1.45; }
+    .riddle {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      gap: 14px;
+      align-items: center;
+      margin-top: 40px;
+      padding: 26px;
+      border: 1px solid #4a5154;
+      border-radius: 28px;
+      background: #151b1de8;
+      box-shadow: 0 24px 75px #0007;
+    }
+    .riddle .box { padding: 24px 16px; border-radius: 20px; background: #18262c; text-align: center; }
+    .riddle .icon { font-size: 56px; }
+    .riddle strong { display: block; margin-top: 10px; color: var(--blue); font-size: 22px; }
+    .riddle .arrow { color: #77716a; font-size: 31px; }
+    .riddle .or { color: var(--amber); font-size: 22px; font-weight: 900; text-align: center; }
+    section { margin-top: 42px; }
+    section > h2 { margin: 0 0 18px; font-size: 29px; }
+    .strategies { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+    .strategy {
+      min-height: 310px;
+      padding: 27px;
+      border: 1px solid var(--line);
+      border-radius: 26px;
+      background: #191816e8;
+      display: flex;
+      flex-direction: column;
+    }
+    .strategy .top { display: flex; gap: 15px; align-items: center; }
+    .strategy .icon { font-size: 49px; }
+    .strategy h3 { margin: 0; font-size: 25px; }
+    .strategy .rule { margin: 17px 0 0; color: var(--ink); font-size: 20px; line-height: 1.35; }
+    .strategy .projects { margin-top: auto; padding-top: 18px; color: var(--muted); line-height: 1.45; }
+    .strategy .catch { margin-top: 14px; padding: 13px 15px; border-radius: 15px; background: #241818; color: #e4c2bd; }
+    .names { border-color: #6d3d38; }
+    .guess { border-color: #7b6234; }
+    .receipt { border-color: #4e7039; }
+    .wristband { border-color: #375f70; }
+    .mini {
+      display: inline-block;
+      margin: 4px 4px 0 0;
+      padding: 6px 9px;
+      border: 1px solid #45413b;
+      border-radius: 999px;
+      color: #d1cbc0;
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .lesson {
+      display: grid;
+      grid-template-columns: .9fr 1.2fr;
+      gap: 18px;
+      margin-top: 22px;
+    }
+    .case {
+      padding: 28px;
+      border-radius: 26px;
+      background: #181718;
+      border: 1px solid #4c425f;
+    }
+    .case h3 { margin: 0 0 12px; color: var(--violet); font-size: 24px; }
+    .case p { margin: 0; color: var(--muted); font-size: 18px; line-height: 1.48; }
+    .case strong { color: var(--ink); }
+    .doppler {
+      margin-top: 42px;
+      padding: 30px;
+      border: 1px solid #5a783f;
+      border-radius: 30px;
+      background: linear-gradient(145deg, #1d2919, #171815);
+      box-shadow: 0 24px 75px #0006;
+    }
+    .doppler > h2 { margin: 0 0 8px; color: var(--green); font-size: 30px; }
+    .doppler > p { max-width: 840px; margin: 0; color: #d0cabf; font-size: 18px; line-height: 1.45; }
+    .layers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-top: 24px; }
+    .layer { padding: 23px; border-radius: 21px; background: #142010; border: 1px solid #3f5c31; text-align: center; }
+    .layer .icon { font-size: 45px; }
+    .layer h3 { margin: 12px 0 7px; font-size: 20px; }
+    .layer p { margin: 0; color: var(--muted); line-height: 1.4; }
+    .flow {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 14px;
+      align-items: center;
+      margin-top: 22px;
+      padding: 22px;
+      border: 1px solid #355367;
+      border-radius: 22px;
+      background: #141d22;
+      text-align: center;
+      font-size: 19px;
+      font-weight: 800;
+    }
+    .flow .arrow { color: var(--blue); font-size: 28px; }
+    .boundary {
+      margin-top: 22px;
+      padding: 22px 25px;
+      border-left: 5px solid var(--amber);
+      border-radius: 12px 20px 20px 12px;
+      background: #251f16;
+      font-size: 18px;
+      line-height: 1.48;
+    }
+    .sources { margin-top: 34px; color: #948e83; font-size: 14px; line-height: 1.7; }
+    .sources a { color: #b5d9e9; }
+    .question { margin: 34px 0 0; font-size: clamp(26px, 3vw, 39px); line-height: 1.18; }
+    .question strong { color: var(--amber); }
+    @media (max-width: 850px) {
+      .riddle { grid-template-columns: 1fr; }
+      .riddle .arrow { transform: rotate(90deg); text-align: center; }
+      .strategies, .lesson, .layers { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Doppler research · object identity</div>
+    <h1>How do tools know a renamed column is still the same column?</h1>
+    <p class="lede">They usually don't—unless history or a person tells them. Two matching end pictures cannot reveal the story between them.</p>
+
+    <section class="riddle" aria-label="Rename ambiguity">
+      <div class="box"><div class="icon">➖🧱</div><strong>customer_id removed</strong></div>
+      <div class="arrow">+</div>
+      <div class="box"><div class="icon">➕🧱</div><strong>buyer_id added</strong></div>
+      <div class="or">means?</div>
+      <div class="box"><div class="icon">✏️ or 🗑️</div><strong>rename—or replacement?</strong></div>
+    </section>
+
+    <section>
+      <h2>Four strategies found in real projects</h2>
+      <div class="strategies">
+        <article class="strategy names">
+          <div class="top"><div class="icon">🏷️</div><h3>1. The name is the identity</h3></div>
+          <p class="rule">New name = old object gone, new object born.</p>
+          <div class="catch">Simple and portable—but a real rename becomes destructive drop + add.</div>
+          <div class="projects"><span class="mini">Alembic</span><span class="mini">EF Core</span><span class="mini">Prisma</span><span class="mini">Skeema</span></div>
+        </article>
+
+        <article class="strategy guess">
+          <div class="top"><div class="icon">🕵️</div><h3>2. Similarity suggests a rename</h3></div>
+          <p class="rule">“These shapes look alike. Human, are they the same?”</p>
+          <div class="catch">Excellent for narrowing the question. Unsafe as automatic truth.</div>
+          <div class="projects"><span class="mini">Git</span><span class="mini">Django</span><span class="mini">Atlas (prompt)</span></div>
+        </article>
+
+        <article class="strategy receipt">
+          <div class="top"><div class="icon">🧾</div><h3>3. Record the rename intent</h3></div>
+          <p class="rule">Keep a receipt: “old name → new name.”</p>
+          <div class="catch">Readable and reviewable. Works only when someone records the transition.</div>
+          <div class="projects"><span class="mini">Liquibase</span><span class="mini">Django</span><span class="mini">Atlas renamed_from</span><span class="mini">sqldef</span></div>
+        </article>
+
+        <article class="strategy wristband">
+          <div class="top"><div class="icon">🪪</div><h3>4. Carry a hidden stable ID</h3></div>
+          <p class="rule">The name sticker changes; the identity wristband stays.</p>
+          <div class="catch">Strong inside one history. Hidden IDs become confusing if generated independently or lost at export.</div>
+          <div class="projects"><span class="mini">PostgreSQL catalog</span><span class="mini">Dolt column tags</span></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="lesson">
+      <article class="case">
+        <h3>Dolt's warning</h3>
+        <p>Dolt used hidden column tags to match branches. Because independently generated tags were not truly history-independent, collisions and confusing merge failures occurred. Modern Dolt relies more on names and uses tags as fallback.</p>
+      </article>
+      <article class="case">
+        <h3>Atlas's evolution</h3>
+        <p>Atlas first detected a possible rename and <strong>asked</strong>. It now also lets authors write <strong>renamed_from</strong> beside the desired object, making intent portable, reviewable, and deterministic without inventing a lifetime UUID.</p>
+      </article>
+    </section>
+
+    <section class="doppler">
+      <h2>Recommended for Doppler: use three layers</h2>
+      <p>No single strategy handles both clean in-app history and messy external SQL. Combine the strongest parts, with explicit evidence at every step.</p>
+      <div class="layers">
+        <article class="layer"><div class="icon">🪪</div><h3>Stable ID</h3><p>Assigned once inside a Doppler project and copied through branches.</p></article>
+        <article class="layer"><div class="icon">🧾</div><h3>Operation receipt</h3><p>“Rename column” explains why the same ID has a new address.</p></article>
+        <article class="layer"><div class="icon">🙋</div><h3>Human pairing</h3><p>External SQL gets suggestions only; a reviewer must confirm identity.</p></article>
+      </div>
+      <div class="flow">
+        <div>Dependencies point to stable IDs<br><small>index → column-42</small></div>
+        <div class="arrow">→</div>
+        <div>SQL uses today's names<br><small>INDEX ... (buyer_id)</small></div>
+      </div>
+      <div class="boundary"><strong>Important boundary:</strong> PostgreSQL's own OIDs are useful inside one live catalog, but Doppler receives portable SQL text. We copy the idea of separating identity from name—not PostgreSQL's actual IDs.</div>
+    </section>
+
+    <p class="question"><strong>Decision candidate:</strong> Identity comes from retained lineage or explicit reviewer confirmation. Similarity may suggest; it never proves.</p>
+
+    <div class="sources">
+      Primary sources:
+      <a href="https://www.dolthub.com/blog/2025-05-15-column-tags/">Dolt column tags</a> ·
+      <a href="https://atlasgo.io/changelog/declarative-schema-renames">Atlas declarative renames</a> ·
+      <a href="https://alembic.sqlalchemy.org/en/latest/autogenerate.html">Alembic autogenerate</a> ·
+      <a href="https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/managing#column-renames">EF Core renames</a> ·
+      <a href="https://www.skeema.io/docs/requirements/#renaming-columns-or-tables">Skeema requirements</a> ·
+      <a href="https://www.postgresql.org/docs/current/datatype-oid.html">PostgreSQL OIDs</a>
+    </div>
+  </main>
+</body>
+</html>

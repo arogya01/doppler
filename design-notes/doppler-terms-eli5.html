@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doppler terms — ELI5 map</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8f4e9;
+      --muted: #bab4a8;
+      --line: #37342f;
+      --amber: #ffc45e;
+      --blue: #72d8ff;
+      --green: #a5e995;
+      --red: #ff8c82;
+      --violet: #bda5ff;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 7% 5%, #20404f 0, transparent 30rem),
+        radial-gradient(circle at 92% 55%, #3f2918 0, transparent 34rem),
+        #11100f;
+      font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    }
+    main { width: min(1180px, 92vw); margin: auto; padding: 50px 0 72px; }
+    .eyebrow { color: var(--amber); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { max-width: 980px; margin: 10px 0 14px; font-size: clamp(40px, 6vw, 76px); line-height: .98; }
+    .lede { max-width: 880px; margin: 0; color: var(--muted); font-size: clamp(18px, 2.2vw, 25px); line-height: 1.45; }
+    .warning {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 20px;
+      align-items: center;
+      margin-top: 38px;
+      padding: 26px 30px;
+      border: 1px solid #82632e;
+      border-radius: 26px;
+      background: #251e13;
+    }
+    .warning .icon { font-size: 55px; }
+    .warning strong { color: var(--amber); font-size: 23px; }
+    .warning p { margin: 5px 0 0; color: #d1cabd; font-size: 18px; line-height: 1.45; }
+    section { margin-top: 42px; }
+    section > h2 { margin: 0 0 18px; font-size: 27px; }
+    .world { color: var(--blue); }
+    .history { color: var(--violet); }
+    .engine { color: var(--green); }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card {
+      min-height: 220px;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: #1a1917e8;
+      box-shadow: 0 18px 55px #0005;
+      display: flex;
+      flex-direction: column;
+    }
+    .card .icon { font-size: 49px; line-height: 1; }
+    .card h3 { margin: 18px 0 8px; font-size: 21px; }
+    .card p { margin: 0; color: var(--muted); font-size: 16px; line-height: 1.42; }
+    .card .example { margin-top: auto; padding-top: 15px; color: var(--ink); font-weight: 750; }
+    .story {
+      display: grid;
+      grid-template-columns: repeat(9, auto);
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      margin-top: 44px;
+      padding: 26px 18px;
+      border: 1px solid #455432;
+      border-radius: 26px;
+      background: #182016;
+      font-size: clamp(14px, 1.7vw, 19px);
+      font-weight: 850;
+      text-align: center;
+    }
+    .story .step { padding: 11px 13px; border-radius: 14px; background: #25331f; }
+    .story .arrow { color: #77716a; }
+    .bottom { margin: 36px 0 0; font-size: clamp(24px, 3vw, 36px); line-height: 1.2; }
+    .bottom strong { color: var(--amber); }
+    footer { margin-top: 16px; color: #938d82; }
+    @media (max-width: 900px) {
+      .cards { grid-template-columns: 1fr; }
+      .card { min-height: 180px; }
+      .story { grid-template-columns: 1fr; }
+      .story .arrow { transform: rotate(90deg); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Doppler · shared language</div>
+    <h1>The whole project, without the database jargon.</h1>
+    <p class="lede">Doppler versions a database's blueprint—not the information stored inside it.</p>
+
+    <div class="warning">
+      <div class="icon">⚠️</div>
+      <div>
+        <strong>“Schema” has two meanings.</strong>
+        <p>People say “database schema” to mean the whole blueprint. PostgreSQL also calls a folder-like namespace—such as <code>public</code>—a schema. Doppler calls the whole blueprint <b>Database Structure</b>.</p>
+      </div>
+    </div>
+
+    <section>
+      <h2 class="world">① The database world</h2>
+      <div class="cards">
+        <article class="card"><div class="icon">🐘</div><h3>PostgreSQL</h3><p>The database system—the builder and its rulebook.</p><div class="example">Not a schema itself</div></article>
+        <article class="card"><div class="icon">🏢</div><h3>Database</h3><p>The whole building containing structure and stored information.</p><div class="example">Example: shop_production</div></article>
+        <article class="card"><div class="icon">📁</div><h3>PostgreSQL Namespace</h3><p>A named folder inside one database.</p><div class="example">Example: public</div></article>
+        <article class="card"><div class="icon">📐</div><h3>Database Structure</h3><p>The blueprint: tables, columns, keys, relationships, and indexes. No row data.</p><div class="example">What Doppler versions</div></article>
+        <article class="card"><div class="icon">🧱</div><h3>Database Object</h3><p>One structural piece represented by Doppler.</p><div class="example">Table · Column · Key · Index</div></article>
+        <article class="card"><div class="icon">🔗</div><h3>Dependency</h3><p>One piece needs another piece to remain valid.</p><div class="example">Index → its column</div></article>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="history">② The version-control world</h2>
+      <div class="cards">
+        <article class="card"><div class="icon">📸</div><h3>Schema Snapshot</h3><p>Doppler's complete picture of the Database Structure at one moment.</p><div class="example">The base or a branch tip</div></article>
+        <article class="card"><div class="icon">🌿</div><h3>Branch</h3><p>A safe copy where someone experiments without changing the shared version.</p><div class="example">main · feature/orders</div></article>
+        <article class="card"><div class="icon">👵</div><h3>Common Ancestor</h3><p>The last Snapshot both branches shared before they split.</p><div class="example">The “before” picture</div></article>
+        <article class="card"><div class="icon">🛠️</div><h3>Schema Operation</h3><p>An explicit instruction that preserves intent.</p><div class="example">Rename customer_id</div></article>
+        <article class="card"><div class="icon">🔍</div><h3>Semantic Diff</h3><p>A list of meaning changes, not changed lines of SQL text.</p><div class="example">“Column renamed”</div></article>
+        <article class="card"><div class="icon">🧬</div><h3>Three-way Merge</h3><p>Combine two descendants by comparing each one with their Common Ancestor.</p><div class="example">Base + ours + theirs</div></article>
+        <article class="card"><div class="icon">⚡</div><h3>Conflict</h3><p>Two intentions cannot safely coexist, or Doppler is not certain.</p><div class="example">Human decision required</div></article>
+        <article class="card"><div class="icon">🧑‍⚖️</div><h3>Merge Reviewer</h3><p>The developer who checks the merge and resolves Conflicts.</p><div class="example">Our primary user</div></article>
+        <article class="card"><div class="icon">📜</div><h3>Migration SQL</h3><p>Ordered instructions that transform one real database structure into another.</p><div class="example">Doppler's export</div></article>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="engine">③ Inside Doppler's engine</h2>
+      <div class="cards">
+        <article class="card"><div class="icon">🧠</div><h3>Canonical Model</h3><p>Doppler's one tidy, predictable representation of the Database Structure.</p><div class="example">Formatting removed</div></article>
+        <article class="card"><div class="icon">📥</div><h3>Parser Adapter</h3><p>Turns supported PostgreSQL SQL into the Canonical Model.</p><div class="example">SQL → model</div></article>
+        <article class="card"><div class="icon">📤</div><h3>Renderer Adapter</h3><p>Turns the Canonical Model and operations back into deterministic SQL.</p><div class="example">Model → SQL</div></article>
+        <article class="card"><div class="icon">🛑</div><h3>Unsupported Construct</h3><p>A piece outside Doppler's promise. It is reported instead of ignored.</p><div class="example">Example: trigger</div></article>
+        <article class="card"><div class="icon">🧩</div><h3>Extension Seam</h3><p>The small, documented places maintainers fill in to teach Doppler a new object kind.</p><div class="example">Model + rules + I/O + tests</div></article>
+        <article class="card"><div class="icon">🗃️</div><h3>Registry</h3><p>A catalogue that lets the engine find the right rules without one giant switch statement.</p><div class="example">table → table rules</div></article>
+      </div>
+    </section>
+
+    <div class="story">
+      <div class="step">SQL import</div><div class="arrow">→</div><div class="step">Snapshot</div><div class="arrow">→</div><div class="step">Two branches</div><div class="arrow">→</div><div class="step">Three-way merge</div><div class="arrow">→</div><div class="step">Migration SQL</div>
+    </div>
+
+    <p class="bottom"><strong>Short answer:</strong> a Database Object is not a special schema you define. It is our name for one piece of the ordinary database blueprint Doppler understands.</p>
+    <footer>Canonical project language lives in CONTEXT.md. This page is the friendly picture version.</footer>
+  </main>
+</body>
+</html>

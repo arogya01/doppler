@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Question 11: Does Doppler need a backend?</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8f4e9;
+      --muted: #bbb4a7;
+      --line: #3e3a34;
+      --amber: #ffd06a;
+      --blue: #79d9ff;
+      --green: #a5eb9a;
+      --red: #ff9188;
+      --violet: #c3abff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 7% 5%, #173d4a 0, transparent 31rem),
+        radial-gradient(circle at 94% 88%, #432918 0, transparent 35rem),
+        #11100f;
+      font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    }
+    main { width: min(1160px, 92vw); margin: auto; padding: 50px 0 76px; }
+    .eyebrow { color: var(--amber); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { max-width: 970px; margin: 10px 0 14px; font-size: clamp(42px, 6vw, 76px); line-height: .98; }
+    .lede { max-width: 870px; margin: 0; color: var(--muted); font-size: clamp(19px, 2.2vw, 25px); line-height: 1.45; }
+    section { margin-top: 42px; }
+    h2 { margin: 0 0 18px; font-size: 30px; }
+    .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .option { padding: 28px; border-radius: 26px; background: #191816e8; }
+    .option .icon { font-size: 49px; }
+    .option h3 { margin: 13px 0 9px; font-size: 25px; }
+    .option p { margin: 0; color: var(--muted); font-size: 17px; line-height: 1.48; }
+    .local { border: 1px solid #527247; background: #192217; }
+    .local h3 { color: var(--green); }
+    .server { border: 1px solid #66433f; }
+    .server h3 { color: var(--red); }
+    .architecture {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      gap: 14px;
+      align-items: center;
+      padding: 27px;
+      border: 1px solid #46565e;
+      border-radius: 28px;
+      background: #151b1e;
+    }
+    .box { min-height: 185px; padding: 23px; border: 1px solid #39474e; border-radius: 21px; background: #192328; text-align: center; }
+    .box .icon { font-size: 44px; }
+    .box strong { display: block; margin: 11px 0 7px; color: var(--blue); font-size: 20px; }
+    .box p { margin: 0; color: var(--muted); line-height: 1.42; }
+    .engine strong { color: var(--violet); }
+    .storage strong { color: var(--green); }
+    .arrow { color: #746e64; font-size: 30px; }
+    .safety { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; }
+    .safety-item { padding: 23px; border: 1px solid var(--line); border-radius: 21px; background: #191816; }
+    .safety-item .icon { font-size: 40px; }
+    .safety-item h3 { margin: 11px 0 7px; font-size: 20px; }
+    .safety-item p { margin: 0; color: var(--muted); line-height: 1.43; }
+    .deployment { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: stretch; }
+    .deploy-card { padding: 27px; border: 1px solid var(--line); border-radius: 24px; background: #191816; text-align: center; }
+    .deploy-card span { font-size: 46px; }
+    .deploy-card strong { display: block; margin: 11px 0 7px; color: var(--amber); font-size: 21px; }
+    .deploy-card p { margin: 0; color: var(--muted); line-height: 1.44; }
+    .deploy-arrow { align-self: center; color: var(--blue); font-size: 31px; }
+    .boundary { margin-top: 18px; padding: 22px 25px; border-left: 5px solid var(--red); border-radius: 12px 20px 20px 12px; background: #291c1a; font-size: 18px; line-height: 1.48; }
+    .recommendation { padding: 29px; border: 1px solid #557248; border-radius: 27px; background: linear-gradient(145deg, #1d2919, #171815); }
+    .recommendation strong { display: block; color: var(--green); font-size: clamp(26px, 3.2vw, 41px); line-height: 1.18; }
+    .recommendation p { margin: 13px 0 0; color: #d3cdbf; font-size: 19px; line-height: 1.48; }
+    .question { margin: 37px 0 0; font-size: clamp(27px, 3.4vw, 41px); line-height: 1.18; }
+    .question strong { color: var(--amber); }
+    @media (max-width: 850px) {
+      .choice, .architecture, .safety, .deployment { grid-template-columns: 1fr; }
+      .arrow, .deploy-arrow { transform: rotate(90deg); text-align: center; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Doppler design · question 11</div>
+    <h1>Does a five-day semantic merge demo need a server?</h1>
+    <p class="lede">A backend could store projects for many people. But version one has one evaluator, no accounts, no collaboration, and no live database—so the browser can own the whole project safely.</p>
+
+    <section>
+      <h2>The time trade-off</h2>
+      <div class="choice">
+        <article class="option local"><div class="icon">💻</div><h3>Local-first browser app</h3><p>Spend time on parsing, identity, three-way merge, dependency explanations, fixtures, and review polish. Persist projects on this device.</p></article>
+        <article class="option server"><div class="icon">🏗️</div><h3>Hosted application backend</h3><p>Spend time on APIs, database migrations, accounts, deployment secrets, network errors, and server persistence that the demo journey does not require.</p></article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Recommended shape</h2>
+      <div class="architecture">
+        <article class="box"><div class="icon">🖥️</div><strong>Review interface</strong><p>Calls an application layer and renders project state.</p></article>
+        <div class="arrow">→</div>
+        <article class="box engine"><div class="icon">🧠</div><strong>Pure semantic engine</strong><p>Parses, compares, merges, validates, and renders without browser or storage knowledge.</p></article>
+        <div class="arrow">↔</div>
+        <article class="box storage"><div class="icon">🗃️</div><strong>Browser repository</strong><p>Stores versioned project documents in IndexedDB behind a replaceable interface.</p></article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Keep local storage trustworthy</h2>
+      <div class="safety">
+        <article class="safety-item"><div class="icon">💾</div><h3>Autosave drafts</h3><p>Persist branches and Merge Proposals after every accepted operation or resolution.</p></article>
+        <article class="safety-item"><div class="icon">📦</div><h3>Export project JSON</h3><p>Create a portable backup that can be re-imported without losing Object Identity or history.</p></article>
+        <article class="safety-item"><div class="icon">🧪</div><h3>Ship a fixed demo</h3><p>Load a deterministic fixture project so every evaluator can begin with the convincing journey.</p></article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Deployment and observability stay small</h2>
+      <div class="deployment">
+        <article class="deploy-card"><span>📄</span><strong>Static deployment</strong><p>One frontend bundle; no server, secrets, or production database.</p></article>
+        <div class="deploy-arrow">→</div>
+        <article class="deploy-card"><span>🩺</span><strong>Visible diagnostics</strong><p>Error boundary, structured local events, and a downloadable diagnostic bundle—without external telemetry in version one.</p></article>
+      </div>
+      <div class="boundary"><strong>Known limitation:</strong> clearing browser storage removes projects unless they were exported. Projects do not synchronize across devices and cannot be shared by URL in version one.</div>
+    </section>
+
+    <section class="recommendation">
+      <strong>Local-first is a scope decision, not a coupled architecture.</strong>
+      <p>The engine remains pure and persistence sits behind a repository interface. A hosted project repository can replace IndexedDB later without rewriting semantic merge rules.</p>
+    </section>
+
+    <p class="question"><strong>Recommended decision:</strong> should version one be a local-first, statically deployed single-user app with portable project export?</p>
+  </main>
+</body>
+</html>

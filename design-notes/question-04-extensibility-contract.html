@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Question 4 — What does extensible mean?</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8f4e9;
+      --muted: #bcb6aa;
+      --line: #38342f;
+      --amber: #ffc45e;
+      --blue: #72d8ff;
+      --green: #a5e995;
+      --red: #ff8c82;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 8% 3%, #214252 0, transparent 31rem),
+        radial-gradient(circle at 94% 92%, #412b19 0, transparent 32rem),
+        #11100f;
+      font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    }
+    main { width: min(1180px, 92vw); margin: auto; padding: 50px 0 68px; }
+    .eyebrow { color: var(--amber); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { max-width: 980px; margin: 10px 0 14px; font-size: clamp(40px, 5.8vw, 72px); line-height: .98; }
+    .lede { max-width: 840px; margin: 0; color: var(--muted); font-size: clamp(18px, 2.2vw, 25px); line-height: 1.45; }
+    .machine {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr;
+      gap: 12px;
+      align-items: stretch;
+      margin-top: 42px;
+      padding: 25px;
+      border: 1px solid #3f4e55;
+      border-radius: 30px;
+      background: #151b1ee8;
+      box-shadow: 0 25px 80px #0007;
+    }
+    .station {
+      min-height: 205px;
+      padding: 22px 15px;
+      border: 1px solid #35505b;
+      border-radius: 22px;
+      background: #17252b;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 14px;
+    }
+    .station .icon { font-size: 52px; }
+    .station strong { color: var(--blue); font-size: 20px; }
+    .station small { color: var(--muted); font-size: 14px; line-height: 1.35; }
+    .arrow { align-self: center; color: #75716b; font-size: 30px; }
+    .addition {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 22px;
+      align-items: center;
+      margin-top: 22px;
+      padding: 26px 30px;
+      border: 1px solid #58753d;
+      border-radius: 25px;
+      background: #192317;
+    }
+    .addition .icon { font-size: 62px; }
+    .addition strong { color: var(--green); font-size: 24px; }
+    .addition p { margin: 5px 0 0; color: #d2ccbf; font-size: 18px; line-height: 1.45; }
+    .promises { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; }
+    .promise { padding: 22px; border: 1px solid var(--line); border-radius: 22px; background: #191816; }
+    .promise .status { font-size: 26px; }
+    .promise h2 { margin: 9px 0 7px; font-size: 20px; }
+    .promise p { margin: 0; color: var(--muted); line-height: 1.4; }
+    .promise.yes { border-color: #56733e; }
+    .promise.later { border-color: #766030; }
+    .promise.no { border-color: #653a36; }
+    .question { margin: 34px 0 0; font-size: clamp(26px, 3vw, 39px); line-height: 1.18; }
+    .question strong { color: var(--amber); }
+    footer { margin-top: 18px; color: #958f84; }
+    @media (max-width: 900px) {
+      .machine { grid-template-columns: 1fr; }
+      .machine .arrow { transform: rotate(90deg); }
+      .station { min-height: 150px; }
+      .promises { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Doppler design interview · 04</div>
+    <h1>“Extensible” needs a promise we can test.</h1>
+    <p class="lede">Picture a machine with replaceable stations. Adding a new LEGO piece should mean teaching each station about that piece—not rebuilding the whole factory.</p>
+
+    <section class="machine" aria-label="The schema engine extension path">
+      <div class="station"><span class="icon">📥</span><strong>Read</strong><small>Recognize the new object</small></div>
+      <div class="arrow">→</div>
+      <div class="station"><span class="icon">🧱</span><strong>Model</strong><small>Give it a canonical shape</small></div>
+      <div class="arrow">→</div>
+      <div class="station"><span class="icon">⚖️</span><strong>Reason</strong><small>Diff, merge, dependencies</small></div>
+      <div class="arrow">→</div>
+      <div class="station"><span class="icon">📤</span><strong>Write</strong><small>Render deterministic SQL</small></div>
+    </section>
+
+    <section class="addition">
+      <span class="icon">➕🛡️</span>
+      <div>
+        <strong>Example: add CHECK constraints later</strong>
+        <p>Add its model, reader, rules, writer, and fixtures. Keep the merge coordinator and existing object modules unchanged.</p>
+      </div>
+    </section>
+
+    <section class="promises">
+      <article class="promise yes"><div class="status">✅</div><h2>Promise now</h2><p>Maintainers can add a supported Database Object without rewriting the engine.</p></article>
+      <article class="promise later"><div class="status">🟡</div><h2>Prepare, not promise</h2><p>A future SQL dialect can use adapters around the same canonical engine.</p></article>
+      <article class="promise no"><div class="status">❌</div><h2>Not in version one</h2><p>No downloadable plugins or third-party runtime extensions.</p></article>
+    </section>
+
+    <p class="question">Is this the <strong>extensibility contract</strong> you mean?</p>
+    <footer>We will prove it by adding one supported object through a registry-shaped extension seam and testing that existing modules stay untouched.</footer>
+  </main>
+</body>
+</html>

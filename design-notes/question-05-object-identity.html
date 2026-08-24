@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Question 5 — How does Doppler recognize the same object?</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8f4e9;
+      --muted: #bbb5aa;
+      --line: #39352f;
+      --amber: #ffc35d;
+      --blue: #72d8ff;
+      --green: #a5e995;
+      --red: #ff8b81;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 8% 5%, #204150 0, transparent 31rem),
+        radial-gradient(circle at 93% 90%, #442c18 0, transparent 32rem),
+        #11100f;
+      font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    }
+    main { width: min(1140px, 92vw); margin: auto; padding: 52px 0 70px; }
+    .eyebrow { color: var(--amber); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { max-width: 960px; margin: 10px 0 14px; font-size: clamp(39px, 5.8vw, 72px); line-height: .98; }
+    .lede { max-width: 830px; margin: 0; color: var(--muted); font-size: clamp(18px, 2.2vw, 25px); line-height: 1.45; }
+    .person {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 20px;
+      align-items: center;
+      margin-top: 42px;
+      padding: 30px;
+      border: 1px solid #43525a;
+      border-radius: 30px;
+      background: #151b1ee8;
+      box-shadow: 0 25px 80px #0007;
+    }
+    .portrait {
+      min-height: 260px;
+      padding: 28px;
+      border: 1px solid #35505b;
+      border-radius: 24px;
+      background: #17262c;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+    .portrait .icon { font-size: 82px; }
+    .portrait h2 { margin: 18px 0 6px; font-size: 27px; }
+    .portrait p { margin: 0; color: var(--muted); font-size: 17px; }
+    .arrow { color: var(--amber); font-size: 40px; }
+    .tag {
+      margin-top: 18px;
+      padding: 9px 13px;
+      border-radius: 999px;
+      background: #263b44;
+      color: var(--blue);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      font-weight: 900;
+    }
+    .lesson {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 22px;
+    }
+    .card { padding: 24px; border: 1px solid var(--line); border-radius: 23px; background: #1a1917; }
+    .card .icon { font-size: 38px; }
+    .card h3 { margin: 12px 0 8px; font-size: 20px; }
+    .card p { margin: 0; color: var(--muted); line-height: 1.42; }
+    .card.good { border-color: #50703c; }
+    .card.warn { border-color: #765b30; }
+    .card.bad { border-color: #693b37; }
+    .result {
+      margin-top: 22px;
+      padding: 25px 28px;
+      border: 1px solid #52713c;
+      border-radius: 24px;
+      background: #192317;
+      font-size: clamp(18px, 2vw, 23px);
+      line-height: 1.45;
+    }
+    .result strong { color: var(--green); }
+    .question { margin: 34px 0 0; font-size: clamp(26px, 3vw, 39px); line-height: 1.18; }
+    .question strong { color: var(--amber); }
+    footer { margin-top: 18px; color: #958e83; }
+    @media (max-width: 820px) {
+      .person, .lesson { grid-template-columns: 1fr; }
+      .person .arrow { transform: rotate(90deg); text-align: center; }
+      .portrait { min-height: 210px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Doppler design interview · 05</div>
+    <h1>If the name changes, is it still the same column?</h1>
+    <p class="lede">A person can change their nickname without becoming a different person. Doppler needs the database version of a permanent identity tag.</p>
+
+    <section class="person">
+      <article class="portrait">
+        <div class="icon">🧱</div>
+        <h2>customer_id</h2>
+        <p>Old name sticker</p>
+        <div class="tag">identity: column-42</div>
+      </article>
+      <div class="arrow">→</div>
+      <article class="portrait">
+        <div class="icon">🧱</div>
+        <h2>buyer_id</h2>
+        <p>New name sticker</p>
+        <div class="tag">identity: column-42</div>
+      </article>
+    </section>
+
+    <section class="lesson">
+      <article class="card good"><div class="icon">🏷️</div><h3>Name is a label</h3><p>Renaming changes the label, not the object's identity.</p></article>
+      <article class="card good"><div class="icon">🪪</div><h3>Identity follows branches</h3><p>The base object keeps one stable internal ID in both descendants.</p></article>
+      <article class="card bad"><div class="icon">🎲</div><h3>No secret guessing</h3><p>Doppler never silently decides that “drop + add” was a rename.</p></article>
+    </section>
+
+    <section class="result">
+      <strong>Safe uncertainty:</strong> if lineage is missing, Doppler reports separate removal/addition—or asks the reviewer to pair them explicitly. Similar names may be suggestions, never automatic truth.
+    </section>
+
+    <p class="question">Should stable internal identity—not names or heuristics—be our <strong>source of truth</strong>?</p>
+    <footer>This makes explicit guided renames trustworthy and independently added same-name objects distinguishable.</footer>
+  </main>
+</body>
+</html>
