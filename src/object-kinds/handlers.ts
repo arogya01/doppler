@@ -47,6 +47,14 @@ export type HandlerOperationResult<ObjectType extends DatabaseObject> =
   | { readonly status: "removed" }
   | { readonly status: "not-applicable" };
 
+export interface HandlerMergeResult<ObjectType extends DatabaseObject> {
+  readonly object: ObjectType;
+  readonly leftOnlyProperties: readonly string[];
+  readonly rightOnlyProperties: readonly string[];
+  readonly identicalProperties: readonly string[];
+  readonly conflictingProperties: readonly string[];
+}
+
 export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
   readonly kind: ObjectType["kind"];
   readonly postgres: PostgresObjectRendering<ObjectType>;
@@ -69,6 +77,11 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
     base: ObjectType,
     target: ObjectType,
   ): readonly SemanticPropertyDelta[];
+  merge(
+    base: ObjectType,
+    left: ObjectType,
+    right: ObjectType,
+  ): HandlerMergeResult<ObjectType>;
   validateProperties(object: ObjectType): readonly SemanticProblem[];
   validateDependencies(
     object: ObjectType,
@@ -341,6 +354,66 @@ function arrayPropertyDelta<Property extends ArrayPropertyName>(
       ];
 }
 
+function detachedPropertyValue(value: unknown): unknown {
+  return Array.isArray(value) ? [...value] : value;
+}
+
+function equalPropertyValue(left: unknown, right: unknown): boolean {
+  return Array.isArray(left) && Array.isArray(right)
+    ? left.length === right.length &&
+        left.every((value, index) => value === right[index])
+    : left === right;
+}
+
+function mergeObjectProperties<ObjectType extends DatabaseObject>(
+  base: ObjectType,
+  left: ObjectType,
+  right: ObjectType,
+  propertyNames: readonly (keyof ObjectType & string)[],
+): HandlerMergeResult<ObjectType> {
+  const object = { ...base } as ObjectType;
+  const writable = object as unknown as Record<string, unknown>;
+  const baseRecord = base as unknown as Readonly<Record<string, unknown>>;
+  const leftRecord = left as unknown as Readonly<Record<string, unknown>>;
+  const rightRecord = right as unknown as Readonly<Record<string, unknown>>;
+  const leftOnlyProperties: string[] = [];
+  const rightOnlyProperties: string[] = [];
+  const identicalProperties: string[] = [];
+  const conflictingProperties: string[] = [];
+
+  for (const property of propertyNames) {
+    const leftChanged = !equalPropertyValue(
+      baseRecord[property],
+      leftRecord[property],
+    );
+    const rightChanged = !equalPropertyValue(
+      baseRecord[property],
+      rightRecord[property],
+    );
+    if (!leftChanged && !rightChanged) continue;
+    if (leftChanged && !rightChanged) {
+      writable[property] = detachedPropertyValue(leftRecord[property]);
+      leftOnlyProperties.push(property);
+    } else if (!leftChanged && rightChanged) {
+      writable[property] = detachedPropertyValue(rightRecord[property]);
+      rightOnlyProperties.push(property);
+    } else if (equalPropertyValue(leftRecord[property], rightRecord[property])) {
+      writable[property] = detachedPropertyValue(leftRecord[property]);
+      identicalProperties.push(property);
+    } else {
+      conflictingProperties.push(property);
+    }
+  }
+
+  return {
+    object,
+    leftOnlyProperties,
+    rightOnlyProperties,
+    identicalProperties,
+    conflictingProperties,
+  };
+}
+
 function validateColumnIdList(
   objectId: ObjectId,
   columnIds: readonly ObjectId[],
@@ -416,6 +489,8 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
     ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
     ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
   ],
+  merge: (base, left, right) =>
+    mergeObjectProperties(base, left, right, ["namespace", "columnIds"]),
   validateProperties: (object) => {
     if (!hasDuplicates(object.columnIds)) {
       return [];
@@ -456,6 +531,14 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
     ...scalarPropertyDelta("nullable", base.nullable, target.nullable),
     ...scalarPropertyDelta("position", base.position, target.position),
   ],
+  merge: (base, left, right) =>
+    mergeObjectProperties(base, left, right, [
+      "namespace",
+      "parentId",
+      "dataType",
+      "nullable",
+      "position",
+    ]),
   validateProperties: () => [],
   validateDependencies: validateColumnMembership,
   applyOperation: (object, operation) => {
@@ -518,6 +601,12 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
     ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
     ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
   ],
+  merge: (base, left, right) =>
+    mergeObjectProperties(base, left, right, [
+      "namespace",
+      "parentId",
+      "columnIds",
+    ]),
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
   validateDependencies: (object, snapshot) =>
@@ -554,6 +643,12 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
       ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
       ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
     ],
+    merge: (base, left, right) =>
+      mergeObjectProperties(base, left, right, [
+        "namespace",
+        "parentId",
+        "columnIds",
+      ]),
     validateProperties: (object) =>
       validateColumnIdList(object.id, object.columnIds),
     validateDependencies: (object, snapshot) =>
@@ -605,6 +700,14 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
       target.referencedColumnIds,
     ),
   ],
+  merge: (base, left, right) =>
+    mergeObjectProperties(base, left, right, [
+      "namespace",
+      "parentId",
+      "columnIds",
+      "referencedTableId",
+      "referencedColumnIds",
+    ]),
   validateProperties: (object) => {
     const problems = [
       ...validateColumnIdList(object.id, object.columnIds),
@@ -690,6 +793,13 @@ export const indexHandler: ObjectKindHandler<IndexObject> = {
     ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
     ...scalarPropertyDelta("unique", base.unique, target.unique),
   ],
+  merge: (base, left, right) =>
+    mergeObjectProperties(base, left, right, [
+      "namespace",
+      "parentId",
+      "columnIds",
+      "unique",
+    ]),
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
   validateDependencies: (object, snapshot) =>

@@ -7,6 +7,11 @@ import {
   type CompareSnapshotsInput,
   type SemanticDiff,
 } from "./compare";
+import {
+  analyzeMerge,
+  type AnalyzeMergeInput,
+  type MergeProposalContent,
+} from "./merge";
 import type { ObjectId } from "./ids";
 import {
   type ColumnObject,
@@ -65,6 +70,7 @@ export interface SemanticEngine {
   compareSnapshots(
     input: CompareSnapshotsInput,
   ): SemanticResult<SemanticDiff>;
+  analyzeMerge(input: AnalyzeMergeInput): SemanticResult<MergeProposalContent>;
 }
 
 function ownObject(
@@ -167,9 +173,10 @@ function ownedClosure(
 export function createSemanticEngine(
   registry: ObjectKindRegistry,
 ): SemanticEngine {
-  return {
-    compareSnapshots: (input) => compareSchemaSnapshots(registry, input),
-    applyOperation: ({ snapshot, operation }) => {
+  const applyOperation: SemanticEngine["applyOperation"] = ({
+    snapshot,
+    operation,
+  }) => {
       switch (operation.kind) {
         case "add-table": {
           if (ownObject(snapshot, operation.table.id)) {
@@ -404,6 +411,11 @@ export function createSemanticEngine(
         default:
           return assertNever(operation);
       }
-    },
+  };
+
+  return {
+    analyzeMerge: (input) => analyzeMerge(registry, input, applyOperation),
+    compareSnapshots: (input) => compareSchemaSnapshots(registry, input),
+    applyOperation,
   };
 }

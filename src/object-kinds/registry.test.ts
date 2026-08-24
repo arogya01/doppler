@@ -256,6 +256,31 @@ describe("object-kind registry", () => {
     ]);
   });
 
+  test("owns three-way property merge behavior and reports proof inputs", () => {
+    const column = snapshot.objects[columnCustomerId] as ColumnObject;
+    expect(
+      objectKindRegistry.column.merge(
+        column,
+        { ...column, nullable: true, dataType: "text" },
+        { ...column, dataType: "text", position: 1 },
+      ),
+    ).toEqual({
+      object: { ...column, nullable: true, dataType: "text", position: 1 },
+      leftOnlyProperties: ["nullable"],
+      rightOnlyProperties: ["position"],
+      identicalProperties: ["dataType"],
+      conflictingProperties: [],
+    });
+
+    expect(
+      objectKindRegistry.column.merge(
+        column,
+        { ...column, dataType: "text" },
+        { ...column, dataType: "uuid" },
+      ).conflictingProperties,
+    ).toEqual(["dataType"]);
+  });
+
   test("rejects a dependency whose target has the wrong kind", () => {
     const index = {
       id: objectId("index_wrong_kind"),

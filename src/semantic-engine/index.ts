@@ -36,6 +36,7 @@ export {
   type InvalidAddressProblem,
   type InvalidDependencyDeclarationProblem,
   type InvalidDependencyDeclarationReason,
+  type InvalidConflictResolutionProblem,
   type InvalidObjectShapeProblem,
   type InvalidReferenceProblem,
   type InvalidSchemaOperationProblem,
@@ -66,6 +67,19 @@ export {
   type SchemaOperation,
   type SemanticEngine,
 } from "./operations";
+export {
+  mergeConflictId,
+  type AnalyzeMergeInput,
+  type ConflictResolution,
+  type MergeConflict,
+  type MergeProof,
+  type MergeProposalContent,
+  type MergeRule,
+  type MergeRuleCode,
+  type ProofFact,
+  type ProofValidation,
+  type SemanticChangeCard,
+} from "./merge";
 export {
   buildDependencyGraph,
   type DependencyGraph,

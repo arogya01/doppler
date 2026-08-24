@@ -1,4 +1,4 @@
-import type { ObjectId } from "./ids";
+import type { ConflictId, ObjectId } from "./ids";
 import type { DatabaseObject } from "./model";
 
 export interface MissingObjectProblem {
@@ -118,6 +118,12 @@ export interface InvalidObjectShapeProblem {
   readonly reason: SchemaShapeReason;
 }
 
+export interface InvalidConflictResolutionProblem {
+  readonly kind: "invalid-conflict-resolution";
+  readonly conflictId: ConflictId;
+  readonly reason: "stale-conflict" | "duplicate-resolution";
+}
+
 export type SemanticProblem =
   | MissingObjectProblem
   | InvalidAddressProblem
@@ -130,7 +136,8 @@ export type SemanticProblem =
   | DependencyCycleProblem
   | InvalidDependencyDeclarationProblem
   | InvalidSchemaShapeProblem
-  | InvalidObjectShapeProblem;
+  | InvalidObjectShapeProblem
+  | InvalidConflictResolutionProblem;
 
 export type SemanticResult<T> =
   | { readonly ok: true; readonly value: T }
