@@ -563,7 +563,7 @@ Commit: `feat: validate schema dependencies`
 - Create: `src/semantic-engine/merge.test.ts`
 - Modify: `src/semantic-engine/index.ts`
 
-- [ ] **Step 1: Write the failing signature scenario**
+- [x] **Step 1: Write the failing signature scenario**
 
 ```ts
 test("automatically combines a rename with an index that references the same identity", () => {
@@ -581,27 +581,27 @@ test("automatically combines a rename with an index that references the same ide
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/semantic-engine/merge.test.ts`
 
 Expected: FAIL because merge analysis is missing.
 
-- [ ] **Step 3: Implement deterministic merge stages**
+- [x] **Step 3: Implement deterministic merge stages**
 
 Validate all three snapshots, compute Base-to-Left and Base-to-Right changes, group shared IDs, detect branch-only address collisions, apply registered rules, assemble one proposed snapshot, build dependencies, validate the whole result, and emit stable change cards and proofs.
 
 Initial explicit rules must cover: one-sided change; identical two-sided change; disjoint property changes; rename plus dependent addition; same-property conflict; competing rename; drop-versus-modify; drop-versus-new-dependency; and independent creations at one address.
 
-- [ ] **Step 4: Implement semantic resolutions as re-analysis**
+- [x] **Step 4: Implement semantic resolutions as re-analysis**
 
 Support `keep-base`, `use-left`, `use-right`, and `guided` resolution data. Reject stale conflict IDs. Re-run proposal assembly and full validation after every resolution; do not mutate or patch a stored proposed snapshot.
 
-- [ ] **Step 5: Add symmetry, determinism, and immutability tests**
+- [x] **Step 5: Add symmetry, determinism, and immutability tests**
 
 Swap Left and Right and normalize evidence labels before comparison. Assert equal proposed snapshots, conflicts, proof keys, and rendered SQL. Run identical inputs twice and compare exact output. Deep-freeze Base, Left, and Right to prove no mutation.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run: `pnpm test src/semantic-engine/merge.test.ts && pnpm test`
 
