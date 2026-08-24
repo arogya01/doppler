@@ -73,7 +73,7 @@ e2e/evaluator-journey.spec.ts
 
 ## Execution rules
 
-- Follow dependency order. After Task 4, execute Tasks 6 and 7 before Task 5: migration rendering consumes the validated `SemanticDiff` defined by Task 7. Then continue with Tasks 8-14.
+- Follow dependency order. After Task 4, execute Tasks 6, 7, and 8 before Task 5: migration rendering consumes the validated `SemanticDiff` from Task 7 and dependency ordering from Task 8. Then execute Task 5 followed by Tasks 9-14.
 - For every behavior: add one failing test, run it and confirm the expected failure, implement the smallest passing behavior, then run the focused and full suites.
 - Commit after every task. Never combine an unfinished red test with unrelated work.
 - Treat fixture output as a public contract. Update golden data only when an accepted domain decision changes.
@@ -424,7 +424,7 @@ Commit: `feat: render deterministic PostgreSQL SQL`
 - Create: `src/project-workspace/project-document.ts`
 - Create: `src/project-workspace/project-document.test.ts`
 
-- [ ] **Step 1: Write failing merge-base tests**
+- [x] **Step 1: Write failing merge-base tests**
 
 ```ts
 test("finds the unique nearest shared ancestor", () => {
@@ -442,23 +442,23 @@ test("refuses two equally-near shared ancestors", () => {
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/semantic-engine/history.test.ts`
 
 Expected: FAIL because history lookup is missing.
 
-- [ ] **Step 3: Implement revisions, branches, and ancestry**
+- [x] **Step 3: Implement revisions, branches, and ancestry**
 
 Define zero-parent import, one-parent operation, and two-parent merge evidence as a discriminated `RevisionEvidence` union. Validate that every parent and branch head exists, parent count matches evidence, and the graph is acyclic. Find all common ancestors, remove any ancestor of another common ancestor, and require exactly one remaining nearest ancestor.
 
 Do not create a one-parent revision when an accepted guided operation returns the original snapshot unchanged. No-op operation acceptance is a command/history concern rather than a reason to weaken the operation engine's immutable result contract.
 
-- [ ] **Step 4: Add Zod Project Document V1 validation**
+- [x] **Step 4: Add Zod Project Document V1 validation**
 
 Parse portable JSON from `unknown`. Reject newer format versions, duplicate branch names, missing heads, invalid proposal revision pins, and invalid snapshots. Serialize with recursively sorted object keys so repeated exports are byte-stable.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run: `pnpm test src/semantic-engine/history.test.ts src/project-workspace/project-document.test.ts && pnpm test`
 
@@ -473,7 +473,7 @@ Commit: `feat: model immutable project history`
 - Create: `src/semantic-engine/compare.test.ts`
 - Modify: `src/semantic-engine/index.ts`
 
-- [ ] **Step 1: Write a failing rename-versus-add test**
+- [x] **Step 1: Write a failing rename-versus-add test**
 
 ```ts
 test("reports a rename on the same identity and a separate addition", () => {
@@ -491,21 +491,21 @@ test("reports a rename on the same identity and a separate addition", () => {
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/semantic-engine/compare.test.ts`
 
 Expected: FAIL because snapshot comparison is missing.
 
-- [ ] **Step 3: Implement canonical semantic changes**
+- [x] **Step 3: Implement canonical semantic changes**
 
 Compare shared IDs property-by-property through the registered handler; added and removed IDs remain distinct from renames. Emit stable `SemanticChange` records ordered by object address, object ID, then change code. Reject snapshots that fail validation before comparing.
 
-- [ ] **Step 4: Add determinism and identity tests**
+- [x] **Step 4: Add determinism and identity tests**
 
 Cover property changes, owner removal, an independent creation at an old address, record insertion order, and proof that equal names with different IDs are not silently paired.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run: `pnpm test src/semantic-engine/compare.test.ts && pnpm test`
 
