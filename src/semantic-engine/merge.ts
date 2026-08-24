@@ -9,6 +9,7 @@ import {
 } from "./compare";
 import { buildDependencyGraph } from "./dependency-graph";
 import { conflictId, type ConflictId, type ObjectId } from "./ids";
+import { validateSemanticInvariants } from "./invariants";
 import type {
   DatabaseObject,
   SchemaSnapshot,
@@ -561,6 +562,97 @@ function removalIntentions(
   return intentions;
 }
 
+interface BranchRemovalIntention {
+  readonly side: "left" | "right";
+  readonly intention: RemovalIntention;
+}
+
+interface RemovalComponent {
+  readonly left: readonly RemovalIntention[];
+  readonly right: readonly RemovalIntention[];
+}
+
+function intersects(
+  left: readonly ObjectId[],
+  right: readonly ObjectId[],
+): boolean {
+  const rightIds = new Set(right);
+  return left.some((id) => rightIds.has(id));
+}
+
+/**
+ * Pair removal lifecycles by closure overlap before either branch is applied.
+ * A table removal can therefore absorb several descendant removals from the
+ * other branch into one symmetric decision rather than whichever root happens
+ * to sort first winning.
+ */
+function removalComponents(
+  left: ReadonlyMap<ObjectId, RemovalIntention>,
+  right: ReadonlyMap<ObjectId, RemovalIntention>,
+): readonly RemovalComponent[] {
+  const entries: BranchRemovalIntention[] = [
+    ...[...left.values()].map((intention) => ({
+      side: "left" as const,
+      intention,
+    })),
+    ...[...right.values()].map((intention) => ({
+      side: "right" as const,
+      intention,
+    })),
+  ].sort((leftEntry, rightEntry) =>
+    compareText(leftEntry.intention.rootId, rightEntry.intention.rootId) ||
+    compareText(leftEntry.side, rightEntry.side),
+  );
+  const visited = new Set<BranchRemovalIntention>();
+  const components: RemovalComponent[] = [];
+
+  for (const entry of entries) {
+    if (visited.has(entry)) continue;
+    const pending = [entry];
+    const component: BranchRemovalIntention[] = [];
+    visited.add(entry);
+    while (pending.length > 0) {
+      const current = pending.shift()!;
+      component.push(current);
+      for (const candidate of entries) {
+        if (
+          visited.has(candidate) ||
+          candidate.side === current.side ||
+          !intersects(
+            current.intention.closureIds,
+            candidate.intention.closureIds,
+          )
+        ) {
+          continue;
+        }
+        visited.add(candidate);
+        pending.push(candidate);
+      }
+    }
+    components.push({
+      left: component
+        .filter(({ side }) => side === "left")
+        .map(({ intention }) => intention)
+        .sort((a, b) => compareText(a.rootId, b.rootId)),
+      right: component
+        .filter(({ side }) => side === "right")
+        .map(({ intention }) => intention)
+        .sort((a, b) => compareText(a.rootId, b.rootId)),
+    });
+  }
+
+  return components.sort((leftComponent, rightComponent) => {
+    const key = (component: RemovalComponent) =>
+      stableValue(
+        [...component.left, ...component.right]
+          .flatMap(({ closureIds }) => closureIds)
+          .filter((id, index, ids) => ids.indexOf(id) === index)
+          .sort(compareText),
+      );
+    return compareText(key(leftComponent), key(rightComponent));
+  });
+}
+
 function crossBranchDecisions(
   registry: ObjectKindRegistry,
   leftDiff: SemanticDiff,
@@ -592,38 +684,54 @@ function crossBranchDecisions(
   // Owner removal and all owned descendants form one lifecycle intention.
   const leftRemovals = removalIntentions(registry, leftDiff);
   const rightRemovals = removalIntentions(registry, rightDiff);
-  const removalRoots = [...new Set([
-    ...leftRemovals.keys(),
-    ...rightRemovals.keys(),
-  ])].sort(compareText);
-  for (const rootId of removalRoots) {
-    if (reserved.has(rootId)) continue;
-    const leftRemoval = leftRemovals.get(rootId);
-    const rightRemoval = rightRemovals.get(rootId);
-    if (leftRemoval && rightRemoval) {
-      const affectedIds = [...new Set([
-        ...leftRemoval.affectedIds,
-        ...rightRemoval.affectedIds,
-      ])].sort(compareText);
+  for (const component of removalComponents(leftRemovals, rightRemovals)) {
+    const leftClosureIds = [...new Set(
+      component.left.flatMap(({ closureIds }) => closureIds),
+    )].sort(compareText);
+    const rightClosureIds = [...new Set(
+      component.right.flatMap(({ closureIds }) => closureIds),
+    )].sort(compareText);
+    const closureIds = [...new Set([
+      ...leftClosureIds,
+      ...rightClosureIds,
+    ])].sort(compareText);
+    const affectedIds = [...new Set(
+      [...component.left, ...component.right].flatMap(
+        ({ affectedIds: ids }) => ids,
+      ),
+    )].sort(compareText);
+
+    if (component.left.length > 0 && component.right.length > 0) {
       for (const id of affectedIds) reserved.add(id);
-      decisions.push({
-        outcome: "automatic",
-        rule: mergeRule("identical-two-sided-change"),
-        objectIds: [...new Set([
-          ...leftRemoval.closureIds,
-          ...rightRemoval.closureIds,
-        ])].sort(compareText),
-        affectedIds,
-        leftChanges: changesForIds(leftGrouped, affectedIds),
-        rightChanges: changesForIds(rightGrouped, affectedIds),
-        automaticChoice: "left",
-      });
+      if (stableValue(leftClosureIds) === stableValue(rightClosureIds)) {
+        decisions.push({
+          outcome: "automatic",
+          rule: mergeRule("identical-two-sided-change"),
+          objectIds: closureIds,
+          affectedIds,
+          leftChanges: changesForIds(leftGrouped, affectedIds),
+          rightChanges: changesForIds(rightGrouped, affectedIds),
+          automaticChoice: "left",
+        });
+      } else {
+        decisions.push({
+          outcome: "conflict",
+          rule: mergeRule("drop-versus-modify"),
+          objectIds: closureIds,
+          affectedIds,
+          leftChanges: changesForIds(leftGrouped, affectedIds),
+          rightChanges: changesForIds(rightGrouped, affectedIds),
+        });
+      }
       continue;
     }
-    const removal = leftRemoval ?? rightRemoval!;
-    const removalSide = leftRemoval ? "left" as const : "right" as const;
-    const oppositeDiff = leftRemoval ? rightDiff : leftDiff;
-    const oppositeGrouped = leftRemoval ? rightGrouped : leftGrouped;
+    const removalIntentionsForSide =
+      component.left.length > 0 ? component.left : component.right;
+    const removalSide = component.left.length > 0
+      ? "left" as const
+      : "right" as const;
+    const oppositeDiff = removalSide === "left" ? rightDiff : leftDiff;
+    const oppositeGrouped = removalSide === "left" ? rightGrouped : leftGrouped;
     const targetGraph = buildDependencyGraph(oppositeDiff.target, registry);
     const baseGraph = buildDependencyGraph(oppositeDiff.base, registry);
     const dependencyRoots: {
@@ -632,8 +740,8 @@ function crossBranchDecisions(
     }[] = [];
     if (targetGraph.ok) {
       for (const candidateId of [...oppositeGrouped.keys()].sort(compareText)) {
-        if (removal.closureIds.includes(candidateId)) continue;
-        for (const removedId of removal.closureIds) {
+        if (closureIds.includes(candidateId)) continue;
+        for (const removedId of closureIds) {
           const path = targetGraph.value.shortestDependencyPath(
             candidateId,
             removedId,
@@ -648,25 +756,28 @@ function crossBranchDecisions(
         }
       }
     }
-    const modifiedClosureIds = removal.closureIds.filter((id) =>
+    const modifiedClosureIds = closureIds.filter((id) =>
       oppositeGrouped.has(id),
     );
     const extraIds = dependencyRoots.map(({ id }) => id);
-    const affectedIds = [...new Set([
-      ...removal.affectedIds,
+    const completeAffectedIds = [...new Set([
+      ...affectedIds,
       ...extraIds,
       ...modifiedClosureIds,
     ])].sort(compareText);
-    for (const id of affectedIds) reserved.add(id);
+    for (const id of completeAffectedIds) reserved.add(id);
     if (dependencyRoots.length > 0) {
-      const objectIds = [rootId, ...extraIds].sort(compareText);
+      const objectIds = [...new Set([
+        ...removalIntentionsForSide.map(({ rootId }) => rootId),
+        ...extraIds,
+      ])].sort(compareText);
       decisions.push({
         outcome: "conflict",
         rule: mergeRule("drop-versus-new-dependency"),
         objectIds,
-        affectedIds,
-        leftChanges: changesForIds(leftGrouped, affectedIds),
-        rightChanges: changesForIds(rightGrouped, affectedIds),
+        affectedIds: completeAffectedIds,
+        leftChanges: changesForIds(leftGrouped, completeAffectedIds),
+        rightChanges: changesForIds(rightGrouped, completeAffectedIds),
         dependencyPath: [...dependencyRoots].sort((left, right) =>
           compareText(stableValue(left.path), stableValue(right.path)),
         )[0]!.path,
@@ -675,19 +786,22 @@ function crossBranchDecisions(
       decisions.push({
         outcome: "conflict",
         rule: mergeRule("drop-versus-modify"),
-        objectIds: [rootId, ...modifiedClosureIds].sort(compareText),
-        affectedIds,
-        leftChanges: changesForIds(leftGrouped, affectedIds),
-        rightChanges: changesForIds(rightGrouped, affectedIds),
+        objectIds: [...new Set([
+          ...removalIntentionsForSide.map(({ rootId }) => rootId),
+          ...modifiedClosureIds,
+        ])].sort(compareText),
+        affectedIds: completeAffectedIds,
+        leftChanges: changesForIds(leftGrouped, completeAffectedIds),
+        rightChanges: changesForIds(rightGrouped, completeAffectedIds),
       });
     } else {
       decisions.push({
         outcome: "automatic",
         rule: mergeRule("one-sided-change"),
-        objectIds: removal.closureIds,
-        affectedIds,
-        leftChanges: changesForIds(leftGrouped, affectedIds),
-        rightChanges: changesForIds(rightGrouped, affectedIds),
+        objectIds: closureIds,
+        affectedIds: completeAffectedIds,
+        leftChanges: changesForIds(leftGrouped, completeAffectedIds),
+        rightChanges: changesForIds(rightGrouped, completeAffectedIds),
         automaticChoice: removalSide,
       });
     }
@@ -1005,7 +1119,11 @@ function validateMergeInputSnapshot(
   const graph = buildDependencyGraph(validated.value, registry);
   if (!graph.ok) return graph;
   const creationOrder = graph.value.creationOrder();
-  return creationOrder.ok ? validated : creationOrder;
+  if (!creationOrder.ok) return creationOrder;
+  const invariantProblems = validateSemanticInvariants(validated.value, registry);
+  return invariantProblems.length > 0
+    ? { ok: false, problems: invariantProblems }
+    : validated;
 }
 
 function problemObjectIds(

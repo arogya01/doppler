@@ -20,6 +20,7 @@ import type {
   UniqueConstraintObject,
 } from "../semantic-engine/model";
 import type { SchemaOperation } from "../semantic-engine/operations";
+import type { SemanticInvariantClaim } from "../semantic-engine/semantic-invariant-contract";
 import type {
   SchemaShapeReason,
   SemanticProblem,
@@ -85,6 +86,10 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
     left: ObjectType,
     right: ObjectType,
   ): HandlerMergeResult<ObjectType>;
+  semanticInvariantClaims(
+    object: ObjectType,
+    snapshot: SchemaSnapshot,
+  ): readonly SemanticInvariantClaim[];
   validateProperties(object: ObjectType): readonly SemanticProblem[];
   validateDependencies(
     object: ObjectType,
@@ -513,6 +518,7 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
   ],
   merge: (base, left, right) =>
     mergeObjectProperties(base, left, right, ["namespace", "columnIds"]),
+  semanticInvariantClaims: () => [],
   validateProperties: (object) => {
     if (!hasDuplicates(object.columnIds)) {
       return [];
@@ -561,6 +567,7 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
       "nullable",
       "position",
     ]),
+  semanticInvariantClaims: () => [],
   validateProperties: () => [],
   validateDependencies: validateColumnMembership,
   applyOperation: (object, operation) => {
@@ -629,6 +636,14 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
       "parentId",
       "columnIds",
     ]),
+  semanticInvariantClaims: (object) => [
+    { kind: "primary-key-owner", ownerId: object.parentId },
+    {
+      kind: "unique-column-tuple",
+      tableId: object.parentId,
+      columnIds: object.columnIds,
+    },
+  ],
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
   validateDependencies: (object, snapshot) =>
@@ -671,6 +686,13 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
         "parentId",
         "columnIds",
       ]),
+    semanticInvariantClaims: (object) => [
+      {
+        kind: "unique-column-tuple",
+        tableId: object.parentId,
+        columnIds: object.columnIds,
+      },
+    ],
     validateProperties: (object) =>
       validateColumnIdList(object.id, object.columnIds),
     validateDependencies: (object, snapshot) =>
@@ -730,6 +752,18 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
       "referencedTableId",
       "referencedColumnIds",
     ]),
+  semanticInvariantClaims: (object) => [
+    {
+      kind: "foreign-key-target",
+      tableId: object.referencedTableId,
+      columnIds: object.referencedColumnIds,
+    },
+    {
+      kind: "foreign-key-endpoints",
+      localColumnIds: object.columnIds,
+      referencedColumnIds: object.referencedColumnIds,
+    },
+  ],
   validateProperties: (object) => {
     const problems = [
       ...validateColumnIdList(object.id, object.columnIds),
@@ -822,6 +856,16 @@ export const indexHandler: ObjectKindHandler<IndexObject> = {
       "columnIds",
       "unique",
     ]),
+  semanticInvariantClaims: (object) =>
+    object.unique
+      ? [
+          {
+            kind: "unique-column-tuple" as const,
+            tableId: object.parentId,
+            columnIds: object.columnIds,
+          },
+        ]
+      : [],
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
   validateDependencies: (object, snapshot) =>

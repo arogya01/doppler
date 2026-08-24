@@ -417,6 +417,181 @@ describe("proof-based three-way merge", () => {
     });
   });
 
+  test("pairs a table removal with an overlapping descendant removal as one lifecycle conflict", () => {
+    const columnName = objectId("column_name");
+    const lifecycleBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [tableCustomers]: {
+          ...(base.objects[tableCustomers] as TableObject),
+          columnIds: [columnEmail, columnName],
+        },
+        [columnName]: {
+          id: columnName,
+          kind: "column",
+          namespace: "public",
+          name: "name",
+          parentId: tableCustomers,
+          dataType: "text",
+          nullable: false,
+          position: 1,
+        },
+      },
+    };
+    const dropTable: SchemaSnapshot = { formatVersion: 1, objects: {} };
+    const dropEmail: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [tableCustomers]: {
+          ...(lifecycleBase.objects[tableCustomers] as TableObject),
+          columnIds: [columnName],
+        },
+        [columnName]: {
+          ...(lifecycleBase.objects[columnName] as ColumnObject),
+          position: 0,
+        },
+      },
+    };
+    const engine = createSemanticEngine(objectKindRegistry);
+    const forward = engine.analyzeMerge({
+      base: lifecycleBase,
+      left: dropTable,
+      right: dropEmail,
+      resolutions: [],
+    });
+    const swapped = engine.analyzeMerge({
+      base: lifecycleBase,
+      left: dropEmail,
+      right: dropTable,
+      resolutions: [],
+    });
+
+    expect(forward.ok && swapped.ok).toBe(true);
+    if (!forward.ok || !swapped.ok) return;
+    const conflicts = forward.value.conflicts.filter(
+      ({ rule }) => rule.code === "drop-versus-modify",
+    );
+    expect(conflicts).toHaveLength(1);
+    expect(new Set(conflicts[0]!.objectIds).size).toBe(
+      conflicts[0]!.objectIds.length,
+    );
+    expect(conflicts[0]!.objectIds).toEqual(
+      [columnEmail, columnName, tableCustomers].sort(),
+    );
+    expect(
+      forward.value.proofs.filter(({ objectIds }) =>
+        objectIds.some((id) => id === tableCustomers || id === columnEmail),
+      ),
+    ).toHaveLength(1);
+    expect(swapped.value.conflicts).toEqual(forward.value.conflicts);
+    expect(swapped.value.proposedSnapshot).toEqual(
+      forward.value.proposedSnapshot,
+    );
+    expect(swapped.value.proofs.map(({ proofKey }) => proofKey)).toEqual(
+      forward.value.proofs.map(({ proofKey }) => proofKey),
+    );
+
+    const conflict = conflicts[0]!;
+    const useDropTable = engine.analyzeMerge({
+      base: lifecycleBase,
+      left: dropTable,
+      right: dropEmail,
+      resolutions: [{ kind: "use-left", conflictId: conflict.id }],
+    });
+    const useDropEmail = engine.analyzeMerge({
+      base: lifecycleBase,
+      left: dropTable,
+      right: dropEmail,
+      resolutions: [{ kind: "use-right", conflictId: conflict.id }],
+    });
+    expect(useDropTable).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: { objects: {} } },
+    });
+    expect(useDropEmail).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [],
+        proposedSnapshot: {
+          objects: {
+            [tableCustomers]: { columnIds: [columnName] },
+            [columnName]: { parentId: tableCustomers },
+          },
+        },
+      },
+    });
+    if (useDropEmail.ok) {
+      expect(
+        useDropEmail.value.proposedSnapshot.objects[columnEmail],
+      ).toBeUndefined();
+    }
+  });
+
+  test("keeps disjoint removal closures independent and symmetric", () => {
+    const tableOrders = objectId("table_orders_disjoint");
+    const columnOrderId = objectId("column_order_id_disjoint");
+    const disjointBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [tableOrders]: {
+          id: tableOrders,
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [columnOrderId],
+        },
+        [columnOrderId]: {
+          id: columnOrderId,
+          kind: "column",
+          namespace: "public",
+          name: "id",
+          parentId: tableOrders,
+          dataType: "bigint",
+          nullable: false,
+          position: 0,
+        },
+      },
+    };
+    const drop = (
+      tableId: ObjectId,
+      columnId: ObjectId,
+    ): SchemaSnapshot => {
+      const objects = { ...disjointBase.objects };
+      delete objects[tableId];
+      delete objects[columnId];
+      return { formatVersion: 1, objects };
+    };
+    const left = drop(tableCustomers, columnEmail);
+    const right = drop(tableOrders, columnOrderId);
+    const engine = createSemanticEngine(objectKindRegistry);
+    const forward = engine.analyzeMerge({
+      base: disjointBase,
+      left,
+      right,
+      resolutions: [],
+    });
+    const swapped = engine.analyzeMerge({
+      base: disjointBase,
+      left: right,
+      right: left,
+      resolutions: [],
+    });
+
+    expect(forward.ok && swapped.ok).toBe(true);
+    if (!forward.ok || !swapped.ok) return;
+    expect(forward.value.conflicts).toEqual([]);
+    expect(forward.value.proposedSnapshot.objects).toEqual({});
+    expect(forward.value.proofs).toHaveLength(2);
+    expect(swapped.value.proposedSnapshot).toEqual(
+      forward.value.proposedSnapshot,
+    );
+    expect(swapped.value.proofs.map(({ proofKey }) => proofKey)).toEqual(
+      forward.value.proofs.map(({ proofKey }) => proofKey),
+    );
+  });
+
   test("conflicts on a drop opposed by a new dependency and shows its shortest path", () => {
     const droppingColumn: SchemaSnapshot = {
       formatVersion: 1,
@@ -591,7 +766,7 @@ describe("proof-based three-way merge", () => {
     });
   });
 
-  test("leaves PostgreSQL-only invariants outside the pure semantic merge gate", () => {
+  test("rejects multiple primary keys through the pure semantic invariant gate", () => {
     const leftKey = objectId("primary_key_left");
     const rightKey = objectId("primary_key_right");
     const withPrimaryKey = (id: ObjectId, name: string): SchemaSnapshot => ({
@@ -618,8 +793,125 @@ describe("proof-based three-way merge", () => {
     expect(unresolved).toMatchObject({
       ok: true,
       value: {
-        conflicts: [],
-        validation: [{ ok: true }],
+        conflicts: [{ rule: { code: "invalid-proposed-snapshot" } }],
+        validation: [
+          {
+            ok: false,
+            problems: [
+              {
+                kind: "invalid-schema-invariant",
+                rule: "multiple-primary-keys",
+                objectIds: [tableCustomers, leftKey, rightKey],
+              },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  test("gates merged foreign keys on unique targets and compatible endpoint types", () => {
+    const uniqueEmail = objectId("unique_email_for_merge_gate");
+    const tableOrders = objectId("table_orders_for_merge_gate");
+    const columnOrderEmail = objectId("column_order_email_for_merge_gate");
+    const foreignKey = objectId("foreign_key_for_merge_gate");
+    const invariantBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [uniqueEmail]: {
+          id: uniqueEmail,
+          kind: "unique-constraint",
+          namespace: "public",
+          name: "customers_email_key",
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+        },
+        [tableOrders]: {
+          id: tableOrders,
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [columnOrderEmail],
+        },
+        [columnOrderEmail]: {
+          id: columnOrderEmail,
+          kind: "column",
+          namespace: "public",
+          name: "customer_email",
+          parentId: tableOrders,
+          dataType: "text",
+          nullable: false,
+          position: 0,
+        },
+      },
+    };
+    const withForeignKey: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...invariantBase.objects,
+        [foreignKey]: {
+          id: foreignKey,
+          kind: "foreign-key",
+          namespace: "public",
+          name: "orders_customer_email_fkey",
+          parentId: tableOrders,
+          columnIds: [columnOrderEmail],
+          referencedTableId: tableCustomers,
+          referencedColumnIds: [columnEmail],
+        },
+      },
+    };
+    const withoutUnique = withoutIndex(invariantBase, uniqueEmail);
+    const changedTargetType = withColumn(invariantBase, {
+      dataType: "bigint",
+    });
+    const engine = createSemanticEngine(objectKindRegistry);
+    const missingProvider = engine.analyzeMerge({
+      base: invariantBase,
+      left: withoutUnique,
+      right: withForeignKey,
+      resolutions: [],
+    });
+    const mismatchedTypes = engine.analyzeMerge({
+      base: invariantBase,
+      left: changedTargetType,
+      right: withForeignKey,
+      resolutions: [],
+    });
+
+    expect(missingProvider).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [{ rule: { code: "invalid-proposed-snapshot" } }],
+        validation: [
+          {
+            ok: false,
+            problems: [
+              {
+                kind: "invalid-schema-invariant",
+                rule: "foreign-key-target-not-unique",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(mismatchedTypes).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [{ rule: { code: "invalid-proposed-snapshot" } }],
+        validation: [
+          {
+            ok: false,
+            problems: [
+              {
+                kind: "invalid-schema-invariant",
+                rule: "foreign-key-type-mismatch",
+              },
+            ],
+          },
+        ],
       },
     });
   });
@@ -1043,6 +1335,75 @@ describe("proof-based three-way merge", () => {
               code: "custom-safe-widening",
               summary: "The extension proves this combination.",
             },
+          },
+        ],
+      },
+    });
+  });
+
+  test("uses a custom handler's semantic invariant claim without coordinator edits", () => {
+    const leftIndex = objectId("index_custom_invariant_left");
+    const rightIndex = objectId("index_custom_invariant_right");
+    const withIndex = (id: ObjectId, name: string): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [id]: {
+          id,
+          kind: "index",
+          namespace: "public",
+          name,
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+          unique: false,
+        },
+      },
+    });
+    const registry = {
+      ...objectKindRegistry,
+      table: {
+        ...objectKindRegistry.table,
+        semanticInvariantClaims: (table, snapshot) => {
+          const indexIds = Object.values(snapshot.objects)
+            .filter((object) => object.kind === "index")
+            .map(({ id }) => id)
+            .sort();
+          return indexIds.length > 1
+            ? [
+                {
+                  kind: "violation" as const,
+                  problem: {
+                    kind: "invalid-schema-invariant" as const,
+                    rule: "custom-index-budget" as const,
+                    objectIds: [table.id, ...indexIds],
+                  },
+                },
+              ]
+            : [];
+        },
+      },
+    } satisfies ObjectKindRegistry;
+
+    const result = createSemanticEngine(registry).analyzeMerge({
+      base,
+      left: withIndex(leftIndex, "custom_left_idx"),
+      right: withIndex(rightIndex, "custom_right_idx"),
+      resolutions: [],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [{ rule: { code: "invalid-proposed-snapshot" } }],
+        validation: [
+          {
+            ok: false,
+            problems: [
+              {
+                kind: "invalid-schema-invariant",
+                rule: "custom-index-budget",
+                objectIds: [tableCustomers, leftIndex, rightIndex],
+              },
+            ],
           },
         ],
       },

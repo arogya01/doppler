@@ -53,12 +53,16 @@ export interface UnsupportedObjectKindProblem {
   readonly objectId: ObjectId;
 }
 
-export type InvalidSchemaInvariantRule =
+export type BuiltInSchemaInvariantRule =
   | "relation-name-collision"
   | "constraint-name-collision"
   | "multiple-primary-keys"
   | "foreign-key-target-not-unique"
   | "foreign-key-type-mismatch";
+
+export type InvalidSchemaInvariantRule =
+  | BuiltInSchemaInvariantRule
+  | (string & {});
 
 export interface InvalidSchemaInvariantProblem {
   readonly kind: "invalid-schema-invariant";

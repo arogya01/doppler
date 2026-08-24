@@ -43,6 +43,7 @@ export {
   type InvalidSchemaOperationReason,
   type InvalidSchemaShapeProblem,
   type InvalidSchemaInvariantProblem,
+  type BuiltInSchemaInvariantRule,
   type InvalidSchemaInvariantRule,
   type MissingObjectProblem,
   type ObjectIdentityKindMismatchProblem,
@@ -88,6 +89,12 @@ export {
   buildDependencyGraph,
   type DependencyGraph,
 } from "./dependency-graph";
+export {
+  buildSemanticInvariantProof,
+  validateSemanticInvariants,
+  type SemanticInvariantProof,
+} from "./invariants";
+export { type SemanticInvariantClaim } from "./semantic-invariant-contract";
 export {
   analyzeHistory,
   findMergeBase,
