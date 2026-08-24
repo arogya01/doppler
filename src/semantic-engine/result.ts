@@ -21,7 +21,6 @@ export type InvalidAddressReason =
   | "empty-referenced-column-list"
   | "duplicate-referenced-column-reference"
   | "foreign-key-column-count-mismatch"
-  | "duplicate-object-identity"
   | "duplicate-object-address";
 
 export interface InvalidAddressProblem {
@@ -36,10 +35,28 @@ export interface InvalidReferenceProblem {
   readonly referencedId: ObjectId;
 }
 
+export interface DuplicateObjectIdentityProblem {
+  readonly kind: "duplicate-object-identity";
+  readonly objectId: ObjectId;
+}
+
+export type InvalidSchemaOperationReason =
+  | "handler-not-applicable"
+  | "wrong-target-kind"
+  | "owner-mismatch";
+
+export interface InvalidSchemaOperationProblem {
+  readonly kind: "invalid-schema-operation";
+  readonly objectId: ObjectId;
+  readonly reason: InvalidSchemaOperationReason;
+}
+
 export type SemanticProblem =
   | MissingObjectProblem
   | InvalidAddressProblem
-  | InvalidReferenceProblem;
+  | InvalidReferenceProblem
+  | DuplicateObjectIdentityProblem
+  | InvalidSchemaOperationProblem;
 
 export type SemanticResult<T> =
   | { readonly ok: true; readonly value: T }

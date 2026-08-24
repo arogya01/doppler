@@ -19,6 +19,11 @@ export type ObjectOfKind<Kind extends ObjectKind> = Extract<
   { readonly kind: Kind }
 >;
 
+export type HandlerOperationResult<ObjectType extends DatabaseObject> =
+  | { readonly status: "applied"; readonly object: ObjectType }
+  | { readonly status: "removed" }
+  | { readonly status: "not-applicable" };
+
 export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
   readonly kind: ObjectType["kind"];
   ownedIds(
@@ -27,10 +32,14 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
   ): readonly ObjectId[];
   referencedIds(object: ObjectType): readonly ObjectId[];
   validateProperties(object: ObjectType): readonly SemanticProblem[];
+  validateDependencies(
+    object: ObjectType,
+    snapshot: SchemaSnapshot,
+  ): readonly SemanticProblem[];
   applyOperation(
     object: ObjectType | undefined,
     operation: SchemaOperation,
-  ): ObjectType | undefined;
+  ): HandlerOperationResult<ObjectType>;
 }
 
 function invalidAddress(
@@ -38,6 +47,51 @@ function invalidAddress(
   reason: Extract<SemanticProblem, { kind: "invalid-address" }>["reason"],
 ): SemanticProblem {
   return { kind: "invalid-address", objectId, reason };
+}
+
+function invalidReference(
+  objectId: ObjectId,
+  referencedId: ObjectId,
+): SemanticProblem {
+  return { kind: "invalid-reference", objectId, referencedId };
+}
+
+function ownObject(
+  snapshot: SchemaSnapshot,
+  objectId: ObjectId,
+): DatabaseObject | undefined {
+  return Object.prototype.hasOwnProperty.call(snapshot.objects, objectId)
+    ? snapshot.objects[objectId]
+    : undefined;
+}
+
+function validateColumnDependencies(
+  objectId: ObjectId,
+  ownerId: ObjectId,
+  columnIds: readonly ObjectId[],
+  snapshot: SchemaSnapshot,
+): readonly SemanticProblem[] {
+  const problems: SemanticProblem[] = [];
+
+  for (const columnId of new Set(columnIds)) {
+    const column = ownObject(snapshot, columnId);
+
+    if (column?.kind !== "column" || column.parentId !== ownerId) {
+      problems.push(invalidReference(objectId, columnId));
+    }
+  }
+
+  return problems;
+}
+
+function validateTableOwner(
+  objectId: ObjectId,
+  ownerId: ObjectId,
+  snapshot: SchemaSnapshot,
+): readonly SemanticProblem[] {
+  return ownObject(snapshot, ownerId)?.kind === "table"
+    ? []
+    : [invalidReference(objectId, ownerId)];
 }
 
 function hasDuplicates(ids: readonly ObjectId[]): boolean {
@@ -92,10 +146,16 @@ function renamed<ObjectType extends DatabaseObject>(
     : { ...object, name: operation.name };
 }
 
-function applyExistingOperation<ObjectType extends DatabaseObject>(
+function applied<ObjectType extends DatabaseObject>(
+  object: ObjectType,
+): HandlerOperationResult<ObjectType> {
+  return { status: "applied", object };
+}
+
+function commonExistingOperation<ObjectType extends DatabaseObject>(
   object: ObjectType | undefined,
   operation: SchemaOperation,
-): ObjectType | undefined {
+): HandlerOperationResult<ObjectType> | undefined {
   if (!object) {
     return undefined;
   }
@@ -104,10 +164,11 @@ function applyExistingOperation<ObjectType extends DatabaseObject>(
     operation.kind === "remove-object" &&
     operation.objectId === object.id
   ) {
-    return undefined;
+    return { status: "removed" };
   }
 
-  return renamed(object, operation) ?? object;
+  const renamedObject = renamed(object, operation);
+  return renamedObject ? applied(renamedObject) : undefined;
 }
 
 export const tableHandler: ObjectKindHandler<TableObject> = {
@@ -121,10 +182,24 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
 
     return [invalidAddress(object.id, "duplicate-table-column")];
   },
-  applyOperation: (object, operation) =>
-    !object && operation.kind === "add-table"
-      ? operation.table
-      : applyExistingOperation(object, operation),
+  validateDependencies: (object, snapshot) =>
+    validateColumnDependencies(
+      object.id,
+      object.id,
+      object.columnIds,
+      snapshot,
+    ),
+  applyOperation: (object, operation) => {
+    if (!object && operation.kind === "add-table") {
+      return applied(operation.table);
+    }
+
+    return (
+      commonExistingOperation(object, operation) ?? {
+        status: "not-applicable",
+      }
+    );
+  },
 };
 
 export const columnHandler: ObjectKindHandler<ColumnObject> = {
@@ -132,42 +207,45 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
   ownedIds: () => [],
   referencedIds: () => [],
   validateProperties: () => [],
+  validateDependencies: (object, snapshot) =>
+    validateTableOwner(object.id, object.parentId, snapshot),
   applyOperation: (object, operation) => {
     if (!object && operation.kind === "add-column") {
-      return operation.column;
+      return applied(operation.column);
     }
 
-    const updatedColumn = applyExistingOperation(object, operation);
+    const commonResult = commonExistingOperation(object, operation);
 
-    if (!updatedColumn || updatedColumn !== object) {
-      return updatedColumn;
+    if (commonResult) {
+      return commonResult;
     }
 
     if (
+      !object ||
       operation.kind !== "change-column" ||
-      operation.objectId !== updatedColumn.id
+      operation.objectId !== object.id
     ) {
-      return updatedColumn;
+      return { status: "not-applicable" };
     }
 
     if (
       (operation.dataType === undefined ||
-        operation.dataType === updatedColumn.dataType) &&
+        operation.dataType === object.dataType) &&
       (operation.nullable === undefined ||
-        operation.nullable === updatedColumn.nullable)
+        operation.nullable === object.nullable)
     ) {
-      return updatedColumn;
+      return applied(object);
     }
 
-    return {
-      ...updatedColumn,
+    return applied({
+      ...object,
       ...(operation.dataType === undefined
         ? {}
         : { dataType: operation.dataType }),
       ...(operation.nullable === undefined
         ? {}
         : { nullable: operation.nullable }),
-    };
+    });
   },
 };
 
@@ -177,7 +255,19 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
   referencedIds: (object) => object.columnIds,
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
-  applyOperation: applyExistingOperation,
+  validateDependencies: (object, snapshot) => [
+    ...validateTableOwner(object.id, object.parentId, snapshot),
+    ...validateColumnDependencies(
+      object.id,
+      object.parentId,
+      object.columnIds,
+      snapshot,
+    ),
+  ],
+  applyOperation: (object, operation) =>
+    commonExistingOperation(object, operation) ?? {
+      status: "not-applicable",
+    },
 };
 
 export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> =
@@ -187,7 +277,19 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
     referencedIds: (object) => object.columnIds,
     validateProperties: (object) =>
       validateColumnIdList(object.id, object.columnIds),
-    applyOperation: applyExistingOperation,
+    validateDependencies: (object, snapshot) => [
+      ...validateTableOwner(object.id, object.parentId, snapshot),
+      ...validateColumnDependencies(
+        object.id,
+        object.parentId,
+        object.columnIds,
+        snapshot,
+      ),
+    ],
+    applyOperation: (object, operation) =>
+      commonExistingOperation(object, operation) ?? {
+        status: "not-applicable",
+      },
   };
 
 export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
@@ -226,7 +328,36 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
 
     return problems;
   },
-  applyOperation: applyExistingOperation,
+  validateDependencies: (object, snapshot) => {
+    const problems = [
+      ...validateTableOwner(object.id, object.parentId, snapshot),
+      ...validateColumnDependencies(
+        object.id,
+        object.parentId,
+        object.columnIds,
+        snapshot,
+      ),
+    ];
+
+    if (ownObject(snapshot, object.referencedTableId)?.kind !== "table") {
+      problems.push(invalidReference(object.id, object.referencedTableId));
+    }
+
+    problems.push(
+      ...validateColumnDependencies(
+        object.id,
+        object.referencedTableId,
+        object.referencedColumnIds,
+        snapshot,
+      ),
+    );
+
+    return problems;
+  },
+  applyOperation: (object, operation) =>
+    commonExistingOperation(object, operation) ?? {
+      status: "not-applicable",
+    },
 };
 
 export const indexHandler: ObjectKindHandler<IndexObject> = {
@@ -235,8 +366,24 @@ export const indexHandler: ObjectKindHandler<IndexObject> = {
   referencedIds: (object) => object.columnIds,
   validateProperties: (object) =>
     validateColumnIdList(object.id, object.columnIds),
-  applyOperation: (object, operation) =>
-    !object && operation.kind === "add-index"
-      ? operation.index
-      : applyExistingOperation(object, operation),
+  validateDependencies: (object, snapshot) => [
+    ...validateTableOwner(object.id, object.parentId, snapshot),
+    ...validateColumnDependencies(
+      object.id,
+      object.parentId,
+      object.columnIds,
+      snapshot,
+    ),
+  ],
+  applyOperation: (object, operation) => {
+    if (!object && operation.kind === "add-index") {
+      return applied(operation.index);
+    }
+
+    return (
+      commonExistingOperation(object, operation) ?? {
+        status: "not-applicable",
+      }
+    );
+  },
 };

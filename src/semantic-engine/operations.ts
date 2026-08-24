@@ -11,7 +11,11 @@ import {
   type TableObject,
   type ValidatedSchemaSnapshot,
 } from "./model";
-import type { SemanticProblem, SemanticResult } from "./result";
+import type {
+  InvalidSchemaOperationReason,
+  SemanticProblem,
+  SemanticResult,
+} from "./result";
 
 export type SchemaOperation =
   | { readonly kind: "add-table"; readonly table: TableObject }
@@ -77,14 +81,24 @@ function missingObject<T>(objectId: ObjectId): SemanticResult<T> {
   };
 }
 
-function invalidReference<T>(
+function invalidSchemaOperation<T>(
   objectId: ObjectId,
-  referencedId: ObjectId,
+  reason: InvalidSchemaOperationReason = "handler-not-applicable",
 ): SemanticResult<T> {
   return {
     ok: false,
-    problems: [{ kind: "invalid-reference", objectId, referencedId }],
+    problems: [
+      {
+        kind: "invalid-schema-operation",
+        objectId,
+        reason,
+      },
+    ],
   };
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unexpected Schema Operation: ${JSON.stringify(value)}`);
 }
 
 function duplicateObjectIdentity<T>(objectId: ObjectId): SemanticResult<T> {
@@ -92,9 +106,8 @@ function duplicateObjectIdentity<T>(objectId: ObjectId): SemanticResult<T> {
     ok: false,
     problems: [
       {
-        kind: "invalid-address",
+        kind: "duplicate-object-identity",
         objectId,
-        reason: "duplicate-object-identity",
       },
     ],
   };
@@ -117,6 +130,7 @@ function acceptedOperation(
     const object = ownObject(candidate, registryId as ObjectId)!;
     const handler = handlerFor(registry, object);
     handlerProblems.push(...handler.validateProperties(object));
+    handlerProblems.push(...handler.validateDependencies(object, candidate));
 
     const seenReferences = new Set<ObjectId>();
     for (const referencedId of handler.referencedIds(object)) {
@@ -182,191 +196,240 @@ export function createSemanticEngine(
 ): SemanticEngine {
   return {
     applyOperation: ({ snapshot, operation }) => {
-      if (operation.kind === "add-table") {
-        if (ownObject(snapshot, operation.table.id)) {
-          return duplicateObjectIdentity(operation.table.id);
-        }
-
-        const table = registry.table.applyOperation(undefined, operation)!;
-
-        return acceptedOperation(registry, operation, {
-          formatVersion: 1,
-          objects: {
-            ...snapshot.objects,
-            [table.id]: table,
-          },
-        });
-      }
-
-      if (operation.kind === "add-column") {
-        if (ownObject(snapshot, operation.column.id)) {
-          return duplicateObjectIdentity(operation.column.id);
-        }
-
-        const table = ownObject(snapshot, operation.tableId);
-
-        if (!table) {
-          return missingObject(operation.tableId);
-        }
-
-        if (
-          table.kind !== "table" ||
-          operation.column.parentId !== operation.tableId
-        ) {
-          return invalidReference(operation.column.id, operation.tableId);
-        }
-
-        const column = registry.column.applyOperation(undefined, operation)!;
-        const objects: Record<ObjectId, DatabaseObject> = {
-          ...snapshot.objects,
-        };
-        const columnIds = [...table.columnIds];
-        const insertionPosition = column.position;
-        const hasValidPosition =
-          Number.isInteger(insertionPosition) &&
-          insertionPosition >= 0 &&
-          insertionPosition <= columnIds.length;
-
-        if (hasValidPosition) {
-          columnIds.splice(insertionPosition, 0, column.id);
-
-          for (
-            let position = insertionPosition;
-            position < table.columnIds.length;
-            position += 1
-          ) {
-            const shiftedId = table.columnIds[position]!;
-            const shiftedObject = ownObject(snapshot, shiftedId)!;
-
-            if (shiftedObject.kind === "column") {
-              objects[shiftedId] = {
-                ...shiftedObject,
-                position: position + 1,
-              };
-            }
+      switch (operation.kind) {
+        case "add-table": {
+          if (ownObject(snapshot, operation.table.id)) {
+            return duplicateObjectIdentity(operation.table.id);
           }
-        } else {
-          columnIds.push(column.id);
-        }
 
-        objects[table.id] = { ...table, columnIds };
-        objects[column.id] = column;
+          const handlerResult = registry.table.applyOperation(
+            undefined,
+            operation,
+          );
 
-        return acceptedOperation(registry, operation, {
-          formatVersion: 1,
-          objects,
-        });
-      }
+          if (handlerResult.status !== "applied") {
+            return invalidSchemaOperation(operation.table.id);
+          }
 
-      if (operation.kind === "add-index") {
-        if (ownObject(snapshot, operation.index.id)) {
-          return duplicateObjectIdentity(operation.index.id);
-        }
-
-        const table = ownObject(snapshot, operation.tableId);
-
-        if (!table) {
-          return missingObject(operation.tableId);
-        }
-
-        if (
-          table.kind !== "table" ||
-          operation.index.parentId !== operation.tableId
-        ) {
-          return invalidReference(operation.index.id, operation.tableId);
-        }
-
-        const index = registry.index.applyOperation(undefined, operation)!;
-
-        return acceptedOperation(registry, operation, {
-          formatVersion: 1,
-          objects: {
-            ...snapshot.objects,
-            [index.id]: index,
-          },
-        });
-      }
-
-      if (operation.kind === "remove-object") {
-        const object = ownObject(snapshot, operation.objectId);
-
-        if (!object) {
-          return missingObject(operation.objectId);
-        }
-
-        const removedIds = ownedClosure(registry, snapshot, object);
-        const objects: Record<ObjectId, DatabaseObject> = {
-          ...snapshot.objects,
-        };
-
-        for (const removedId of removedIds) {
-          const removedObject = ownObject(snapshot, removedId)!;
-          const retainedObject = handlerFor(
-            registry,
-            removedObject,
-          ).applyOperation(removedObject, {
-            kind: "remove-object",
-            objectId: removedId,
+          const table = handlerResult.object;
+          return acceptedOperation(registry, operation, {
+            formatVersion: 1,
+            objects: {
+              ...snapshot.objects,
+              [table.id]: table,
+            },
           });
+        }
 
-          if (retainedObject) {
-            objects[removedId] = retainedObject;
+        case "add-column": {
+          if (ownObject(snapshot, operation.column.id)) {
+            return duplicateObjectIdentity(operation.column.id);
+          }
+
+          const table = ownObject(snapshot, operation.tableId);
+
+          if (!table) {
+            return missingObject(operation.tableId);
+          }
+
+          if (table.kind !== "table") {
+            return invalidSchemaOperation(table.id, "wrong-target-kind");
+          }
+
+          if (operation.column.parentId !== operation.tableId) {
+            return invalidSchemaOperation(
+              operation.column.id,
+              "owner-mismatch",
+            );
+          }
+
+          const handlerResult = registry.column.applyOperation(
+            undefined,
+            operation,
+          );
+
+          if (handlerResult.status !== "applied") {
+            return invalidSchemaOperation(operation.column.id);
+          }
+
+          const column = handlerResult.object;
+          const objects: Record<ObjectId, DatabaseObject> = {
+            ...snapshot.objects,
+          };
+          const columnIds = [...table.columnIds];
+          const insertionPosition = column.position;
+          const hasValidPosition =
+            Number.isInteger(insertionPosition) &&
+            insertionPosition >= 0 &&
+            insertionPosition <= columnIds.length;
+
+          if (hasValidPosition) {
+            columnIds.splice(insertionPosition, 0, column.id);
+
+            for (
+              let position = insertionPosition;
+              position < table.columnIds.length;
+              position += 1
+            ) {
+              const shiftedId = table.columnIds[position]!;
+              const shiftedObject = ownObject(snapshot, shiftedId)!;
+
+              if (shiftedObject.kind === "column") {
+                objects[shiftedId] = {
+                  ...shiftedObject,
+                  position: position + 1,
+                };
+              }
+            }
           } else {
+            columnIds.push(column.id);
+          }
+
+          objects[table.id] = { ...table, columnIds };
+          objects[column.id] = column;
+
+          return acceptedOperation(registry, operation, {
+            formatVersion: 1,
+            objects,
+          });
+        }
+
+        case "add-index": {
+          if (ownObject(snapshot, operation.index.id)) {
+            return duplicateObjectIdentity(operation.index.id);
+          }
+
+          const table = ownObject(snapshot, operation.tableId);
+
+          if (!table) {
+            return missingObject(operation.tableId);
+          }
+
+          if (table.kind !== "table") {
+            return invalidSchemaOperation(table.id, "wrong-target-kind");
+          }
+
+          if (operation.index.parentId !== operation.tableId) {
+            return invalidSchemaOperation(
+              operation.index.id,
+              "owner-mismatch",
+            );
+          }
+
+          const handlerResult = registry.index.applyOperation(
+            undefined,
+            operation,
+          );
+
+          if (handlerResult.status !== "applied") {
+            return invalidSchemaOperation(operation.index.id);
+          }
+
+          const index = handlerResult.object;
+          return acceptedOperation(registry, operation, {
+            formatVersion: 1,
+            objects: {
+              ...snapshot.objects,
+              [index.id]: index,
+            },
+          });
+        }
+
+        case "rename-object":
+        case "change-column": {
+          const object = ownObject(snapshot, operation.objectId);
+
+          if (!object) {
+            return missingObject(operation.objectId);
+          }
+
+          if (operation.kind === "change-column" && object.kind !== "column") {
+            return invalidSchemaOperation(object.id, "wrong-target-kind");
+          }
+
+          const handlerResult = handlerFor(registry, object).applyOperation(
+            object,
+            operation,
+          );
+
+          if (handlerResult.status !== "applied") {
+            return invalidSchemaOperation(object.id);
+          }
+
+          const updatedObject = handlerResult.object;
+          if (updatedObject === object) {
+            return acceptedOperation(registry, operation, snapshot);
+          }
+
+          return acceptedOperation(registry, operation, {
+            formatVersion: 1,
+            objects: {
+              ...snapshot.objects,
+              [object.id]: updatedObject,
+            },
+          });
+        }
+
+        case "remove-object": {
+          const object = ownObject(snapshot, operation.objectId);
+
+          if (!object) {
+            return missingObject(operation.objectId);
+          }
+
+          const removedIds = ownedClosure(registry, snapshot, object);
+          const objects: Record<ObjectId, DatabaseObject> = {
+            ...snapshot.objects,
+          };
+
+          for (const removedId of removedIds) {
+            const removedObject = ownObject(snapshot, removedId)!;
+            const handlerResult = handlerFor(
+              registry,
+              removedObject,
+            ).applyOperation(removedObject, {
+              kind: "remove-object",
+              objectId: removedId,
+            });
+
+            if (handlerResult.status !== "removed") {
+              return invalidSchemaOperation(removedId);
+            }
+
             delete objects[removedId];
           }
-        }
 
-        if (object.kind === "column" && !removedIds.has(object.parentId)) {
-          const owner = ownObject(snapshot, object.parentId);
+          if (object.kind === "column" && !removedIds.has(object.parentId)) {
+            const owner = ownObject(snapshot, object.parentId);
 
-          if (owner?.kind === "table") {
-            const columnIds = owner.columnIds.filter(
-              (columnId) => !removedIds.has(columnId),
-            );
-            objects[owner.id] = { ...owner, columnIds };
+            if (owner?.kind === "table") {
+              const columnIds = owner.columnIds.filter(
+                (columnId) => !removedIds.has(columnId),
+              );
+              objects[owner.id] = { ...owner, columnIds };
 
-            for (const [position, columnId] of columnIds.entries()) {
-              const column = ownObject(snapshot, columnId);
+              for (const [position, columnId] of columnIds.entries()) {
+                const column = ownObject(snapshot, columnId);
 
-              if (column?.kind === "column" && column.position !== position) {
-                objects[columnId] = { ...column, position };
+                if (
+                  column?.kind === "column" &&
+                  column.position !== position
+                ) {
+                  objects[columnId] = { ...column, position };
+                }
               }
             }
           }
+
+          return acceptedOperation(registry, operation, {
+            formatVersion: 1,
+            objects,
+          });
         }
 
-        return acceptedOperation(registry, operation, {
-          formatVersion: 1,
-          objects,
-        });
+        default:
+          return assertNever(operation);
       }
-
-      const object = ownObject(snapshot, operation.objectId);
-
-      if (!object) {
-        return missingObject(operation.objectId);
-      }
-
-      if (operation.kind === "change-column" && object.kind !== "column") {
-        return missingObject(operation.objectId);
-      }
-
-      const updatedObject = handlerFor(registry, object).applyOperation(
-        object,
-        operation,
-      );
-      if (updatedObject === object) {
-        return acceptedOperation(registry, operation, snapshot);
-      }
-
-      const candidate: SchemaSnapshot = {
-        formatVersion: 1,
-        objects: {
-          ...snapshot.objects,
-          [object.id]: updatedObject,
-        },
-      };
-      return acceptedOperation(registry, operation, candidate);
     },
   };
 }

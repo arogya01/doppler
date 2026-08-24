@@ -250,9 +250,8 @@ describe("schema operations", () => {
       ok: false,
       problems: [
         {
-          kind: "invalid-address",
+          kind: "duplicate-object-identity",
           objectId: indexEmail,
-          reason: "duplicate-object-identity",
         },
       ],
     });
@@ -344,6 +343,91 @@ describe("schema operations", () => {
           kind: "invalid-reference",
           objectId: newIndexId,
           referencedId: policyReference,
+        },
+      ],
+    });
+  });
+
+  test("uses registered dependency validation before accepting a result", () => {
+    const newIndexId = objectId("index_dependency_policy");
+    const policyReference = objectId("column_dependency_policy");
+    const registry = {
+      ...objectKindRegistry,
+      index: {
+        ...objectKindRegistry.index,
+        validateDependencies: (object, snapshot) =>
+          object.id === newIndexId
+            ? [
+                {
+                  kind: "invalid-reference",
+                  objectId: object.id,
+                  referencedId: policyReference,
+                } as const,
+              ]
+            : objectKindRegistry.index.validateDependencies(object, snapshot),
+      },
+    } satisfies ObjectKindRegistry;
+    const engine = createSemanticEngine(registry);
+    const result = engine.applyOperation({
+      snapshot: customersSnapshot,
+      operation: {
+        kind: "add-index",
+        tableId: tableCustomers,
+        index: {
+          id: newIndexId,
+          kind: "index",
+          namespace: "public",
+          name: "customers_dependency_policy_idx",
+          parentId: tableCustomers,
+          columnIds: [columnId],
+          unique: false,
+        },
+      },
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-reference",
+          objectId: newIndexId,
+          referencedId: policyReference,
+        },
+      ],
+    });
+  });
+
+  test("returns a failure when the selected handler rejects an operation", () => {
+    const tableRejected = objectId("table_rejected");
+    const registry = {
+      ...objectKindRegistry,
+      table: {
+        ...objectKindRegistry.table,
+        applyOperation: () => ({ status: "not-applicable" }),
+      },
+    } satisfies ObjectKindRegistry;
+    const engine = createSemanticEngine(registry);
+    const result = engine.applyOperation({
+      snapshot: customersSnapshot,
+      operation: {
+        kind: "add-table",
+        table: {
+          id: tableRejected,
+          kind: "table",
+          namespace: "public",
+          name: "rejected",
+          columnIds: [],
+        },
+      },
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-schema-operation",
+          objectId: tableRejected,
+          reason: "handler-not-applicable",
         },
       ],
     });
@@ -468,6 +552,39 @@ describe("schema operations", () => {
     });
   });
 
+  test("reports an embedded owner that disagrees with the operation owner", () => {
+    const engine = createSemanticEngine(objectKindRegistry);
+    const columnMismatchedOwner = objectId("column_mismatched_owner");
+    const result = engine.applyOperation({
+      snapshot: referencingSnapshot,
+      operation: {
+        kind: "add-column",
+        tableId: tableCustomers,
+        column: {
+          id: columnMismatchedOwner,
+          kind: "column",
+          namespace: "public",
+          name: "mismatched_owner",
+          parentId: tableOrders,
+          dataType: "text",
+          nullable: true,
+          position: 2,
+        },
+      },
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-schema-operation",
+          objectId: columnMismatchedOwner,
+          reason: "owner-mismatch",
+        },
+      ],
+    });
+  });
+
   test("changes only the requested column properties", () => {
     const engine = createSemanticEngine(objectKindRegistry);
     const operation = {
@@ -497,6 +614,29 @@ describe("schema operations", () => {
     expect(result.value.snapshot.objects[indexEmail]).toBe(
       customersSnapshot.objects[indexEmail],
     );
+  });
+
+  test("rejects an operation targeting the wrong Database Object kind", () => {
+    const engine = createSemanticEngine(objectKindRegistry);
+    const result = engine.applyOperation({
+      snapshot: customersSnapshot,
+      operation: {
+        kind: "change-column",
+        objectId: tableCustomers,
+        nullable: true,
+      },
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-schema-operation",
+          objectId: tableCustomers,
+          reason: "wrong-target-kind",
+        },
+      ],
+    });
   });
 
   test("removes a column from its owner and repositions later columns", () => {

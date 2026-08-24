@@ -108,4 +108,149 @@ describe("object-kind registry", () => {
       },
     ]);
   });
+
+  test("rejects a dependency whose target has the wrong kind", () => {
+    const index = {
+      id: objectId("index_wrong_kind"),
+      kind: "index",
+      namespace: "public",
+      name: "customers_wrong_kind_idx",
+      parentId: tableCustomers,
+      columnIds: [primaryKeyCustomers],
+      unique: false,
+    } as const;
+
+    expect(
+      objectKindRegistry.index.validateDependencies(index, snapshot),
+    ).toEqual([
+      {
+        kind: "invalid-reference",
+        objectId: index.id,
+        referencedId: primaryKeyCustomers,
+      },
+    ]);
+  });
+
+  test("rejects an ownership dependency whose target is not a table", () => {
+    const index = {
+      id: objectId("index_wrong_owner_kind"),
+      kind: "index",
+      namespace: "public",
+      name: "wrong_owner_kind_idx",
+      parentId: primaryKeyCustomers,
+      columnIds: [],
+      unique: false,
+    } as const;
+
+    expect(
+      objectKindRegistry.index.validateDependencies(index, snapshot),
+    ).toEqual([
+      {
+        kind: "invalid-reference",
+        objectId: index.id,
+        referencedId: primaryKeyCustomers,
+      },
+    ]);
+  });
+
+  test("rejects a column dependency owned by another table", () => {
+    const tableOrders = objectId("table_orders");
+    const columnOrderId = objectId("column_order_id");
+    const crossOwnerSnapshot: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...snapshot.objects,
+        [tableOrders]: {
+          id: tableOrders,
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [columnOrderId],
+        },
+        [columnOrderId]: {
+          id: columnOrderId,
+          kind: "column",
+          namespace: "public",
+          name: "id",
+          parentId: tableOrders,
+          dataType: "bigint",
+          nullable: false,
+          position: 0,
+        },
+      },
+    };
+    const index = {
+      id: objectId("index_wrong_owner"),
+      kind: "index",
+      namespace: "public",
+      name: "customers_wrong_owner_idx",
+      parentId: tableCustomers,
+      columnIds: [columnOrderId],
+      unique: false,
+    } as const;
+
+    expect(
+      objectKindRegistry.index.validateDependencies(
+        index,
+        crossOwnerSnapshot,
+      ),
+    ).toEqual([
+      {
+        kind: "invalid-reference",
+        objectId: index.id,
+        referencedId: columnOrderId,
+      },
+    ]);
+  });
+
+  test("requires referenced foreign-key columns to belong to the referenced table", () => {
+    const tableOrders = objectId("table_orders");
+    const columnOrderCustomerId = objectId("column_order_customer_id");
+    const foreignKeySnapshot: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...snapshot.objects,
+        [tableOrders]: {
+          id: tableOrders,
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [columnOrderCustomerId],
+        },
+        [columnOrderCustomerId]: {
+          id: columnOrderCustomerId,
+          kind: "column",
+          namespace: "public",
+          name: "customer_id",
+          parentId: tableOrders,
+          dataType: "bigint",
+          nullable: false,
+          position: 0,
+        },
+      },
+    };
+    const foreignKey: ForeignKeyObject = {
+      id: objectId("foreign_key_wrong_referenced_owner"),
+      kind: "foreign-key",
+      namespace: "public",
+      name: "orders_customer_id_fkey",
+      parentId: tableOrders,
+      columnIds: [columnOrderCustomerId],
+      referencedTableId: tableCustomers,
+      referencedColumnIds: [columnOrderCustomerId],
+    };
+
+    expect(
+      objectKindRegistry["foreign-key"].validateDependencies(
+        foreignKey,
+        foreignKeySnapshot,
+      ),
+    ).toEqual([
+      {
+        kind: "invalid-reference",
+        objectId: foreignKey.id,
+        referencedId: columnOrderCustomerId,
+      },
+    ]);
+  });
 });

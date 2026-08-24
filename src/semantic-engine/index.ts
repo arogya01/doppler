@@ -27,9 +27,12 @@ export {
   type ValidatedSchemaSnapshot,
 } from "./model";
 export {
+  type DuplicateObjectIdentityProblem,
   type InvalidAddressReason,
   type InvalidAddressProblem,
   type InvalidReferenceProblem,
+  type InvalidSchemaOperationProblem,
+  type InvalidSchemaOperationReason,
   type MissingObjectProblem,
   type SemanticProblem,
   type SemanticResult,
