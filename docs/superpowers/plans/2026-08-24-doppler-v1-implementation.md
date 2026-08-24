@@ -73,7 +73,7 @@ e2e/evaluator-journey.spec.ts
 
 ## Execution rules
 
-- Work in task order. Later tasks depend on the public types created earlier.
+- Follow dependency order. After Task 4, execute Tasks 6 and 7 before Task 5: migration rendering consumes the validated `SemanticDiff` defined by Task 7. Then continue with Tasks 8-14.
 - For every behavior: add one failing test, run it and confirm the expected failure, implement the smallest passing behavior, then run the focused and full suites.
 - Commit after every task. Never combine an unfinished red test with unrelated work.
 - Treat fixture output as a public contract. Update golden data only when an accepted domain decision changes.
@@ -314,7 +314,7 @@ Commit: `feat: apply validated schema operations`
 - Create: `src/postgres-schema/importer.test.ts`
 - Create: `src/postgres-schema/index.ts`
 
-- [ ] **Step 1: Write the failing commerce import test**
+- [x] **Step 1: Write the failing commerce import test**
 
 ```ts
 test("imports supported tables, keys, foreign keys, and indexes", async () => {
@@ -332,13 +332,13 @@ test("imports supported tables, keys, foreign keys, and indexes", async () => {
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/postgres-schema/importer.test.ts`
 
 Expected: FAIL because the PostgreSQL module is missing.
 
-- [ ] **Step 3: Wrap the PostgreSQL 17 parser**
+- [x] **Step 3: Wrap the PostgreSQL 17 parser**
 
 Instantiate `new PgParser({ version: 17 })` lazily. Convert parser failures into:
 
@@ -351,17 +351,17 @@ export type ImportSqlProblem =
 
 Never expose the parser AST outside `postgres-schema`.
 
-- [ ] **Step 4: Implement a full-consumption eligibility walker**
+- [x] **Step 4: Implement a full-consumption eligibility walker**
 
 Accept only ordinary `CREATE TABLE` and `CREATE INDEX` nodes needed for the six canonical kinds. Accept built-in `integer`, `bigint`, `text`, `boolean`, `uuid`, `date`, `timestamp`, and `timestamptz`; column nullability; primary keys; unique constraints; foreign keys without actions; and ordinary non-partial, non-expression indexes.
 
 Reject every unconsumed statement, table element, constraint option, index option, default expression, generated column, partitioning clause, inheritance clause, trigger, view, enum, check constraint, partial index, expression index, include column, storage parameter, and non-built-in type with an exact AST path. If any issue exists, return no snapshot and do not call `nextId`.
 
-- [ ] **Step 5: Add syntax and unsupported tests**
+- [x] **Step 5: Add syntax and unsupported tests**
 
 Assert position-aware syntax failure for `CREATE TABLE broken (`; unsupported failure for `CREATE VIEW`; and all-or-nothing behavior for one supported table followed by one unsupported statement.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run: `pnpm test src/postgres-schema/importer.test.ts && pnpm test`
 
@@ -834,6 +834,8 @@ test("imports, branches, reviews, finalizes, and exports", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: "Canonical schema SQL" })).toHaveValue(/CREATE TABLE/);
 });
 ```
+
+Add a second Chromium smoke test that imports a minimal supported `CREATE TABLE` through the production browser bundle. This specifically proves the PostgreSQL 17 WASM loader path; jsdom/Node importer tests and a tree-shaken app build are not sufficient evidence for browser viability.
 
 - [ ] **Step 2: Verify RED**
 
