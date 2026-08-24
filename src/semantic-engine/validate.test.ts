@@ -1,7 +1,12 @@
 import { expect, test } from "vitest";
 import {
+  objectKindRegistry,
+  type ObjectKindRegistry,
+} from "../object-kinds/registry";
+import {
   objectId,
   validateSchemaSnapshot,
+  validateSchemaSnapshotWithRegistry,
   type DatabaseObject,
   type ObjectId,
   type SchemaSnapshot,
@@ -78,6 +83,78 @@ test("rejects an inherited object registry", () => {
   });
 });
 
+test.each([
+  ["Date", new Date(0)],
+  ["Map", new Map()],
+] as const)("rejects a non-plain %s object registry", (_name, objects) => {
+  expect(validateRaw({ formatVersion: 1, objects })).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-shape",
+        path: ["objects"],
+        reason: "wrong-type",
+      },
+    ],
+  });
+});
+
+test("rejects non-enumerable object registry entries", () => {
+  const objects = {};
+  Object.defineProperty(objects, "hidden_table", {
+    enumerable: false,
+    value: validObjects.table,
+  });
+
+  expect(validateRaw({ formatVersion: 1, objects })).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-shape",
+        path: ["objects", "hidden_table"],
+        reason: "wrong-type",
+      },
+    ],
+  });
+});
+
+test("rejects symbol object registry entries", () => {
+  const symbolId = Symbol("hidden_table");
+  const objects = { [symbolId]: validObjects.table };
+
+  expect(validateRaw({ formatVersion: 1, objects })).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-shape",
+        path: ["objects", "Symbol(hidden_table)"],
+        reason: "wrong-type",
+      },
+    ],
+  });
+});
+
+test("rejects accessor object registry entries without invoking them", () => {
+  const objects = {};
+  Object.defineProperty(objects, "accessor_table", {
+    enumerable: true,
+    get: () => {
+      throw new Error("must not invoke untrusted registry accessors");
+    },
+  });
+
+  expect(validateRaw({ formatVersion: 1, objects })).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-shape",
+        path: ["objects", "accessor_table"],
+        reason: "wrong-type",
+      },
+    ],
+  });
+});
+
 const ownerId = objectId("table_owner");
 const columnId = objectId("column_id");
 
@@ -135,6 +212,29 @@ const validObjects = {
     unique: false,
   },
 } as const satisfies Record<DatabaseObject["kind"], DatabaseObject>;
+
+test("returns the safe object produced by a custom handler shape policy", () => {
+  const id = objectId("table_custom_shape");
+  const raw = { ...validObjects.table, id, name: "raw" };
+  const shaped = { ...raw, name: "normalized" };
+  const registry = {
+    ...objectKindRegistry,
+    table: {
+      ...objectKindRegistry.table,
+      validateShape: () => ({ ok: true, value: shaped }),
+    },
+  } satisfies ObjectKindRegistry;
+  const snapshot = { formatVersion: 1, objects: { [id]: raw } } as const;
+
+  const result = validateSchemaSnapshotWithRegistry(snapshot, registry);
+
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.value).not.toBe(snapshot);
+    expect(result.value.objects).not.toBe(snapshot.objects);
+    expect(result.value.objects[id]).toBe(shaped);
+  }
+});
 
 const malformedCases = [
   ["table", "columnIds", undefined, "missing-field"],

@@ -5,15 +5,18 @@ import type {
   SemanticResult,
 } from "./result";
 
-export type SupportedDataType =
-  | "integer"
-  | "bigint"
-  | "text"
-  | "boolean"
-  | "uuid"
-  | "date"
-  | "timestamp"
-  | "timestamptz";
+export const supportedDataTypes = [
+  "integer",
+  "bigint",
+  "text",
+  "boolean",
+  "uuid",
+  "date",
+  "timestamp",
+  "timestamptz",
+] as const;
+
+export type SupportedDataType = (typeof supportedDataTypes)[number];
 
 export interface TableObject {
   readonly id: ObjectId;
@@ -126,6 +129,35 @@ export function objectOwnerId(object: DatabaseObject): ObjectId | undefined {
   return Object.prototype.hasOwnProperty.call(object, "parentId")
     ? (object as Exclude<DatabaseObject, TableObject>).parentId
     : undefined;
+}
+
+export type DirectOwnershipIndex = ReadonlyMap<
+  ObjectId,
+  readonly ObjectId[]
+>;
+
+export function buildDirectOwnershipIndex(
+  snapshot: SchemaSnapshot,
+): DirectOwnershipIndex {
+  const childrenByOwner = new Map<ObjectId, ObjectId[]>();
+
+  for (const objectId of Object.keys(snapshot.objects).sort() as ObjectId[]) {
+    const object = ownObject(snapshot, objectId);
+    if (!isSupportedObjectRecord(object)) continue;
+    const ownerId = objectOwnerId(object);
+    if (ownerId === undefined) continue;
+
+    const children = childrenByOwner.get(ownerId) ?? [];
+    children.push(object.id);
+    childrenByOwner.set(ownerId, children);
+  }
+
+  return new Map(
+    [...childrenByOwner].map(([ownerId, children]) => [
+      ownerId,
+      Object.freeze(children),
+    ]),
+  );
 }
 
 function ownObject(

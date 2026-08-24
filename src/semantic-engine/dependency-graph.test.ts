@@ -760,3 +760,60 @@ test(
   },
   20_000,
 );
+
+test("builds graph declarations exclusively from custom shaped values", () => {
+  const sourceId = objectId("table_source");
+  const targetId = objectId("table_target");
+  const snapshot = tableOnlySnapshot([
+    [sourceId, "raw_source"],
+    [targetId, "target"],
+  ]);
+  const registry = {
+    ...objectKindRegistry,
+    table: {
+      ...objectKindRegistry.table,
+      validateShape: (objectIdValue, value) => {
+        const shaped = objectKindRegistry.table.validateShape(
+          objectIdValue,
+          value,
+        );
+        return shaped.ok && objectIdValue === sourceId
+          ? { ok: true as const, value: { ...shaped.value, name: "shaped" } }
+          : shaped;
+      },
+      referencedIds: (table) =>
+        table.name === "shaped" ? [targetId] : [],
+    },
+  } satisfies ObjectKindRegistry;
+
+  const result = buildDependencyGraph(snapshot, registry);
+
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.value.shortestReferencePath(sourceId, targetId)).toEqual([
+      sourceId,
+      targetId,
+    ]);
+  }
+});
+
+test(
+  "orders a large independent set with the default registry",
+  () => {
+    const size = 5_000;
+    const entries = Array.from({ length: size }, (_, index) => [
+      objectId(`table_default_${index.toString().padStart(4, "0")}`),
+      `default_${index.toString().padStart(4, "0")}`,
+    ] as const);
+    const result = buildDependencyGraph(tableOnlySnapshot(entries));
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.creationOrder()).toEqual({
+        ok: true,
+        value: entries.map(([id]) => id),
+      });
+    }
+  },
+  20_000,
+);

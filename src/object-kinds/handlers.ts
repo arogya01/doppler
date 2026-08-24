@@ -4,10 +4,14 @@ import type {
   SemanticPropertyName,
   SemanticPropertyValues,
 } from "../semantic-engine/compare";
-import { isSupportedObjectRecord } from "../semantic-engine/model";
+import {
+  buildDirectOwnershipIndex,
+  supportedDataTypes,
+} from "../semantic-engine/model";
 import type {
   ColumnObject,
   DatabaseObject,
+  DirectOwnershipIndex,
   ForeignKeyObject,
   IndexObject,
   PrimaryKeyObject,
@@ -43,6 +47,7 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
   ownedIds(
     object: ObjectType,
     snapshot: SchemaSnapshot,
+    ownershipIndex?: DirectOwnershipIndex,
   ): readonly ObjectId[];
   referencedIds(object: ObjectType): readonly ObjectId[];
   /**
@@ -95,21 +100,12 @@ const positionShape: ShapeCheck = (value, field) =>
     ? []
     : [shapeIssue([field], "wrong-type")];
 
-const supportedDataTypes: ReadonlySet<unknown> = new Set([
-  "integer",
-  "bigint",
-  "text",
-  "boolean",
-  "uuid",
-  "date",
-  "timestamp",
-  "timestamptz",
-]);
+const supportedDataTypeSet: ReadonlySet<unknown> = new Set(supportedDataTypes);
 
 const dataTypeShape: ShapeCheck = (value, field) =>
   typeof value !== "string"
     ? [shapeIssue([field], "wrong-type")]
-    : supportedDataTypes.has(value)
+    : supportedDataTypeSet.has(value)
       ? []
       : [shapeIssue([field], "unsupported-value")];
 
@@ -354,21 +350,6 @@ function validateColumnIdList(
   return problems;
 }
 
-function directOwnedIds(
-  ownerId: ObjectId,
-  snapshot: SchemaSnapshot,
-): readonly ObjectId[] {
-  return Object.values(snapshot.objects)
-    .filter(
-      (object): object is Exclude<DatabaseObject, TableObject> =>
-        isSupportedObjectRecord(object) &&
-        object.kind !== "table" &&
-        object.parentId === ownerId,
-    )
-    .map((object) => object.id)
-    .sort();
-}
-
 function renamed<ObjectType extends DatabaseObject>(
   object: ObjectType,
   operation: SchemaOperation,
@@ -416,7 +397,9 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
     validatePersistedShape<TableObject>(objectId, value, "table", {
       columnIds: objectIdArrayShape,
     }),
-  ownedIds: (object, snapshot) => directOwnedIds(object.id, snapshot),
+  ownedIds: (object, _snapshot, ownershipIndex) =>
+    (ownershipIndex ?? buildDirectOwnershipIndex(_snapshot)).get(object.id) ??
+    [],
   referencedIds: () => [],
   compareProperties: (base, target) => [
     ...scalarPropertyDelta("namespace", base.namespace, target.namespace),

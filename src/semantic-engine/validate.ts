@@ -5,6 +5,7 @@ import {
 } from "../object-kinds/registry";
 import type { ObjectId } from "./ids";
 import {
+  buildDirectOwnershipIndex,
   inspectSchemaSnapshotStructure,
   isSupportedObjectKind,
   objectOwnerId,
@@ -18,6 +19,12 @@ type RawRecord = Readonly<Record<string, unknown>>;
 
 function isRecordLike(value: unknown): value is RawRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isPlainRecord(value: unknown): value is RawRecord {
+  if (!isRecordLike(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function ownDataValue(record: RawRecord, field: string): unknown {
@@ -62,13 +69,38 @@ function validateSnapshotEnvelope(
   const objects = ownDataValue(value, "objects");
   if (
     Object.prototype.hasOwnProperty.call(value, "objects") &&
-    !isRecordLike(objects)
+    !isPlainRecord(objects)
   ) {
     problems.push({
       kind: "invalid-schema-shape",
       path: ["objects"],
       reason: "wrong-type",
     });
+  }
+
+  if (isPlainRecord(objects)) {
+    const registryProblems = Reflect.ownKeys(objects)
+      .map((key) => {
+        const descriptor = Object.getOwnPropertyDescriptor(objects, key)!;
+        const validEntry =
+          typeof key === "string" &&
+          descriptor.enumerable &&
+          "value" in descriptor;
+        return validEntry
+          ? undefined
+          : ({
+              kind: "invalid-schema-shape" as const,
+              path: ["objects", String(key)],
+              reason: "wrong-type" as const,
+            } satisfies SemanticProblem);
+      })
+      .filter((problem) => problem !== undefined)
+      .sort((left, right) => {
+        const leftKey = String(left.path[1]);
+        const rightKey = String(right.path[1]);
+        return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+      });
+    problems.push(...registryProblems);
   }
 
   const envelopeFields = [
@@ -153,10 +185,18 @@ function shapeValidatedSnapshot(
     objects[objectId] = shaped.value;
   }
 
+  const orderedObjects: Record<ObjectId, DatabaseObject> = Object.create(null);
+  for (const registryId of Object.keys(envelope.value.objects)) {
+    const objectId = registryId as ObjectId;
+    if (Object.prototype.hasOwnProperty.call(objects, objectId)) {
+      orderedObjects[objectId] = objects[objectId]!;
+    }
+  }
+
   return {
     ok: true,
     value: {
-      snapshot: { formatVersion: 1, objects },
+      snapshot: { formatVersion: 1, objects: orderedObjects },
       problems,
       rejectedObjectIds,
     },
@@ -205,6 +245,7 @@ export function validateSchemaSnapshotWithRegistry(
     ...structural.problems,
   ];
   const declaredOwnership = new Map<ObjectId, ReadonlySet<ObjectId>>();
+  const ownershipIndex = buildDirectOwnershipIndex(safeSnapshot);
 
   for (const [, object] of structural.entries) {
     problems.push(...handlerFor(registry, object).validateProperties(object));
@@ -256,7 +297,11 @@ export function validateSchemaSnapshotWithRegistry(
       }
     }
 
-    const ownedIds = handler.ownedIds(object, safeSnapshot);
+    const ownedIds = handler.ownedIds(
+      object,
+      safeSnapshot,
+      ownershipIndex,
+    );
     const declaredOwnedIds = new Set(ownedIds);
     declaredOwnership.set(object.id, declaredOwnedIds);
     if (declaredOwnedIds.size !== ownedIds.length) {
@@ -323,7 +368,7 @@ export function validateSchemaSnapshotWithRegistry(
   const uniqueProblems = deduplicateProblems(problems);
   return uniqueProblems.length > 0
     ? { ok: false, problems: uniqueProblems }
-    : { ok: true, value: snapshot as ValidatedSchemaSnapshot };
+    : { ok: true, value: safeSnapshot as ValidatedSchemaSnapshot };
 }
 
 export function validateSchemaSnapshot(

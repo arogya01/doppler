@@ -5,6 +5,7 @@ import {
 } from "../object-kinds/registry";
 import type { ObjectId } from "./ids";
 import {
+  buildDirectOwnershipIndex,
   objectAddress,
   type SchemaSnapshot,
 } from "./model";
@@ -222,31 +223,33 @@ export function buildDependencyGraph(
   const validated = validateSchemaSnapshotWithRegistry(snapshot, registry);
 
   if (!validated.ok) return validated;
+  const safeSnapshot = validated.value;
 
   const referenceEdges = new Map<ObjectId, readonly ObjectId[]>();
   const ownershipEdges = new Map<ObjectId, readonly ObjectId[]>();
   const creationDependencies = new Map<ObjectId, readonly ObjectId[]>();
   const addressKeys = new Map<ObjectId, readonly string[]>();
 
-  for (const objectId of Object.keys(snapshot.objects) as ObjectId[]) {
-    const address = objectAddress(validated.value, objectId);
+  for (const objectId of Object.keys(safeSnapshot.objects) as ObjectId[]) {
+    const address = objectAddress(safeSnapshot, objectId);
     if (!address.ok) return address;
     addressKeys.set(objectId, Object.freeze([...address.value]));
   }
 
   const compareObjects = objectComparator(addressKeys);
+  const ownershipIndex = buildDirectOwnershipIndex(safeSnapshot);
 
-  for (const objectId of (Object.keys(snapshot.objects) as ObjectId[]).sort(
-    compareObjects,
-  )) {
-    const object = snapshot.objects[objectId]!;
+  for (const objectId of (
+    Object.keys(safeSnapshot.objects) as ObjectId[]
+  ).sort(compareObjects)) {
+    const object = safeSnapshot.objects[objectId]!;
     const handler = handlerFor(registry, object);
     const references = [...new Set(handler.referencedIds(object))].sort(
       compareObjects,
     );
-    const owned = [...new Set(handler.ownedIds(object, snapshot))].sort(
-      compareObjects,
-    );
+    const owned = [
+      ...new Set(handler.ownedIds(object, safeSnapshot, ownershipIndex)),
+    ].sort(compareObjects);
     referenceEdges.set(objectId, Object.freeze([...references]));
     ownershipEdges.set(objectId, Object.freeze([...owned]));
 
