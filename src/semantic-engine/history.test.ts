@@ -137,6 +137,33 @@ test("refuses criss-cross history with two nearest shared ancestors", () => {
   });
 });
 
+test("refuses two maximal shared ancestors even when distance sums differ", () => {
+  const ancestorA = revision("ancestor_a", []);
+  const ancestorB = revision("ancestor_b", []);
+  const seed = revision("seed", []);
+  const bridgeFromB = revision("bridge_from_b", ["ancestor_b", "seed"]);
+  const left = revision("left", ["ancestor_a", "bridge_from_b"]);
+  const right = revision("right", ["ancestor_a", "ancestor_b"]);
+
+  expect(
+    findMergeBase(
+      revisions(ancestorA, ancestorB, seed, bridgeFromB, left, right),
+      left.id,
+      right.id,
+    ),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "ambiguous-merge-base",
+        leftRevisionId: left.id,
+        rightRevisionId: right.id,
+        candidateRevisionIds: [ancestorA.id, ancestorB.id],
+      },
+    ],
+  });
+});
+
 test("history validation reports a missing parent without throwing", () => {
   const child = {
     id: revisionId("child"),
@@ -221,6 +248,53 @@ test("history validation requires evidence to match the exact parent count", () 
         revisionId: invalid.id,
         evidenceKind: "import",
         parentCount: 1,
+      },
+    ],
+  });
+});
+
+test("history validation checks operation and merge evidence parent counts", () => {
+  const root = revision("root", []);
+  const operationInvalid = {
+    id: revisionId("operation_invalid"),
+    parentIds: [],
+    snapshot,
+    evidence: {
+      kind: "operation",
+      operation: { kind: "remove-object", objectId: objectId("unused") },
+    },
+    createdAt: "2026-08-25T00:00:00.000Z",
+  } as unknown as SchemaRevision;
+  const mergeInvalid = {
+    id: revisionId("merge_invalid"),
+    parentIds: [root.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_invalid"),
+      baseRevisionId: root.id,
+      leftRevisionId: root.id,
+      rightRevisionId: root.id,
+    },
+    createdAt: "2026-08-25T00:00:00.000Z",
+  } as unknown as SchemaRevision;
+
+  expect(
+    validateHistory(revisions(root, operationInvalid, mergeInvalid), {}),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "evidence-parent-count-mismatch",
+        revisionId: mergeInvalid.id,
+        evidenceKind: "merge",
+        parentCount: 1,
+      },
+      {
+        kind: "evidence-parent-count-mismatch",
+        revisionId: operationInvalid.id,
+        evidenceKind: "operation",
+        parentCount: 0,
       },
     ],
   });

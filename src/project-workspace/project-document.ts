@@ -123,6 +123,55 @@ const revisionIdSchema = nonblankString.transform(revisionId);
 const branchIdSchema = nonblankString.transform(branchId);
 const projectIdSchema = nonblankString.transform(projectId);
 const proposalIdSchema = nonblankString.transform(proposalId);
+
+function strictRecord<Key extends string, Value>(
+  keySchema: z.ZodType<Key>,
+  valueSchema: z.ZodType<Value>,
+) {
+  return z
+    .custom<Record<string, unknown>>(
+      (value) =>
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        Object.prototype.toString.call(value) === "[object Object]",
+      { message: "Expected record" },
+    )
+    .transform((input, context): Record<Key, Value> => {
+      const output = Object.create(null) as Record<Key, Value>;
+      let invalid = false;
+
+      for (const rawKey of Object.keys(input)) {
+        const parsedKey = keySchema.safeParse(rawKey);
+        if (!parsedKey.success) {
+          invalid = true;
+          for (const issue of parsedKey.error.issues) {
+            context.addIssue({ ...issue, path: [rawKey, ...issue.path] });
+          }
+          continue;
+        }
+
+        const parsedValue = valueSchema.safeParse(input[rawKey]);
+        if (!parsedValue.success) {
+          invalid = true;
+          for (const issue of parsedValue.error.issues) {
+            context.addIssue({ ...issue, path: [rawKey, ...issue.path] });
+          }
+          continue;
+        }
+
+        Object.defineProperty(output, parsedKey.data, {
+          value: parsedValue.data,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+
+      return invalid ? (z.NEVER as Record<Key, Value>) : output;
+    });
+}
+
 const dataTypeSchema = z.enum([
   "integer",
   "bigint",
@@ -194,7 +243,7 @@ const databaseObjectSchema = z.discriminatedUnion("kind", [
 const snapshotSchema = z
   .object({
     formatVersion: z.literal(1),
-    objects: z.record(z.string(), databaseObjectSchema),
+    objects: strictRecord(objectIdSchema, databaseObjectSchema),
   })
   .strict();
 
@@ -281,9 +330,9 @@ const projectDocumentSchema = z
     name: nonblankString,
     createdAt: instant,
     updatedAt: instant,
-    revisions: z.record(z.string(), revisionSchema),
-    branches: z.record(z.string(), branchSchema),
-    proposals: z.record(z.string(), proposalSchema),
+    revisions: strictRecord(revisionIdSchema, revisionSchema),
+    branches: strictRecord(branchIdSchema, branchSchema),
+    proposals: strictRecord(proposalIdSchema, proposalSchema),
   })
   .strict();
 
@@ -317,6 +366,94 @@ function inputValue(input: unknown):
   }
 }
 
+function ownUnknown(value: unknown, key: string): unknown {
+  return value !== null &&
+    typeof value === "object" &&
+    Object.prototype.hasOwnProperty.call(value, key)
+    ? (value as Readonly<Record<string, unknown>>)[key]
+    : undefined;
+}
+
+function ownEntries(value: unknown): readonly (readonly [string, unknown])[] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return [];
+  }
+
+  return Object.keys(value)
+    .sort()
+    .map((key) => [key, ownUnknown(value, key)] as const);
+}
+
+function prototypeFieldProblems(
+  candidate: unknown,
+): readonly InvalidProjectDocumentProblem[] {
+  const problems: InvalidProjectDocumentProblem[] = [];
+
+  function visitTypedObject(value: unknown, path: readonly string[]): void {
+    if (
+      value !== null &&
+      typeof value === "object" &&
+      Object.prototype.hasOwnProperty.call(value, "__proto__")
+    ) {
+      problems.push({
+        kind: "invalid-project-document",
+        path: [...path, "__proto__"],
+        reason: 'Unrecognized key: "__proto__"',
+      });
+    }
+  }
+
+  visitTypedObject(candidate, []);
+
+  for (const [revisionKey, revision] of ownEntries(
+    ownUnknown(candidate, "revisions"),
+  )) {
+    const revisionPath = ["revisions", revisionKey] as const;
+    visitTypedObject(revision, revisionPath);
+
+    const snapshot = ownUnknown(revision, "snapshot");
+    const snapshotPath = [...revisionPath, "snapshot"];
+    visitTypedObject(snapshot, snapshotPath);
+    for (const [objectKey, object] of ownEntries(
+      ownUnknown(snapshot, "objects"),
+    )) {
+      visitTypedObject(object, [...snapshotPath, "objects", objectKey]);
+    }
+
+    const evidence = ownUnknown(revision, "evidence");
+    const evidencePath = [...revisionPath, "evidence"];
+    visitTypedObject(evidence, evidencePath);
+    const operation = ownUnknown(evidence, "operation");
+    if (operation !== undefined) {
+      const operationPath = [...evidencePath, "operation"];
+      visitTypedObject(operation, operationPath);
+      for (const nestedObjectKey of ["table", "column", "index"] as const) {
+        const nestedObject = ownUnknown(operation, nestedObjectKey);
+        if (nestedObject !== undefined) {
+          visitTypedObject(nestedObject, [
+            ...operationPath,
+            nestedObjectKey,
+          ]);
+        }
+      }
+    }
+  }
+
+  for (const [branchKey, branch] of ownEntries(
+    ownUnknown(candidate, "branches"),
+  )) {
+    visitTypedObject(branch, ["branches", branchKey]);
+  }
+
+  for (const [proposalKey, proposal] of ownEntries(
+    ownUnknown(candidate, "proposals"),
+  )) {
+    visitTypedObject(proposal, ["proposals", proposalKey]);
+  }
+
+  return problems;
+}
+
 export function parseProjectDocument(input: unknown): ProjectDocumentResult {
   const decoded = inputValue(input);
   if (!decoded.ok) {
@@ -324,6 +461,11 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
   }
 
   const candidate = decoded.value;
+  const forbiddenPrototypeFields = prototypeFieldProblems(candidate);
+  if (forbiddenPrototypeFields.length > 0) {
+    return { ok: false, problems: forbiddenPrototypeFields };
+  }
+
   if (
     candidate !== null &&
     typeof candidate === "object" &&
@@ -451,25 +593,44 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
   return { ok: true, value: document as ProjectDocumentV1 };
 }
 
-function canonicalJsonValue(value: unknown): unknown {
+function canonicalJson(value: unknown, depth = 0): string {
   if (Array.isArray(value)) {
-    return value.map(canonicalJsonValue);
+    if (value.length === 0) {
+      return "[]";
+    }
+
+    const itemIndent = "  ".repeat(depth + 1);
+    const closingIndent = "  ".repeat(depth);
+    return `[\n${value
+      .map((item) => `${itemIndent}${canonicalJson(item, depth + 1)}`)
+      .join(",\n")}\n${closingIndent}]`;
   }
 
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [
-          key,
-          canonicalJsonValue((value as Readonly<Record<string, unknown>>)[key]),
-        ]),
-    );
+    const record = value as Readonly<Record<string, unknown>>;
+    const keys = Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort();
+    if (keys.length === 0) {
+      return "{}";
+    }
+
+    const propertyIndent = "  ".repeat(depth + 1);
+    const closingIndent = "  ".repeat(depth);
+    return `{\n${keys
+      .map(
+        (key) =>
+          `${propertyIndent}${JSON.stringify(key)}: ${canonicalJson(
+            record[key],
+            depth + 1,
+          )}`,
+      )
+      .join(",\n")}\n${closingIndent}}`;
   }
 
-  return value;
+  return JSON.stringify(value) ?? "null";
 }
 
 export function serializeProjectDocument(document: ProjectDocumentV1): string {
-  return `${JSON.stringify(canonicalJsonValue(document), null, 2)}\n`;
+  return `${canonicalJson(document)}\n`;
 }

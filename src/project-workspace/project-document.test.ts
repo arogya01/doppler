@@ -35,6 +35,30 @@ function validProjectInput(): unknown {
   };
 }
 
+function ownRecord<T>(
+  entries: readonly (readonly [string, T])[],
+): Record<string, T> {
+  const record = Object.create(null) as Record<string, T>;
+  for (const [key, value] of entries) {
+    Object.defineProperty(record, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return record;
+}
+
+function defineOwnPrototypeField(target: object): void {
+  Object.defineProperty(target, "__proto__", {
+    value: { injected: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 test("parses and byte-stably round trips a valid Project Document V1", () => {
   const parsed = parseProjectDocument(validProjectInput());
   expect(parsed.ok).toBe(true);
@@ -221,6 +245,324 @@ test("enforces proposal finalization state", () => {
         proposalId: "proposal_one",
         status: "finalized",
         reason: "finalized-missing-finalized-revision",
+      },
+    ],
+  });
+});
+
+test("preserves matching prototype-sensitive IDs in every registry", () => {
+  const input = validProjectInput() as any;
+  const root = input.revisions.root;
+  root.id = "__proto__";
+  root.snapshot.objects = ownRecord([
+    [
+      "__proto__",
+      {
+        id: "__proto__",
+        kind: "table",
+        namespace: "public",
+        name: "prototype_table",
+        columnIds: [],
+      },
+    ],
+  ]);
+  input.revisions = ownRecord([["__proto__", root]]);
+  input.branches = ownRecord([
+    [
+      "constructor",
+      { id: "constructor", name: "Main", headRevisionId: "__proto__" },
+    ],
+  ]);
+  input.proposals.proposal_one.id = "__proto__";
+  input.proposals.proposal_one.baseRevisionId = "__proto__";
+  input.proposals.proposal_one.leftRevisionId = "__proto__";
+  input.proposals.proposal_one.rightRevisionId = "__proto__";
+  input.proposals = ownRecord([
+    ["__proto__", input.proposals.proposal_one],
+  ]);
+
+  const parsed = parseProjectDocument(input);
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok) {
+    expect(Object.keys(parsed.value.revisions)).toEqual(["__proto__"]);
+    expect(Object.keys(parsed.value.branches)).toEqual(["constructor"]);
+    expect(Object.keys(parsed.value.proposals)).toEqual(["__proto__"]);
+    expect(
+      Object.keys(Object.values(parsed.value.revisions)[0]!.snapshot.objects),
+    ).toEqual(["__proto__"]);
+    expect(Object.getPrototypeOf(parsed.value.revisions)).toBeNull();
+    expect(parseProjectDocument(serializeProjectDocument(parsed.value))).toEqual(
+      parsed,
+    );
+  }
+});
+
+test.each([
+  {
+    location: "top level",
+    path: ["__proto__"],
+    mutate(input: any) {
+      defineOwnPrototypeField(input);
+    },
+  },
+  {
+    location: "revision",
+    path: ["revisions", "root", "__proto__"],
+    mutate(input: any) {
+      defineOwnPrototypeField(input.revisions.root);
+    },
+  },
+  {
+    location: "branch",
+    path: ["branches", "main", "__proto__"],
+    mutate(input: any) {
+      defineOwnPrototypeField(input.branches.main);
+    },
+  },
+  {
+    location: "proposal",
+    path: ["proposals", "proposal_one", "__proto__"],
+    mutate(input: any) {
+      defineOwnPrototypeField(input.proposals.proposal_one);
+    },
+  },
+  {
+    location: "evidence",
+    path: ["revisions", "root", "evidence", "__proto__"],
+    mutate(input: any) {
+      defineOwnPrototypeField(input.revisions.root.evidence);
+    },
+  },
+  {
+    location: "operation",
+    path: ["revisions", "root", "evidence", "operation", "__proto__"],
+    mutate(input: any) {
+      input.revisions.root.parentIds = ["parent"];
+      input.revisions.root.evidence = {
+        kind: "operation",
+        operation: { kind: "remove-object", objectId: "unused" },
+      };
+      defineOwnPrototypeField(input.revisions.root.evidence.operation);
+    },
+  },
+  {
+    location: "database object",
+    path: [
+      "revisions",
+      "root",
+      "snapshot",
+      "objects",
+      "table_customers",
+      "__proto__",
+    ],
+    mutate(input: any) {
+      const table = {
+        id: "table_customers",
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [],
+      };
+      defineOwnPrototypeField(table);
+      input.revisions.root.snapshot.objects.table_customers = table;
+    },
+  },
+])("rejects an own __proto__ field inside a typed $location object", ({ path, mutate }) => {
+  const input = validProjectInput() as any;
+  mutate(input);
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path,
+        reason: 'Unrecognized key: "__proto__"',
+      },
+    ],
+  });
+});
+
+test("serializes nested integer-like registry keys in lexicographic order", () => {
+  const input = validProjectInput() as any;
+  input.revisions.root.snapshot.objects = ownRecord([
+    [
+      "2",
+      {
+        id: "2",
+        kind: "table",
+        namespace: "public",
+        name: "two",
+        columnIds: [],
+      },
+    ],
+    [
+      "10",
+      {
+        id: "10",
+        kind: "table",
+        namespace: "public",
+        name: "ten",
+        columnIds: [],
+      },
+    ],
+  ]);
+
+  const parsed = parseProjectDocument(input);
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok) {
+    const bytes = serializeProjectDocument(parsed.value);
+    expect(
+      bytes
+        .split("\n")
+        .filter((line) => /^\s+"(?:10|2)": \{$/.test(line)),
+    ).toEqual(['          "10": {', '          "2": {']);
+    expect(parseProjectDocument(bytes)).toEqual(parsed);
+  }
+});
+
+test.each([
+  {
+    location: "project ID",
+    path: ["id"],
+    mutate(input: any) {
+      input.id = " \t";
+    },
+  },
+  {
+    location: "revision ID",
+    path: ["revisions", "root", "id"],
+    mutate(input: any) {
+      input.revisions.root.id = " \t";
+    },
+  },
+  {
+    location: "branch ID",
+    path: ["branches", "main", "id"],
+    mutate(input: any) {
+      input.branches.main.id = " \t";
+    },
+  },
+  {
+    location: "proposal ID",
+    path: ["proposals", "proposal_one", "id"],
+    mutate(input: any) {
+      input.proposals.proposal_one.id = " \t";
+    },
+  },
+  {
+    location: "Database Object ID",
+    path: [
+      "revisions",
+      "root",
+      "snapshot",
+      "objects",
+      "table_customers",
+      "id",
+    ],
+    mutate(input: any) {
+      input.revisions.root.snapshot.objects.table_customers = {
+        id: " \t",
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [],
+      };
+    },
+  },
+])("rejects a blank branded $location", ({ path, mutate }) => {
+  const input = validProjectInput() as any;
+  mutate(input);
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      { kind: "invalid-project-document", path, reason: "must not be blank" },
+    ],
+  });
+});
+
+test("rejects a non-string branded ID", () => {
+  const input = validProjectInput() as any;
+  input.id = 42;
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path: ["id"],
+        reason: "Invalid input: expected string, received number",
+      },
+    ],
+  });
+});
+
+test("rejects a blank project name", () => {
+  const input = validProjectInput() as any;
+  input.name = " \n";
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path: ["name"],
+        reason: "must not be blank",
+      },
+    ],
+  });
+});
+
+test.each([
+  {
+    field: "createdAt",
+    path: ["createdAt"],
+    mutate(input: any) {
+      input.createdAt = "2026-02-30T00:00:00.000Z";
+    },
+  },
+  {
+    field: "updatedAt",
+    path: ["updatedAt"],
+    mutate(input: any) {
+      input.updatedAt = "not-an-instant";
+    },
+  },
+  {
+    field: "revision createdAt",
+    path: ["revisions", "root", "createdAt"],
+    mutate(input: any) {
+      input.revisions.root.createdAt = "2026-08-25";
+    },
+  },
+])("rejects an invalid $field timestamp", ({ path, mutate }) => {
+  const input = validProjectInput() as any;
+  mutate(input);
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path,
+        reason: "Invalid ISO datetime",
+      },
+    ],
+  });
+});
+
+test("rejects an ordinary unknown field nested in a typed object", () => {
+  const input = validProjectInput() as any;
+  input.revisions.root.evidence.unversionedPayload = true;
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path: ["revisions", "root", "evidence"],
+        reason: 'Unrecognized key: "unversionedPayload"',
       },
     ],
   });
