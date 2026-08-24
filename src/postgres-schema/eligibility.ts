@@ -456,8 +456,22 @@ function normalizeCreateTable(
         const constraint = wrapped(constraintNode, "Constraint");
         const constraintType = string(constraint?.contype);
         if (constraintType === "CONSTR_NOTNULL") {
+          if (string(constraint?.conname) !== "") {
+            unsupported(
+              problems,
+              `${elementPath}.ColumnDef.constraints[${constraintIndex}].Constraint.conname`,
+              "named nullability constraint",
+            );
+          }
           nullable = false;
         } else if (constraintType === "CONSTR_NULL") {
+          if (string(constraint?.conname) !== "") {
+            unsupported(
+              problems,
+              `${elementPath}.ColumnDef.constraints[${constraintIndex}].Constraint.conname`,
+              "named nullability constraint",
+            );
+          }
           nullable = true;
         } else {
           const constraintPath = `${elementPath}.ColumnDef.constraints[${constraintIndex}].Constraint`;
@@ -668,6 +682,52 @@ function normalizeCreateIndex(
   };
 }
 
+function schemaNameKey(namespace: string, name: string): string {
+  return JSON.stringify([namespace, name]);
+}
+
+function assignUnnamedIndexNames(
+  statements: readonly (NormalizedTable | NormalizedIndex)[],
+): readonly (NormalizedTable | NormalizedIndex)[] {
+  const occupiedNames = new Set<string>();
+
+  for (const statement of statements) {
+    if (statement.kind === "index") {
+      if (statement.name !== "") {
+        occupiedNames.add(schemaNameKey(statement.namespace, statement.name));
+      }
+      continue;
+    }
+
+    occupiedNames.add(schemaNameKey(statement.namespace, statement.name));
+    for (const constraint of statement.constraints) {
+      if (
+        constraint.kind === "primary-key" ||
+        constraint.kind === "unique-constraint"
+      ) {
+        occupiedNames.add(
+          schemaNameKey(statement.namespace, constraint.name),
+        );
+      }
+    }
+  }
+
+  return statements.map((statement) => {
+    if (statement.kind !== "index" || statement.name !== "") {
+      return statement;
+    }
+
+    const baseName = `${statement.tableName}_${statement.columnNames.join("_")}_idx`;
+    let name = baseName;
+    let suffix = 2;
+    while (occupiedNames.has(schemaNameKey(statement.namespace, name))) {
+      name = `${baseName}_${suffix++}`;
+    }
+    occupiedNames.add(schemaNameKey(statement.namespace, name));
+    return { ...statement, name };
+  });
+}
+
 export function evaluatePostgresEligibility(
   document: ParsedPostgresDocument,
 ):
@@ -706,5 +766,8 @@ export function evaluatePostgresEligibility(
 
   return problems.length > 0
     ? { ok: false, problems }
-    : { ok: true, value: { statements } };
+    : {
+        ok: true,
+        value: { statements: assignUnnamedIndexNames(statements) },
+      };
 }

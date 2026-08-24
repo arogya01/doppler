@@ -483,3 +483,141 @@ test("collects every unsupported construct in stable AST traversal order", async
   });
   expect(second).toEqual(first);
 });
+
+test.each([
+  {
+    sql: "CREATE TABLE t (a integer CONSTRAINT nn NOT NULL);",
+    constraintName: "nn",
+  },
+  {
+    sql: "CREATE TABLE t (a integer CONSTRAINT nullable NULL);",
+    constraintName: "nullable",
+  },
+])(
+  "rejects named column nullability constraint $constraintName",
+  async ({ sql }) => {
+    let calls = 0;
+    const result = await postgresSchema.importSql({
+      sql,
+      nextId: () => objectId(`object-${++calls}`),
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "unsupported-construct",
+          path: "stmts[0].stmt.CreateStmt.tableElts[0].ColumnDef.constraints[0].Constraint.conname",
+          construct: "named nullability constraint",
+        },
+      ],
+    });
+    expect(calls).toBe(0);
+  },
+);
+
+test("resolves an omitted foreign-key target column list from a forward primary key", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE child (parent_id integer REFERENCES parent);
+      CREATE TABLE parent (id integer PRIMARY KEY);
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.value.snapshot.objects[objectId("object-3")]).toMatchObject({
+    kind: "foreign-key",
+    referencedTableId: "object-4",
+    referencedColumnIds: ["object-5"],
+  });
+});
+
+test("reports an omitted foreign-key target when the table has no primary key", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE child (parent_id integer REFERENCES parent);
+      CREATE TABLE parent (id integer);
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-imported-schema",
+        problems: [
+          {
+            kind: "invalid-address",
+            objectId: "object-3",
+            reason: "empty-referenced-column-list",
+          },
+          {
+            kind: "invalid-address",
+            objectId: "object-3",
+            reason: "foreign-key-column-count-mismatch",
+          },
+        ],
+      },
+    ],
+  });
+});
+
+test("reports an omitted foreign-key target when the table has ambiguous primary keys", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE child (parent_id integer REFERENCES parent);
+      CREATE TABLE parent (
+        first_id integer,
+        second_id integer,
+        CONSTRAINT parent_first_pkey PRIMARY KEY (first_id),
+        CONSTRAINT parent_second_pkey PRIMARY KEY (second_id)
+      );
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.problems[0]?.kind).toBe("invalid-imported-schema");
+});
+
+test("derives deterministic names for colliding unnamed indexes", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE t (a integer);
+      CREATE INDEX ON t (a);
+      CREATE INDEX ON t (a);
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(
+    Object.values(result.value.snapshot.objects)
+      .filter((object) => object.kind === "index")
+      .map((index) => index.name),
+  ).toEqual(["t_a_idx", "t_a_idx_2"]);
+});
+
+test("reserves explicit index names before deriving unnamed index names", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE t (a integer);
+      CREATE INDEX ON t (a);
+      CREATE INDEX t_a_idx ON t (a);
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(
+    Object.values(result.value.snapshot.objects)
+      .filter((object) => object.kind === "index")
+      .map((index) => index.name),
+  ).toEqual(["t_a_idx_2", "t_a_idx"]);
+});

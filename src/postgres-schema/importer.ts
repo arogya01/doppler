@@ -47,6 +47,32 @@ function columnKey(namespace: string, table: string, column: string): string {
   return JSON.stringify([namespace, table, column]);
 }
 
+type NormalizedForeignKey = Extract<
+  NormalizedConstraint,
+  { readonly kind: "foreign-key" }
+>;
+
+function foreignKeyTableKey(constraint: NormalizedForeignKey): string {
+  return tableKey(
+    constraint.referencedNamespace,
+    constraint.referencedTableName,
+  );
+}
+
+function referencedColumnNames(
+  constraint: NormalizedForeignKey,
+  tableDefinitions: ReadonlyMap<string, NormalizedTable>,
+): readonly string[] {
+  if (constraint.referencedColumnNames.length > 0) {
+    return constraint.referencedColumnNames;
+  }
+
+  const primaryKeys = (
+    tableDefinitions.get(foreignKeyTableKey(constraint))?.constraints ?? []
+  ).filter((candidate) => candidate.kind === "primary-key");
+  return primaryKeys.length === 1 ? primaryKeys[0]!.columnNames : [];
+}
+
 function unresolvedId(
   kind: "table" | "column",
   key: string,
@@ -65,6 +91,7 @@ function assembleSnapshot(
 ): SchemaSnapshot {
   const objects: Record<ObjectId, DatabaseObject> = {};
   const tableIds = new Map<string, ObjectId>();
+  const tableDefinitions = new Map<string, NormalizedTable>();
   const columnIds = new Map<string, ObjectId>();
   const tableObjectIds = new Map<NormalizedTable, ObjectId>();
   const columnObjectIds = new Map<NormalizedColumn, ObjectId>();
@@ -86,6 +113,10 @@ function assembleSnapshot(
     const tableId = allocateId();
     tableObjectIds.set(statement, tableId);
     tableIds.set(tableKey(statement.namespace, statement.name), tableId);
+    tableDefinitions.set(
+      tableKey(statement.namespace, statement.name),
+      statement,
+    );
     for (const column of statement.columns) {
       const columnId = allocateId();
       columnObjectIds.set(column, columnId);
@@ -150,21 +181,16 @@ function assembleSnapshot(
                 ...common,
                 kind: "foreign-key",
                 referencedTableId:
-                  tableIds.get(
-                    tableKey(
-                      constraint.referencedNamespace,
-                      constraint.referencedTableName,
-                    ),
-                  ) ??
+                  tableIds.get(foreignKeyTableKey(constraint)) ??
                   unresolvedId(
                     "table",
-                    tableKey(
-                      constraint.referencedNamespace,
-                      constraint.referencedTableName,
-                    ),
+                    foreignKeyTableKey(constraint),
                     allocatedIds,
                   ),
-                referencedColumnIds: constraint.referencedColumnNames.map(
+                referencedColumnIds: referencedColumnNames(
+                  constraint,
+                  tableDefinitions,
+                ).map(
                   (name) =>
                     columnIds.get(
                       columnKey(
