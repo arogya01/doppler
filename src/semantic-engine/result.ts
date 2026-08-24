@@ -95,6 +95,28 @@ export interface InvalidDependencyDeclarationProblem {
   readonly reason: InvalidDependencyDeclarationReason;
 }
 
+export type SchemaShapeReason =
+  | "missing-field"
+  | "inherited-field"
+  | "wrong-type"
+  | "unsupported-version"
+  | "unsupported-value"
+  | "unknown-field"
+  | "sparse-array-element";
+
+export interface InvalidSchemaShapeProblem {
+  readonly kind: "invalid-schema-shape";
+  readonly path: readonly (string | number)[];
+  readonly reason: SchemaShapeReason;
+}
+
+export interface InvalidObjectShapeProblem {
+  readonly kind: "invalid-object-shape";
+  readonly objectId: ObjectId;
+  readonly path: readonly (string | number)[];
+  readonly reason: SchemaShapeReason;
+}
+
 export type SemanticProblem =
   | MissingObjectProblem
   | InvalidAddressProblem
@@ -105,7 +127,9 @@ export type SemanticProblem =
   | InvalidSchemaInvariantProblem
   | InvalidSchemaOperationProblem
   | DependencyCycleProblem
-  | InvalidDependencyDeclarationProblem;
+  | InvalidDependencyDeclarationProblem
+  | InvalidSchemaShapeProblem
+  | InvalidObjectShapeProblem;
 
 export type SemanticResult<T> =
   | { readonly ok: true; readonly value: T }

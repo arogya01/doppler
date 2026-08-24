@@ -16,7 +16,11 @@ import type {
   UniqueConstraintObject,
 } from "../semantic-engine/model";
 import type { SchemaOperation } from "../semantic-engine/operations";
-import type { SemanticProblem } from "../semantic-engine/result";
+import type {
+  SchemaShapeReason,
+  SemanticProblem,
+  SemanticResult,
+} from "../semantic-engine/result";
 
 export type ObjectKind = DatabaseObject["kind"];
 
@@ -32,6 +36,10 @@ export type HandlerOperationResult<ObjectType extends DatabaseObject> =
 
 export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
   readonly kind: ObjectType["kind"];
+  validateShape(
+    objectId: ObjectId,
+    value: unknown,
+  ): SemanticResult<ObjectType>;
   ownedIds(
     object: ObjectType,
     snapshot: SchemaSnapshot,
@@ -55,6 +63,151 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
     object: ObjectType | undefined,
     operation: SchemaOperation,
   ): HandlerOperationResult<ObjectType>;
+}
+
+interface ShapeIssue {
+  readonly path: readonly (string | number)[];
+  readonly reason: SchemaShapeReason;
+}
+
+type ShapeCheck = (value: unknown, field: string) => readonly ShapeIssue[];
+
+function shapeIssue(
+  path: readonly (string | number)[],
+  reason: SchemaShapeReason,
+): ShapeIssue {
+  return { path, reason };
+}
+
+const stringShape: ShapeCheck = (value, field) =>
+  typeof value === "string" ? [] : [shapeIssue([field], "wrong-type")];
+
+const objectIdShape: ShapeCheck = (value, field) =>
+  typeof value === "string" && value.trim().length > 0
+    ? []
+    : [shapeIssue([field], "wrong-type")];
+
+const booleanShape: ShapeCheck = (value, field) =>
+  typeof value === "boolean" ? [] : [shapeIssue([field], "wrong-type")];
+
+const positionShape: ShapeCheck = (value, field) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? []
+    : [shapeIssue([field], "wrong-type")];
+
+const supportedDataTypes: ReadonlySet<unknown> = new Set([
+  "integer",
+  "bigint",
+  "text",
+  "boolean",
+  "uuid",
+  "date",
+  "timestamp",
+  "timestamptz",
+]);
+
+const dataTypeShape: ShapeCheck = (value, field) =>
+  typeof value !== "string"
+    ? [shapeIssue([field], "wrong-type")]
+    : supportedDataTypes.has(value)
+      ? []
+      : [shapeIssue([field], "unsupported-value")];
+
+const objectIdArrayShape: ShapeCheck = (value, field) => {
+  if (!Array.isArray(value)) return [shapeIssue([field], "wrong-type")];
+
+  const issues: ShapeIssue[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) {
+      issues.push(shapeIssue([field, index], "sparse-array-element"));
+    } else if (
+      typeof value[index] !== "string" ||
+      value[index].trim().length === 0
+    ) {
+      issues.push(shapeIssue([field, index], "wrong-type"));
+    }
+  }
+  return issues;
+};
+
+function validatePersistedShape<ObjectType extends DatabaseObject>(
+  objectId: ObjectId,
+  value: unknown,
+  expectedKind: ObjectType["kind"],
+  kindFields: Readonly<Record<string, ShapeCheck>>,
+): SemanticResult<ObjectType> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-object-shape",
+          objectId,
+          path: [],
+          reason: "wrong-type",
+        },
+      ],
+    };
+  }
+
+  const record = value as Readonly<Record<string, unknown>>;
+  const fields: readonly (readonly [string, ShapeCheck])[] = [
+    ["id", objectIdShape],
+    [
+      "kind",
+      (fieldValue, field) =>
+        fieldValue === expectedKind
+          ? []
+          : [shapeIssue([field], "unsupported-value")],
+    ],
+    ["namespace", stringShape],
+    ["name", stringShape],
+    ...Object.entries(kindFields),
+  ];
+  const problems: SemanticProblem[] = [];
+  const allowedFields = new Set(fields.map(([field]) => field));
+
+  for (const [field, check] of fields) {
+    if (!Object.prototype.hasOwnProperty.call(record, field)) {
+      problems.push({
+        kind: "invalid-object-shape",
+        objectId,
+        path: [field],
+        reason: field in record ? "inherited-field" : "missing-field",
+      });
+      continue;
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(record, field);
+    const fieldValue =
+      descriptor && "value" in descriptor ? descriptor.value : undefined;
+    for (const issue of check(fieldValue, field)) {
+      problems.push({
+        kind: "invalid-object-shape",
+        objectId,
+        ...issue,
+      });
+    }
+  }
+
+  const unknownFields = [
+    ...Object.getOwnPropertyNames(record),
+    ...Object.getOwnPropertySymbols(record).map(String),
+  ]
+    .filter((field) => !allowedFields.has(field))
+    .sort();
+  for (const field of unknownFields) {
+    problems.push({
+      kind: "invalid-object-shape",
+      objectId,
+      path: [field],
+      reason: "unknown-field",
+    });
+  }
+
+  return problems.length > 0
+    ? { ok: false, problems }
+    : { ok: true, value: value as ObjectType };
 }
 
 function invalidAddress(
@@ -259,6 +412,10 @@ function commonExistingOperation<ObjectType extends DatabaseObject>(
 
 export const tableHandler: ObjectKindHandler<TableObject> = {
   kind: "table",
+  validateShape: (objectId, value) =>
+    validatePersistedShape<TableObject>(objectId, value, "table", {
+      columnIds: objectIdArrayShape,
+    }),
   ownedIds: (object, snapshot) => directOwnedIds(object.id, snapshot),
   referencedIds: () => [],
   compareProperties: (base, target) => [
@@ -288,6 +445,13 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
 
 export const columnHandler: ObjectKindHandler<ColumnObject> = {
   kind: "column",
+  validateShape: (objectId, value) =>
+    validatePersistedShape<ColumnObject>(objectId, value, "column", {
+      parentId: objectIdShape,
+      dataType: dataTypeShape,
+      nullable: booleanShape,
+      position: positionShape,
+    }),
   ownedIds: () => [],
   referencedIds: () => [],
   compareProperties: (base, target) => [
@@ -341,6 +505,16 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
 
 export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
   kind: "primary-key",
+  validateShape: (objectId, value) =>
+    validatePersistedShape<PrimaryKeyObject>(
+      objectId,
+      value,
+      "primary-key",
+      {
+        parentId: objectIdShape,
+        columnIds: objectIdArrayShape,
+      },
+    ),
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
   compareProperties: (base, target) => [
@@ -366,6 +540,16 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
 export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> =
   {
     kind: "unique-constraint",
+    validateShape: (objectId, value) =>
+      validatePersistedShape<UniqueConstraintObject>(
+        objectId,
+        value,
+        "unique-constraint",
+        {
+          parentId: objectIdShape,
+          columnIds: objectIdArrayShape,
+        },
+      ),
     ownedIds: () => [],
     referencedIds: (object) => object.columnIds,
     compareProperties: (base, target) => [
@@ -390,6 +574,18 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
 
 export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
   kind: "foreign-key",
+  validateShape: (objectId, value) =>
+    validatePersistedShape<ForeignKeyObject>(
+      objectId,
+      value,
+      "foreign-key",
+      {
+        parentId: objectIdShape,
+        columnIds: objectIdArrayShape,
+        referencedTableId: objectIdShape,
+        referencedColumnIds: objectIdArrayShape,
+      },
+    ),
   ownedIds: () => [],
   referencedIds: (object) => [
     ...object.columnIds,
@@ -481,6 +677,12 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
 
 export const indexHandler: ObjectKindHandler<IndexObject> = {
   kind: "index",
+  validateShape: (objectId, value) =>
+    validatePersistedShape<IndexObject>(objectId, value, "index", {
+      parentId: objectIdShape,
+      columnIds: objectIdArrayShape,
+      unique: booleanShape,
+    }),
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
   compareProperties: (base, target) => [

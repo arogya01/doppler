@@ -7,7 +7,6 @@ import type { ObjectId } from "./ids";
 import {
   objectAddress,
   type SchemaSnapshot,
-  type ValidatedSchemaSnapshot,
 } from "./model";
 import type { SemanticResult } from "./result";
 import { validateSchemaSnapshotWithRegistry } from "./validate";
@@ -42,13 +41,15 @@ function compareAddresses(
   return left.length - right.length;
 }
 
-function objectComparator(snapshot: ValidatedSchemaSnapshot) {
+function objectComparator(
+  addressKeys: ReadonlyMap<ObjectId, readonly string[]>,
+) {
   return (left: ObjectId, right: ObjectId): number => {
-    const leftAddress = objectAddress(snapshot, left);
-    const rightAddress = objectAddress(snapshot, right);
-    if (!leftAddress.ok || !rightAddress.ok) return compareCodeUnits(left, right);
+    const leftAddress = addressKeys.get(left);
+    const rightAddress = addressKeys.get(right);
+    if (!leftAddress || !rightAddress) return compareCodeUnits(left, right);
     return (
-      compareAddresses(leftAddress.value, rightAddress.value) ||
+      compareAddresses(leftAddress, rightAddress) ||
       compareCodeUnits(left, right)
     );
   };
@@ -59,23 +60,87 @@ function shortestPath(
   fromId: ObjectId,
   toId: ObjectId,
 ): readonly ObjectId[] | undefined {
-  const pending: ObjectId[][] = [[fromId]];
-  const visited = new Set<ObjectId>([fromId]);
+  if (!edges.has(fromId) || !edges.has(toId)) return undefined;
+  if (fromId === toId) return [fromId];
 
-  while (pending.length > 0) {
-    const path = pending.shift()!;
-    const currentId = path.at(-1)!;
+  const pending: ObjectId[] = [fromId];
+  const predecessor = new Map<ObjectId, ObjectId | undefined>([
+    [fromId, undefined],
+  ]);
 
-    if (currentId === toId) return path;
+  for (let cursor = 0; cursor < pending.length; cursor += 1) {
+    const currentId = pending[cursor]!;
 
     for (const nextId of edges.get(currentId) ?? []) {
-      if (visited.has(nextId)) continue;
-      visited.add(nextId);
-      pending.push([...path, nextId]);
+      if (predecessor.has(nextId)) continue;
+      predecessor.set(nextId, currentId);
+
+      if (nextId === toId) {
+        const reversedPath: ObjectId[] = [toId];
+        let predecessorId: ObjectId | undefined = currentId;
+        while (predecessorId !== undefined) {
+          reversedPath.push(predecessorId);
+          predecessorId = predecessor.get(predecessorId);
+        }
+        return reversedPath.reverse();
+      }
+
+      pending.push(nextId);
     }
   }
 
   return undefined;
+}
+
+class ObjectIdMinHeap {
+  readonly #values: ObjectId[] = [];
+
+  constructor(
+    private readonly compare: (left: ObjectId, right: ObjectId) => number,
+  ) {}
+
+  get size(): number {
+    return this.#values.length;
+  }
+
+  push(value: ObjectId): void {
+    let index = this.#values.push(value) - 1;
+    while (index > 0) {
+      const parentIndex = Math.floor((index - 1) / 2);
+      if (this.compare(this.#values[parentIndex]!, value) <= 0) break;
+      this.#values[index] = this.#values[parentIndex]!;
+      index = parentIndex;
+    }
+    this.#values[index] = value;
+  }
+
+  pop(): ObjectId | undefined {
+    const first = this.#values[0];
+    const last = this.#values.pop();
+    if (first === undefined || last === undefined || this.#values.length === 0) {
+      return first;
+    }
+
+    let index = 0;
+    while (true) {
+      const leftIndex = index * 2 + 1;
+      if (leftIndex >= this.#values.length) break;
+      const rightIndex = leftIndex + 1;
+      const smallerChildIndex =
+        rightIndex < this.#values.length &&
+        this.compare(
+          this.#values[rightIndex]!,
+          this.#values[leftIndex]!,
+        ) < 0
+          ? rightIndex
+          : leftIndex;
+      if (this.compare(last, this.#values[smallerChildIndex]!) <= 0) break;
+      this.#values[index] = this.#values[smallerChildIndex]!;
+      index = smallerChildIndex;
+    }
+    this.#values[index] = last;
+    return first;
+  }
 }
 
 function dependencyCycleIds(
@@ -161,7 +226,15 @@ export function buildDependencyGraph(
   const referenceEdges = new Map<ObjectId, readonly ObjectId[]>();
   const ownershipEdges = new Map<ObjectId, readonly ObjectId[]>();
   const creationDependencies = new Map<ObjectId, readonly ObjectId[]>();
-  const compareObjects = objectComparator(validated.value);
+  const addressKeys = new Map<ObjectId, readonly string[]>();
+
+  for (const objectId of Object.keys(snapshot.objects) as ObjectId[]) {
+    const address = objectAddress(validated.value, objectId);
+    if (!address.ok) return address;
+    addressKeys.set(objectId, Object.freeze([...address.value]));
+  }
+
+  const compareObjects = objectComparator(addressKeys);
 
   for (const objectId of (Object.keys(snapshot.objects) as ObjectId[]).sort(
     compareObjects,
@@ -174,22 +247,22 @@ export function buildDependencyGraph(
     const owned = [...new Set(handler.ownedIds(object, snapshot))].sort(
       compareObjects,
     );
-    referenceEdges.set(objectId, references);
-    ownershipEdges.set(objectId, owned);
+    referenceEdges.set(objectId, Object.freeze([...references]));
+    ownershipEdges.set(objectId, Object.freeze([...owned]));
 
-    creationDependencies.set(objectId, references);
+    creationDependencies.set(objectId, Object.freeze([...references]));
   }
 
   for (const [ownerId, ownedIds] of ownershipEdges) {
     for (const ownedId of ownedIds) {
       creationDependencies.set(
         ownedId,
-        [
+        Object.freeze([
           ...new Set([
             ...(creationDependencies.get(ownedId) ?? []),
             ownerId,
           ]),
-        ].sort(compareObjects),
+        ].sort(compareObjects)),
       );
     }
   }
@@ -210,19 +283,19 @@ export function buildDependencyGraph(
       }
     }
 
-    const ready = orderedIds.filter(
-      (objectId) => remainingDependencies.get(objectId)!.size === 0,
-    );
+    const ready = new ObjectIdMinHeap(compareObjects);
+    for (const objectId of orderedIds) {
+      if (remainingDependencies.get(objectId)!.size === 0) {
+        ready.push(objectId);
+      }
+    }
     const result: ObjectId[] = [];
 
-    while (ready.length > 0) {
-      ready.sort(compareObjects);
-      const objectId = ready.shift()!;
+    while (ready.size > 0) {
+      const objectId = ready.pop()!;
       result.push(objectId);
 
-      for (const dependentId of [...(dependents.get(objectId) ?? [])].sort(
-        compareObjects,
-      )) {
+      for (const dependentId of dependents.get(objectId) ?? []) {
         const dependencies = remainingDependencies.get(dependentId)!;
         dependencies.delete(objectId);
         if (dependencies.size === 0) ready.push(dependentId);
@@ -253,12 +326,14 @@ export function buildDependencyGraph(
     ok: true,
     value: {
       ownedClosure: (ownerId) => {
+        if (!ownershipEdges.has(ownerId)) return [];
+
         const result: ObjectId[] = [];
         const pending = [ownerId];
         const visited = new Set<ObjectId>();
 
-        while (pending.length > 0) {
-          const objectId = pending.shift()!;
+        for (let cursor = 0; cursor < pending.length; cursor += 1) {
+          const objectId = pending[cursor]!;
           if (visited.has(objectId)) continue;
           visited.add(objectId);
           result.push(objectId);

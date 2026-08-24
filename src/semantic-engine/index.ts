@@ -36,15 +36,18 @@ export {
   type InvalidAddressProblem,
   type InvalidDependencyDeclarationProblem,
   type InvalidDependencyDeclarationReason,
+  type InvalidObjectShapeProblem,
   type InvalidReferenceProblem,
   type InvalidSchemaOperationProblem,
   type InvalidSchemaOperationReason,
+  type InvalidSchemaShapeProblem,
   type InvalidSchemaInvariantProblem,
   type InvalidSchemaInvariantRule,
   type MissingObjectProblem,
   type ObjectIdentityKindMismatchProblem,
   type SemanticProblem,
   type SemanticResult,
+  type SchemaShapeReason,
   type UnsupportedObjectKindProblem,
 } from "./result";
 export {

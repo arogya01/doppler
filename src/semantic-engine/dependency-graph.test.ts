@@ -6,6 +6,7 @@ import {
 import {
   buildDependencyGraph,
   objectId,
+  type DatabaseObject,
   type ObjectId,
   type SchemaSnapshot,
 } from "./index";
@@ -619,3 +620,143 @@ test("reports a 5,000-object reference cycle without overflowing the stack", () 
 
   expect(result.value.removalOrder()).toEqual(creation);
 });
+
+test("returns safe empty results for missing graph endpoints", () => {
+  const table = objectId("table_users");
+  const missing = objectId("object_missing");
+  const result = buildDependencyGraph(graphFixture());
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+
+  expect(result.value.shortestReferencePath(missing, missing)).toBeUndefined();
+  expect(result.value.shortestDependencyPath(missing, missing)).toBeUndefined();
+  expect(result.value.shortestReferencePath(table, table)).toEqual([table]);
+  expect(result.value.shortestDependencyPath(table, table)).toEqual([table]);
+  expect(result.value.ownedClosure(missing)).toEqual([]);
+});
+
+test("detaches graph behavior from later caller snapshot mutations", () => {
+  const first = objectId("table_z_first");
+  const second = objectId("table_a_second");
+  const snapshot = tableOnlySnapshot([
+    [first, "alpha"],
+    [second, "zeta"],
+  ]);
+  const result = buildDependencyGraph(snapshot);
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const creation = result.value.creationOrder();
+  const removal = result.value.removalOrder();
+
+  const mutableObjects = snapshot.objects as Record<ObjectId, DatabaseObject>;
+  const mutableFirst = mutableObjects[first] as unknown as { name: string };
+  const mutableSecond = mutableObjects[second] as unknown as { name: string };
+  mutableFirst.name = "zulu";
+  mutableSecond.name = "aardvark";
+  delete mutableObjects[first];
+
+  expect(result.value.creationOrder()).toEqual(creation);
+  expect(result.value.removalOrder()).toEqual(removal);
+});
+
+test("detaches captured paths and ownership from caller-owned arrays", () => {
+  const snapshot = structuredClone(graphFixture()) as SchemaSnapshot;
+  const table = objectId("table_users");
+  const column = objectId("column_email");
+  const index = objectId("index_email");
+  const result = buildDependencyGraph(snapshot);
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const mutableTable = snapshot.objects[table] as unknown as {
+    columnIds: ObjectId[];
+  };
+  const mutableIndex = snapshot.objects[index] as unknown as {
+    columnIds: ObjectId[];
+  };
+  mutableTable.columnIds.length = 0;
+  mutableIndex.columnIds[0] = objectId("column_replaced");
+
+  expect(result.value.ownedClosure(table)).toEqual([table, column, index]);
+  expect(result.value.shortestReferencePath(index, column)).toEqual([
+    index,
+    column,
+  ]);
+  expect(result.value.shortestDependencyPath(index, table)).toEqual([
+    index,
+    table,
+  ]);
+});
+
+test(
+  "finds and orders a large acyclic dependency chain",
+  () => {
+    const size = 8_000;
+    const ids = Array.from({ length: size }, (_, index) =>
+      objectId(`table_chain_${index.toString().padStart(4, "0")}`),
+    );
+    const snapshot = tableOnlySnapshot(
+      ids.map((id, index) => [
+        id,
+        `chain_${index.toString().padStart(4, "0")}`,
+      ]),
+    );
+    const previousById = new Map(
+      ids.slice(1).map((id, index) => [id, ids[index]!] as const),
+    );
+    const registry = {
+      ...objectKindRegistry,
+      table: {
+        ...objectKindRegistry.table,
+        ownedIds: () => [],
+        referencedIds: (table) => {
+          const previous = previousById.get(table.id);
+          return previous ? [previous] : [];
+        },
+      },
+    } satisfies ObjectKindRegistry;
+    const result = buildDependencyGraph(snapshot, registry);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.shortestDependencyPath(ids.at(-1)!, ids[0]!)).toEqual(
+      [...ids].reverse(),
+    );
+    expect(result.value.creationOrder()).toEqual({ ok: true, value: ids });
+    expect(result.value.removalOrder()).toEqual({
+      ok: true,
+      value: [...ids].reverse(),
+    });
+  },
+  20_000,
+);
+
+test(
+  "orders a large independent set by canonical address",
+  () => {
+    const size = 5_000;
+    const entries = Array.from({ length: size }, (_, index) => {
+      const reverseIndex = size - index - 1;
+      return [
+        objectId(`table_${index.toString().padStart(4, "0")}`),
+        `name_${reverseIndex.toString().padStart(4, "0")}`,
+      ] as const;
+    });
+    const snapshot = tableOnlySnapshot(entries);
+    const registry = {
+      ...objectKindRegistry,
+      table: { ...objectKindRegistry.table, ownedIds: () => [] },
+    } satisfies ObjectKindRegistry;
+    const result = buildDependencyGraph(snapshot, registry);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.creationOrder()).toEqual({
+      ok: true,
+      value: entries.map(([id]) => id).reverse(),
+    });
+  },
+  20_000,
+);

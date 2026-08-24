@@ -6,12 +6,162 @@ import {
 import type { ObjectId } from "./ids";
 import {
   inspectSchemaSnapshotStructure,
+  isSupportedObjectKind,
   objectOwnerId,
   type DatabaseObject,
   type SchemaSnapshot,
   type ValidatedSchemaSnapshot,
 } from "./model";
 import type { SemanticProblem, SemanticResult } from "./result";
+
+type RawRecord = Readonly<Record<string, unknown>>;
+
+function isRecordLike(value: unknown): value is RawRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function ownDataValue(record: RawRecord, field: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(record, field);
+  return descriptor && "value" in descriptor ? descriptor.value : undefined;
+}
+
+function validateSnapshotEnvelope(
+  value: unknown,
+): SemanticResult<{ readonly objects: RawRecord }> {
+  if (!isRecordLike(value)) {
+    return {
+      ok: false,
+      problems: [
+        { kind: "invalid-schema-shape", path: [], reason: "wrong-type" },
+      ],
+    };
+  }
+
+  const problems: SemanticProblem[] = [];
+  for (const field of ["formatVersion", "objects"] as const) {
+    if (!Object.prototype.hasOwnProperty.call(value, field)) {
+      problems.push({
+        kind: "invalid-schema-shape",
+        path: [field],
+        reason: field in value ? "inherited-field" : "missing-field",
+      });
+    }
+  }
+
+  if (
+    Object.prototype.hasOwnProperty.call(value, "formatVersion") &&
+    ownDataValue(value, "formatVersion") !== 1
+  ) {
+    problems.push({
+      kind: "invalid-schema-shape",
+      path: ["formatVersion"],
+      reason: "unsupported-version",
+    });
+  }
+
+  const objects = ownDataValue(value, "objects");
+  if (
+    Object.prototype.hasOwnProperty.call(value, "objects") &&
+    !isRecordLike(objects)
+  ) {
+    problems.push({
+      kind: "invalid-schema-shape",
+      path: ["objects"],
+      reason: "wrong-type",
+    });
+  }
+
+  const envelopeFields = [
+    ...Object.getOwnPropertyNames(value),
+    ...Object.getOwnPropertySymbols(value).map(String),
+  ].sort();
+  for (const field of envelopeFields) {
+    if (field === "formatVersion" || field === "objects") continue;
+    problems.push({
+      kind: "invalid-schema-shape",
+      path: [field],
+      reason: "unknown-field",
+    });
+  }
+
+  return problems.length > 0
+    ? { ok: false, problems }
+    : { ok: true, value: { objects: objects as RawRecord } };
+}
+
+function shapeValidatedSnapshot(
+  snapshot: unknown,
+  registry: ObjectKindRegistry,
+): SemanticResult<{
+  readonly snapshot: SchemaSnapshot;
+  readonly problems: readonly SemanticProblem[];
+  readonly rejectedObjectIds: ReadonlySet<ObjectId>;
+}> {
+  const envelope = validateSnapshotEnvelope(snapshot);
+  if (!envelope.ok) return envelope;
+
+  const problems: SemanticProblem[] = [];
+  const objects: Record<ObjectId, DatabaseObject> = Object.create(null);
+  const rejectedObjectIds = new Set<ObjectId>();
+
+  for (const registryId of Object.keys(envelope.value.objects).sort()) {
+    const objectId = registryId as ObjectId;
+    const value = ownDataValue(envelope.value.objects, registryId);
+
+    // Keep rejected identities so supported children can still diagnose an
+    // invalid declared owner without exposing the rejected value downstream.
+    if (!isRecordLike(value)) {
+      problems.push({ kind: "unsupported-object-kind", objectId });
+      rejectedObjectIds.add(objectId);
+      continue;
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(value, "kind")) {
+      problems.push({
+        kind: "invalid-object-shape",
+        objectId,
+        path: ["kind"],
+        reason: "kind" in value ? "inherited-field" : "missing-field",
+      });
+      rejectedObjectIds.add(objectId);
+      continue;
+    }
+
+    const kind = ownDataValue(value, "kind");
+    if (typeof kind !== "string") {
+      problems.push({
+        kind: "invalid-object-shape",
+        objectId,
+        path: ["kind"],
+        reason: "wrong-type",
+      });
+      rejectedObjectIds.add(objectId);
+      continue;
+    }
+    if (!isSupportedObjectKind(kind)) {
+      problems.push({ kind: "unsupported-object-kind", objectId });
+      rejectedObjectIds.add(objectId);
+      continue;
+    }
+
+    const shaped = registry[kind].validateShape(objectId, value);
+    if (!shaped.ok) {
+      problems.push(...shaped.problems);
+      rejectedObjectIds.add(objectId);
+      continue;
+    }
+    objects[objectId] = shaped.value;
+  }
+
+  return {
+    ok: true,
+    value: {
+      snapshot: { formatVersion: 1, objects },
+      problems,
+      rejectedObjectIds,
+    },
+  };
+}
 
 function ownObject(
   snapshot: SchemaSnapshot,
@@ -42,8 +192,18 @@ export function validateSchemaSnapshotWithRegistry(
   snapshot: SchemaSnapshot,
   registry: ObjectKindRegistry,
 ): SemanticResult<ValidatedSchemaSnapshot> {
-  const structural = inspectSchemaSnapshotStructure(snapshot);
-  const problems: SemanticProblem[] = [...structural.problems];
+  const shaped = shapeValidatedSnapshot(snapshot, registry);
+  if (!shaped.ok) return shaped;
+
+  const safeSnapshot = shaped.value.snapshot;
+  const structural = inspectSchemaSnapshotStructure(
+    safeSnapshot,
+    shaped.value.rejectedObjectIds,
+  );
+  const problems: SemanticProblem[] = [
+    ...shaped.value.problems,
+    ...structural.problems,
+  ];
   const declaredOwnership = new Map<ObjectId, ReadonlySet<ObjectId>>();
 
   for (const [, object] of structural.entries) {
@@ -58,7 +218,10 @@ export function validateSchemaSnapshotWithRegistry(
 
   for (const [, object] of dependencyEntries) {
     const handler = handlerFor(registry, object);
-    const dependencyProblems = handler.validateDependencies(object, snapshot);
+    const dependencyProblems = handler.validateDependencies(
+      object,
+      safeSnapshot,
+    );
     problems.push(...dependencyProblems);
 
     const declaredReferences = new Set(handler.referencedIds(object));
@@ -84,7 +247,7 @@ export function validateSchemaSnapshotWithRegistry(
           problem.objectId === object.id &&
           problem.referencedId === referencedId,
       );
-      if (!ownObject(snapshot, referencedId) && !alreadyReported) {
+      if (!ownObject(safeSnapshot, referencedId) && !alreadyReported) {
         problems.push({
           kind: "invalid-reference",
           objectId: object.id,
@@ -93,7 +256,7 @@ export function validateSchemaSnapshotWithRegistry(
       }
     }
 
-    const ownedIds = handler.ownedIds(object, snapshot);
+    const ownedIds = handler.ownedIds(object, safeSnapshot);
     const declaredOwnedIds = new Set(ownedIds);
     declaredOwnership.set(object.id, declaredOwnedIds);
     if (declaredOwnedIds.size !== ownedIds.length) {
@@ -110,7 +273,7 @@ export function validateSchemaSnapshotWithRegistry(
     }
 
     for (const ownedId of declaredOwnedIds) {
-      const ownedObject = ownObject(snapshot, ownedId);
+      const ownedObject = ownObject(safeSnapshot, ownedId);
       problems.push(
         ...(!ownedObject
           ? [
@@ -140,7 +303,7 @@ export function validateSchemaSnapshotWithRegistry(
   for (const [, object] of structural.entries) {
     const ownerId = objectOwnerId(object);
     if (ownerId === undefined) continue;
-    const owner = ownObject(snapshot, ownerId);
+    const owner = ownObject(safeSnapshot, ownerId);
     if (!owner || objectOwnerId(owner) !== undefined) continue;
 
     const declaredOwnedIds = declaredOwnership.get(owner.id);

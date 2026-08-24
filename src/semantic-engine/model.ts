@@ -233,6 +233,7 @@ export interface StructuralValidation {
 
 export function inspectSchemaSnapshotStructure(
   snapshot: SchemaSnapshot,
+  rejectedOwnerIds: ReadonlySet<ObjectId> = new Set(),
 ): StructuralValidation {
   const rawEntries = Object.keys(snapshot.objects)
     .sort()
@@ -266,7 +267,11 @@ export function inspectSchemaSnapshotStructure(
 
     const owner = ownObject(snapshot, ownerId);
 
-    if (!owner) {
+    if (!owner && rejectedOwnerIds.has(ownerId)) {
+      problems.push(
+        invalidAddressProblem(object.id, "direct-owner-not-table"),
+      );
+    } else if (!owner) {
       problems.push(missingObjectProblem(ownerId));
     } else if (!isSupportedObjectRecord(owner)) {
       problems.push(
