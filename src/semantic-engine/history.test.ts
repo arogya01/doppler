@@ -93,34 +93,102 @@ function revisions(
   >;
 }
 
+function operationRevision(
+  idValue: string,
+  parentId: RevisionId,
+  nextSnapshot: ValidatedSchemaSnapshot,
+): SchemaRevision {
+  return {
+    id: revisionId(idValue),
+    parentIds: [parentId],
+    snapshot: nextSnapshot,
+    evidence: {
+      kind: "operation",
+      operation: { kind: "remove-object", objectId: objectId(`object_${idValue}`) },
+    },
+    createdAt: "2026-08-25T00:00:01.000Z",
+  };
+}
+
+function mergeRevision(
+  idValue: string,
+  leftRevisionId: RevisionId,
+  rightRevisionId: RevisionId,
+  baseRevisionId: RevisionId,
+): SchemaRevision {
+  return {
+    id: revisionId(idValue),
+    parentIds: [leftRevisionId, rightRevisionId],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId(`proposal_${idValue}`),
+      baseRevisionId,
+      leftRevisionId,
+      rightRevisionId,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  };
+}
+
+function linearHistory(length: number): {
+  readonly revisions: Readonly<Record<RevisionId, SchemaRevision>>;
+  readonly ids: readonly RevisionId[];
+} {
+  const registry = Object.create(null) as Record<RevisionId, SchemaRevision>;
+  const ids: RevisionId[] = [];
+  const changedSnapshot = snapshotWithTable("chain_table");
+
+  for (let index = 0; index < length; index += 1) {
+    const id = revisionId(`revision_${index.toString().padStart(5, "0")}`);
+    ids.push(id);
+    registry[id] =
+      index === 0
+        ? {
+            id,
+            parentIds: [],
+            snapshot,
+            evidence: { kind: "import" },
+            createdAt: "2026-08-25T00:00:00.000Z",
+          }
+        : operationRevision(
+            id,
+            ids[index - 1]!,
+            index % 2 === 0 ? snapshot : changedSnapshot,
+          );
+  }
+
+  return { revisions: registry, ids };
+}
+
 test("finds the unique nearest shared ancestor", () => {
   const root = revision("root", []);
-  const left = revision("left", ["root", "left_seed"]);
-  const leftSeed = revision("left_seed", []);
-  const right = revision("right", ["root", "right_seed"]);
-  const rightSeed = revision("right_seed", []);
+  const left = operationRevision("left", root.id, snapshotWithTable("left_table"));
+  const right = operationRevision("right", root.id, snapshotWithTable("right_table"));
 
   expect(
-    findMergeBase(
-      revisions(root, leftSeed, rightSeed, left, right),
-      left.id,
-      right.id,
-    ),
+    findMergeBase(revisions(root, left, right), left.id, right.id),
   ).toEqual({ ok: true, value: root.id });
 });
 
 test("refuses criss-cross history with two nearest shared ancestors", () => {
   const root = revision("root", []);
-  const ancestorA = revision("ancestor_a", ["root", "seed_a"]);
-  const seedA = revision("seed_a", []);
-  const ancestorB = revision("ancestor_b", ["root", "seed_b"]);
-  const seedB = revision("seed_b", []);
-  const left = revision("left", ["ancestor_b", "ancestor_a"]);
-  const right = revision("right", ["ancestor_a", "ancestor_b"]);
+  const ancestorA = operationRevision(
+    "ancestor_a",
+    root.id,
+    snapshotWithTable("table_a"),
+  );
+  const ancestorB = operationRevision(
+    "ancestor_b",
+    root.id,
+    snapshotWithTable("table_b"),
+  );
+  const left = mergeRevision("left", ancestorA.id, ancestorB.id, root.id);
+  const right = mergeRevision("right", ancestorB.id, ancestorA.id, root.id);
 
   expect(
     findMergeBase(
-      revisions(root, seedA, seedB, ancestorA, ancestorB, left, right),
+      revisions(root, ancestorA, ancestorB, left, right),
       left.id,
       right.id,
     ),
@@ -138,16 +206,24 @@ test("refuses criss-cross history with two nearest shared ancestors", () => {
 });
 
 test("refuses two maximal shared ancestors even when distance sums differ", () => {
-  const ancestorA = revision("ancestor_a", []);
-  const ancestorB = revision("ancestor_b", []);
-  const seed = revision("seed", []);
-  const bridgeFromB = revision("bridge_from_b", ["ancestor_b", "seed"]);
-  const left = revision("left", ["ancestor_a", "bridge_from_b"]);
-  const right = revision("right", ["ancestor_a", "ancestor_b"]);
+  const root = revision("root", []);
+  const ancestorA = operationRevision(
+    "ancestor_a",
+    root.id,
+    snapshotWithTable("table_a"),
+  );
+  const ancestorB = operationRevision(
+    "ancestor_b",
+    root.id,
+    snapshotWithTable("table_b"),
+  );
+  const bridgeFromB = operationRevision("bridge_from_b", ancestorB.id, snapshot);
+  const left = mergeRevision("left", ancestorA.id, bridgeFromB.id, root.id);
+  const right = mergeRevision("right", ancestorA.id, ancestorB.id, root.id);
 
   expect(
     findMergeBase(
-      revisions(ancestorA, ancestorB, seed, bridgeFromB, left, right),
+      revisions(root, ancestorA, ancestorB, bridgeFromB, left, right),
       left.id,
       right.id,
     ),
@@ -216,6 +292,13 @@ test("history validation rejects duplicate parent IDs", () => {
   const merge = {
     ...revision("merge", ["root", "seed"]),
     parentIds: [root.id, root.id],
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_merge"),
+      baseRevisionId: root.id,
+      leftRevisionId: root.id,
+      rightRevisionId: root.id,
+    },
   } as SchemaRevision;
 
   expect(validateHistory(revisions(root, merge), {})).toEqual({
@@ -300,6 +383,245 @@ test("history validation checks operation and merge evidence parent counts", () 
   });
 });
 
+test("merge evidence parent order must be exactly left then right", () => {
+  const root = revision("root", []);
+  const left = operationRevision("left", root.id, snapshotWithTable("left_table"));
+  const right = operationRevision("right", root.id, snapshotWithTable("right_table"));
+  const merge = {
+    id: revisionId("merge"),
+    parentIds: [right.id, left.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_merge"),
+      baseRevisionId: root.id,
+      leftRevisionId: left.id,
+      rightRevisionId: right.id,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  } as const satisfies SchemaRevision;
+
+  expect(validateHistory(revisions(root, left, right, merge), {})).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "merge-parent-order-mismatch",
+        revisionId: merge.id,
+        parentRevisionIds: [right.id, left.id],
+        leftRevisionId: left.id,
+        rightRevisionId: right.id,
+      },
+    ],
+  });
+});
+
+test("merge evidence rejects an unrelated pinned base", () => {
+  const root = revision("root", []);
+  const unrelated = revision("unrelated", []);
+  const left = operationRevision("left", root.id, snapshotWithTable("left_table"));
+  const right = operationRevision("right", root.id, snapshotWithTable("right_table"));
+  const merge = {
+    id: revisionId("merge"),
+    parentIds: [left.id, right.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_merge"),
+      baseRevisionId: unrelated.id,
+      leftRevisionId: left.id,
+      rightRevisionId: right.id,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  } as const satisfies SchemaRevision;
+
+  expect(
+    validateHistory(revisions(root, unrelated, left, right, merge), {}),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "merge-base-mismatch",
+        revisionId: merge.id,
+        baseRevisionId: unrelated.id,
+        actualBaseRevisionId: root.id,
+      },
+    ],
+  });
+});
+
+test("merge-base queries reject invalid merge provenance in referenced history", () => {
+  const root = revision("root", []);
+  const unrelated = revision("unrelated", []);
+  const left = operationRevision("left", root.id, snapshotWithTable("left_table"));
+  const right = operationRevision("right", root.id, snapshotWithTable("right_table"));
+  const merge = {
+    id: revisionId("merge"),
+    parentIds: [left.id, right.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_merge"),
+      baseRevisionId: unrelated.id,
+      leftRevisionId: left.id,
+      rightRevisionId: right.id,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  } as const satisfies SchemaRevision;
+
+  expect(
+    findMergeBase(
+      revisions(root, unrelated, left, right, merge),
+      merge.id,
+      left.id,
+    ),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "merge-base-mismatch",
+        revisionId: merge.id,
+        baseRevisionId: unrelated.id,
+        actualBaseRevisionId: root.id,
+      },
+    ],
+  });
+});
+
+test("merge evidence requires every pinned revision to exist", () => {
+  const root = revision("root", []);
+  const left = operationRevision("left", root.id, snapshotWithTable("left_table"));
+  const missing = revisionId("missing");
+  const merge = {
+    id: revisionId("merge"),
+    parentIds: [left.id, missing],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_merge"),
+      baseRevisionId: root.id,
+      leftRevisionId: left.id,
+      rightRevisionId: missing,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  } as const satisfies SchemaRevision;
+
+  expect(validateHistory(revisions(root, left, merge), {})).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "missing-parent-revision",
+        revisionId: merge.id,
+        parentRevisionId: missing,
+      },
+      {
+        kind: "missing-merge-evidence-revision",
+        revisionId: merge.id,
+        field: "rightRevisionId",
+        referencedRevisionId: missing,
+      },
+    ],
+  });
+});
+
+test("merge evidence preserves a structured no-base failure", () => {
+  const left = revision("left", []);
+  const right = revision("right", []);
+  const merge = {
+    id: revisionId("merge"),
+    parentIds: [left.id, right.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_merge"),
+      baseRevisionId: left.id,
+      leftRevisionId: left.id,
+      rightRevisionId: right.id,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  } as const satisfies SchemaRevision;
+
+  expect(validateHistory(revisions(left, right, merge), {})).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "no-merge-base",
+        leftRevisionId: left.id,
+        rightRevisionId: right.id,
+      },
+    ],
+  });
+});
+
+test("merge evidence preserves a structured ambiguous-base failure", () => {
+  const root = revision("root", []);
+  const ancestorA = operationRevision(
+    "ancestor_a",
+    root.id,
+    snapshotWithTable("table_a"),
+  );
+  const ancestorB = operationRevision(
+    "ancestor_b",
+    root.id,
+    snapshotWithTable("table_b"),
+  );
+  const left = {
+    id: revisionId("left_merge"),
+    parentIds: [ancestorA.id, ancestorB.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_left"),
+      baseRevisionId: root.id,
+      leftRevisionId: ancestorA.id,
+      rightRevisionId: ancestorB.id,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  } as const satisfies SchemaRevision;
+  const right = {
+    id: revisionId("right_merge"),
+    parentIds: [ancestorB.id, ancestorA.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_right"),
+      baseRevisionId: root.id,
+      leftRevisionId: ancestorB.id,
+      rightRevisionId: ancestorA.id,
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  } as const satisfies SchemaRevision;
+  const final = {
+    id: revisionId("final_merge"),
+    parentIds: [left.id, right.id],
+    snapshot,
+    evidence: {
+      kind: "merge",
+      proposalId: proposalId("proposal_final"),
+      baseRevisionId: root.id,
+      leftRevisionId: left.id,
+      rightRevisionId: right.id,
+    },
+    createdAt: "2026-08-25T00:00:03.000Z",
+  } as const satisfies SchemaRevision;
+
+  expect(
+    validateHistory(
+      revisions(root, ancestorA, ancestorB, left, right, final),
+      {},
+    ),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "ambiguous-merge-base",
+        leftRevisionId: left.id,
+        rightRevisionId: right.id,
+        candidateRevisionIds: [ancestorA.id, ancestorB.id],
+      },
+    ],
+  });
+});
+
 test("history validation rejects revision cycles deterministically", () => {
   const a = {
     id: revisionId("a"),
@@ -367,6 +689,28 @@ test("history validation rejects duplicate branch names deterministically", () =
   expect(validateHistory(revisions(root), { [alphaId]: alpha, [betaId]: beta })).toEqual(
     expected,
   );
+});
+
+test("history problems order Unicode identifiers by code units", () => {
+  const root = revision("root", []);
+  const asciiId = branchId("z");
+  const unicodeId = branchId("ä");
+
+  expect(
+    validateHistory(revisions(root), {
+      [unicodeId]: { id: unicodeId, name: "Main", headRevisionId: root.id },
+      [asciiId]: { id: asciiId, name: "Main", headRevisionId: root.id },
+    }),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "duplicate-branch-name",
+        name: "Main",
+        branchIds: [asciiId, unicodeId],
+      },
+    ],
+  });
 });
 
 test("history validation rejects a branch registry key mismatch", () => {
@@ -480,3 +824,34 @@ test("merge-base discovery refuses invalid history before traversal", () => {
     ],
   });
 });
+
+test(
+  "validates and queries a 20,000-revision chain without recursive overflow",
+  () => {
+    const history = linearHistory(20_000);
+    expect(validateHistory(history.revisions, {}).ok).toBe(true);
+    expect(
+      findMergeBase(
+        history.revisions,
+        history.ids[19_999]!,
+        history.ids[10_000]!,
+      ),
+    ).toEqual({ ok: true, value: history.ids[10_000] });
+  },
+  15_000,
+);
+
+test(
+  "finds the nearest ancestor when thousands of ancestors are common",
+  () => {
+    const history = linearHistory(5_000);
+    expect(
+      findMergeBase(
+        history.revisions,
+        history.ids[4_999]!,
+        history.ids[4_000]!,
+      ),
+    ).toEqual({ ok: true, value: history.ids[4_000] });
+  },
+  10_000,
+);

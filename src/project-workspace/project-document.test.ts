@@ -35,6 +35,75 @@ function validProjectInput(): unknown {
   };
 }
 
+function validFinalizedProjectInput(): any {
+  const input = validProjectInput() as any;
+  input.revisions.left = {
+    id: "left",
+    parentIds: ["root"],
+    snapshot: {
+      formatVersion: 1,
+      objects: {
+        left_table: {
+          id: "left_table",
+          kind: "table",
+          namespace: "public",
+          name: "left_table",
+          columnIds: [],
+        },
+      },
+    },
+    evidence: {
+      kind: "operation",
+      operation: { kind: "remove-object", objectId: "unused_left" },
+    },
+    createdAt: "2026-08-25T00:00:01.000Z",
+  };
+  input.revisions.right = {
+    id: "right",
+    parentIds: ["root"],
+    snapshot: {
+      formatVersion: 1,
+      objects: {
+        right_table: {
+          id: "right_table",
+          kind: "table",
+          namespace: "public",
+          name: "right_table",
+          columnIds: [],
+        },
+      },
+    },
+    evidence: {
+      kind: "operation",
+      operation: { kind: "remove-object", objectId: "unused_right" },
+    },
+    createdAt: "2026-08-25T00:00:01.000Z",
+  };
+  input.revisions.merge = {
+    id: "merge",
+    parentIds: ["left", "right"],
+    snapshot: { formatVersion: 1, objects: {} },
+    evidence: {
+      kind: "merge",
+      proposalId: "proposal_one",
+      baseRevisionId: "root",
+      leftRevisionId: "left",
+      rightRevisionId: "right",
+    },
+    createdAt: "2026-08-25T00:00:02.000Z",
+  };
+  input.branches.main.headRevisionId = "merge";
+  input.proposals.proposal_one = {
+    id: "proposal_one",
+    baseRevisionId: "root",
+    leftRevisionId: "left",
+    rightRevisionId: "right",
+    status: "finalized",
+    finalizedRevisionId: "merge",
+  };
+  return input;
+}
+
 function ownRecord<T>(
   entries: readonly (readonly [string, T])[],
 ): Record<string, T> {
@@ -394,6 +463,95 @@ test.each([
   });
 });
 
+test("round trips reciprocal finalized merge provenance", () => {
+  const parsed = parseProjectDocument(validFinalizedProjectInput());
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok) {
+    expect(parseProjectDocument(serializeProjectDocument(parsed.value))).toEqual(
+      parsed,
+    );
+  }
+});
+
+test("rejects merge evidence whose proposal is missing", () => {
+  const input = validFinalizedProjectInput();
+  delete input.proposals.proposal_one;
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "missing-merge-proposal",
+        revisionId: "merge",
+        proposalId: "proposal_one",
+      },
+    ],
+  });
+});
+
+test("rejects merge evidence whose proposal pins differ", () => {
+  const input = validFinalizedProjectInput();
+  input.proposals.proposal_one.rightRevisionId = "root";
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "merge-proposal-pins-mismatch",
+        revisionId: "merge",
+        proposalId: "proposal_one",
+        fields: ["rightRevisionId"],
+      },
+    ],
+  });
+});
+
+test("rejects a finalized proposal linked to a non-merge revision", () => {
+  const input = validFinalizedProjectInput();
+  input.proposals.proposal_one.finalizedRevisionId = "left";
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-finalized-revision",
+        proposalId: "proposal_one",
+        finalizedRevisionId: "left",
+        reason: "not-merge-revision",
+      },
+      {
+        kind: "merge-proposal-finalization-mismatch",
+        revisionId: "merge",
+        proposalId: "proposal_one",
+        status: "finalized",
+        finalizedRevisionId: "left",
+      },
+    ],
+  });
+});
+
+test("requires finalized proposal and merge revision linkage to be reciprocal", () => {
+  const input = validFinalizedProjectInput();
+  input.revisions.merge.evidence.proposalId = "missing_proposal";
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-finalized-revision",
+        proposalId: "proposal_one",
+        finalizedRevisionId: "merge",
+        reason: "proposal-link-mismatch",
+      },
+      {
+        kind: "missing-merge-proposal",
+        revisionId: "merge",
+        proposalId: "missing_proposal",
+      },
+    ],
+  });
+});
+
 test("serializes nested integer-like registry keys in lexicographic order", () => {
   const input = validProjectInput() as any;
   input.revisions.root.snapshot.objects = ownRecord([
@@ -574,6 +732,88 @@ test("rejects an ordinary unknown field nested in a typed object", () => {
         kind: "invalid-project-document",
         path: ["revisions", "root", "evidence"],
         reason: 'Unrecognized key: "unversionedPayload"',
+      },
+    ],
+  });
+});
+
+test("orders Unicode validation paths by locale-independent code units", () => {
+  const input = validProjectInput() as any;
+  input.branches = ownRecord([
+    ["ä", { id: " ", name: "Unicode", headRevisionId: "root" }],
+    ["z", { id: " ", name: "ASCII", headRevisionId: "root" }],
+  ]);
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path: ["branches", "z", "id"],
+        reason: "must not be blank",
+      },
+      {
+        kind: "invalid-project-document",
+        path: ["branches", "ä", "id"],
+        reason: "must not be blank",
+      },
+    ],
+  });
+});
+
+test.each([
+  {
+    location: "draft finalizedRevisionId",
+    path: ["proposals", "proposal_one", "finalizedRevisionId"],
+    mutate(input: any) {
+      input.proposals.proposal_one.finalizedRevisionId = undefined;
+    },
+  },
+  {
+    location: "optional operation property",
+    path: [
+      "revisions",
+      "root",
+      "evidence",
+      "operation",
+      "dataType",
+    ],
+    mutate(input: any) {
+      input.revisions.root.evidence = {
+        kind: "operation",
+        operation: {
+          kind: "change-column",
+          objectId: "column_one",
+          dataType: undefined,
+        },
+      };
+    },
+  },
+  {
+    location: "array element",
+    path: ["revisions", "root", "parentIds", 0],
+    mutate(input: any) {
+      input.revisions.root.parentIds = [undefined];
+    },
+  },
+  {
+    location: "required property",
+    path: ["updatedAt"],
+    mutate(input: any) {
+      input.updatedAt = undefined;
+    },
+  },
+])("rejects explicit undefined at a programmatic $location", ({ path, mutate }) => {
+  const input = validProjectInput() as any;
+  mutate(input);
+
+  expect(parseProjectDocument(input)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path,
+        reason: "Explicit undefined is not valid JSON",
       },
     ],
   });

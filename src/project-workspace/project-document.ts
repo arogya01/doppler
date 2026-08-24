@@ -47,17 +47,6 @@ export interface ProjectDocumentV1 {
   readonly proposals: Readonly<Record<ProposalId, StoredMergeProposalV1>>;
 }
 
-interface UncheckedStoredMergeProposalV1 extends StoredMergeProposalFields {
-  readonly status: "draft" | "finalized";
-  readonly finalizedRevisionId?: RevisionId;
-}
-
-type UncheckedProjectDocumentV1 = Omit<ProjectDocumentV1, "proposals"> & {
-  readonly proposals: Readonly<
-    Record<ProposalId, UncheckedStoredMergeProposalV1>
-  >;
-};
-
 export interface UnsupportedVersionProblem {
   readonly kind: "unsupported-version";
   readonly formatVersion: number;
@@ -101,6 +90,40 @@ export interface InvalidProposalFinalizationProblem {
     | "finalized-missing-finalized-revision";
 }
 
+export interface MissingMergeProposalProblem {
+  readonly kind: "missing-merge-proposal";
+  readonly revisionId: RevisionId;
+  readonly proposalId: ProposalId;
+}
+
+export interface MergeProposalPinsMismatchProblem {
+  readonly kind: "merge-proposal-pins-mismatch";
+  readonly revisionId: RevisionId;
+  readonly proposalId: ProposalId;
+  readonly fields: readonly (
+    | "baseRevisionId"
+    | "leftRevisionId"
+    | "rightRevisionId"
+  )[];
+}
+
+export interface InvalidFinalizedRevisionProblem {
+  readonly kind: "invalid-finalized-revision";
+  readonly proposalId: ProposalId;
+  readonly finalizedRevisionId: RevisionId;
+  readonly reason:
+    | "not-merge-revision"
+    | "proposal-link-mismatch";
+}
+
+export interface MergeProposalFinalizationMismatchProblem {
+  readonly kind: "merge-proposal-finalization-mismatch";
+  readonly revisionId: RevisionId;
+  readonly proposalId: ProposalId;
+  readonly status: StoredMergeProposalV1["status"];
+  readonly finalizedRevisionId: RevisionId | null;
+}
+
 export type ProjectFormatProblem =
   | UnsupportedVersionProblem
   | InvalidProjectDocumentProblem
@@ -108,6 +131,10 @@ export type ProjectFormatProblem =
   | ProposalKeyMismatchProblem
   | MissingProposalRevisionProblem
   | InvalidProposalFinalizationProblem
+  | MissingMergeProposalProblem
+  | MergeProposalPinsMismatchProblem
+  | InvalidFinalizedRevisionProblem
+  | MergeProposalFinalizationMismatchProblem
   | HistoryProblem;
 
 export type ProjectDocumentResult =
@@ -313,16 +340,22 @@ const branchSchema = z
     headRevisionId: revisionIdSchema,
   })
   .strict();
-const proposalSchema = z
-  .object({
-    id: proposalIdSchema,
-    baseRevisionId: revisionIdSchema,
-    leftRevisionId: revisionIdSchema,
-    rightRevisionId: revisionIdSchema,
-    status: z.enum(["draft", "finalized"]),
-    finalizedRevisionId: revisionIdSchema.optional(),
-  })
-  .strict();
+const proposalFields = {
+  id: proposalIdSchema,
+  baseRevisionId: revisionIdSchema,
+  leftRevisionId: revisionIdSchema,
+  rightRevisionId: revisionIdSchema,
+};
+const proposalSchema = z.discriminatedUnion("status", [
+  z.object({ ...proposalFields, status: z.literal("draft") }).strict(),
+  z
+    .object({
+      ...proposalFields,
+      status: z.literal("finalized"),
+      finalizedRevisionId: revisionIdSchema,
+    })
+    .strict(),
+]);
 const projectDocumentSchema = z
   .object({
     formatVersion: z.literal(1),
@@ -343,6 +376,10 @@ function ownValue<T>(
   return Object.prototype.hasOwnProperty.call(record, key)
     ? record[key]
     : undefined;
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function inputValue(input: unknown):
@@ -380,7 +417,7 @@ function ownEntries(value: unknown): readonly (readonly [string, unknown])[] {
   }
 
   return Object.keys(value)
-    .sort()
+    .sort(compareCodeUnits)
     .map((key) => [key, ownUnknown(value, key)] as const);
 }
 
@@ -454,6 +491,92 @@ function prototypeFieldProblems(
   return problems;
 }
 
+function explicitUndefinedProblems(
+  candidate: unknown,
+): readonly InvalidProjectDocumentProblem[] {
+  const problems: InvalidProjectDocumentProblem[] = [];
+
+  function visit(value: unknown, path: readonly (string | number)[]): void {
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index += 1) {
+        if (
+          !Object.prototype.hasOwnProperty.call(value, index) ||
+          value[index] === undefined
+        ) {
+          problems.push({
+            kind: "invalid-project-document",
+            path: [...path, index],
+            reason: "Explicit undefined is not valid JSON",
+          });
+        } else {
+          visit(value[index], [...path, index]);
+        }
+      }
+      return;
+    }
+
+    if (value === null || typeof value !== "object") {
+      return;
+    }
+
+    const record = value as Readonly<Record<string, unknown>>;
+    for (const key of Object.keys(record).sort(compareCodeUnits)) {
+      if (record[key] === undefined) {
+        problems.push({
+          kind: "invalid-project-document",
+          path: [...path, key],
+          reason: "Explicit undefined is not valid JSON",
+        });
+      } else {
+        visit(record[key], [...path, key]);
+      }
+    }
+  }
+
+  visit(candidate, []);
+  return problems;
+}
+
+function proposalFinalizationProblems(
+  candidate: unknown,
+): readonly InvalidProposalFinalizationProblem[] {
+  const problems: InvalidProposalFinalizationProblem[] = [];
+  for (const [, rawProposal] of ownEntries(
+    ownUnknown(candidate, "proposals"),
+  )) {
+    const rawId = ownUnknown(rawProposal, "id");
+    const rawStatus = ownUnknown(rawProposal, "status");
+    if (
+      typeof rawId !== "string" ||
+      rawId.trim().length === 0 ||
+      (rawStatus !== "draft" && rawStatus !== "finalized")
+    ) {
+      continue;
+    }
+
+    const hasFinalizedRevisionId =
+      rawProposal !== null &&
+      typeof rawProposal === "object" &&
+      Object.prototype.hasOwnProperty.call(rawProposal, "finalizedRevisionId");
+    if (rawStatus === "draft" && hasFinalizedRevisionId) {
+      problems.push({
+        kind: "invalid-proposal-finalization",
+        proposalId: proposalId(rawId),
+        status: rawStatus,
+        reason: "draft-has-finalized-revision",
+      });
+    } else if (rawStatus === "finalized" && !hasFinalizedRevisionId) {
+      problems.push({
+        kind: "invalid-proposal-finalization",
+        proposalId: proposalId(rawId),
+        status: rawStatus,
+        reason: "finalized-missing-finalized-revision",
+      });
+    }
+  }
+  return problems;
+}
+
 export function parseProjectDocument(input: unknown): ProjectDocumentResult {
   const decoded = inputValue(input);
   if (!decoded.ok) {
@@ -476,9 +599,19 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
     }
   }
 
+  const undefinedProblems = explicitUndefinedProblems(candidate);
+  if (undefinedProblems.length > 0) {
+    return { ok: false, problems: undefinedProblems };
+  }
+
   const forbiddenPrototypeFields = prototypeFieldProblems(candidate);
   if (forbiddenPrototypeFields.length > 0) {
     return { ok: false, problems: forbiddenPrototypeFields };
+  }
+
+  const invalidFinalization = proposalFinalizationProblems(candidate);
+  if (invalidFinalization.length > 0) {
+    return { ok: false, problems: invalidFinalization };
   }
 
   const parsed = projectDocumentSchema.safeParse(candidate);
@@ -492,21 +625,24 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
         reason:
           issue.code === "unrecognized_keys"
             ? `${issue.keys.length === 1 ? "Unrecognized key" : "Unrecognized keys"}: ${[...issue.keys]
-                .sort()
+                .sort(compareCodeUnits)
                 .map((key) => JSON.stringify(key))
                 .join(", ")}`
             : issue.message,
       }))
       .sort((left, right) =>
-        JSON.stringify(left.path).localeCompare(JSON.stringify(right.path)) ||
-        left.reason.localeCompare(right.reason),
+        compareCodeUnits(
+          JSON.stringify(left.path),
+          JSON.stringify(right.path),
+        ) ||
+        compareCodeUnits(left.reason, right.reason),
       );
     return { ok: false, problems };
   }
 
-  const document = parsed.data as unknown as UncheckedProjectDocumentV1;
+  const document = parsed.data as unknown as ProjectDocumentV1;
   const snapshotProblems: InvalidRevisionSnapshotProblem[] = [];
-  for (const key of Object.keys(document.revisions).sort()) {
+  for (const key of Object.keys(document.revisions).sort(compareCodeUnits)) {
     const revision = ownValue(document.revisions, key)!;
     const validation = validateSchemaSnapshot(revision.snapshot);
     if (!validation.ok) {
@@ -527,12 +663,8 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
     return history;
   }
 
-  const proposalProblems: (
-    | ProposalKeyMismatchProblem
-    | MissingProposalRevisionProblem
-    | InvalidProposalFinalizationProblem
-  )[] = [];
-  for (const key of Object.keys(document.proposals).sort()) {
+  const proposalProblems: ProjectFormatProblem[] = [];
+  for (const key of Object.keys(document.proposals).sort(compareCodeUnits)) {
     const proposal = ownValue(document.proposals, key)!;
     if (proposal.id !== key) {
       proposalProblems.push({
@@ -563,25 +695,79 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
       }
     }
 
-    if (
-      proposal.status === "draft" &&
-      proposal.finalizedRevisionId !== undefined
-    ) {
+    if (proposal.status === "finalized") {
+      const finalizedRevision = ownValue(
+        document.revisions,
+        proposal.finalizedRevisionId,
+      );
+      if (finalizedRevision && finalizedRevision.evidence.kind !== "merge") {
+        proposalProblems.push({
+          kind: "invalid-finalized-revision",
+          proposalId: proposal.id,
+          finalizedRevisionId: proposal.finalizedRevisionId,
+          reason: "not-merge-revision",
+        });
+      } else if (finalizedRevision?.evidence.kind === "merge") {
+        if (finalizedRevision.evidence.proposalId !== proposal.id) {
+          proposalProblems.push({
+            kind: "invalid-finalized-revision",
+            proposalId: proposal.id,
+            finalizedRevisionId: proposal.finalizedRevisionId,
+            reason: "proposal-link-mismatch",
+          });
+        }
+      }
+    }
+  }
+
+  for (const key of Object.keys(document.revisions).sort(compareCodeUnits)) {
+    const revision = ownValue(document.revisions, key)!;
+    if (revision.evidence.kind !== "merge") {
+      continue;
+    }
+
+    const evidence = revision.evidence;
+
+    const proposal = ownValue(document.proposals, evidence.proposalId);
+    if (!proposal) {
       proposalProblems.push({
-        kind: "invalid-proposal-finalization",
-        proposalId: proposal.id,
-        status: proposal.status,
-        reason: "draft-has-finalized-revision",
+        kind: "missing-merge-proposal",
+        revisionId: revision.id,
+        proposalId: evidence.proposalId,
       });
-    } else if (
-      proposal.status === "finalized" &&
-      proposal.finalizedRevisionId === undefined
+      continue;
+    }
+
+    const fields = [
+      "baseRevisionId",
+      "leftRevisionId",
+      "rightRevisionId",
+    ] as const;
+    const mismatchedFields = fields.filter(
+      (field) => proposal[field] !== evidence[field],
+    );
+    if (mismatchedFields.length > 0) {
+      proposalProblems.push({
+        kind: "merge-proposal-pins-mismatch",
+        revisionId: revision.id,
+        proposalId: proposal.id,
+        fields: mismatchedFields,
+      });
+    }
+
+    if (
+      proposal.status !== "finalized" ||
+      proposal.finalizedRevisionId !== revision.id
     ) {
       proposalProblems.push({
-        kind: "invalid-proposal-finalization",
+        kind: "merge-proposal-finalization-mismatch",
+        revisionId: revision.id,
         proposalId: proposal.id,
         status: proposal.status,
-        reason: "finalized-missing-finalized-revision",
+        finalizedRevisionId:
+          proposal.status === "finalized"
+            ? proposal.finalizedRevisionId
+            : null,
       });
     }
   }
@@ -590,7 +776,7 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
     return { ok: false, problems: proposalProblems };
   }
 
-  return { ok: true, value: document as ProjectDocumentV1 };
+  return { ok: true, value: document };
 }
 
 function canonicalJson(value: unknown, depth = 0): string {
@@ -610,7 +796,7 @@ function canonicalJson(value: unknown, depth = 0): string {
     const record = value as Readonly<Record<string, unknown>>;
     const keys = Object.keys(record)
       .filter((key) => record[key] !== undefined)
-      .sort();
+      .sort(compareCodeUnits);
     if (keys.length === 0) {
       return "{}";
     }

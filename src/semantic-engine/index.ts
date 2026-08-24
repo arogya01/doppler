@@ -62,6 +62,7 @@ export {
   type ImportRevisionEvidence,
   type MergeRevisionEvidence,
   type MissingBranchHeadProblem,
+  type MissingMergeEvidenceRevisionProblem,
   type MissingRevisionProblem,
   type MissingParentRevisionProblem,
   type NoMergeBaseProblem,
@@ -69,6 +70,8 @@ export {
   type RevisionEvidence,
   type RevisionKeyMismatchProblem,
   type RevisionCycleProblem,
+  type MergeBaseMismatchProblem,
+  type MergeParentOrderMismatchProblem,
   type SchemaRevision,
   type ValidatedHistory,
 } from "./history";
