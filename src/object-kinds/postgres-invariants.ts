@@ -1,9 +1,7 @@
-import { handlerFor, type ObjectKindRegistry } from "../object-kinds/registry";
-import type {
-  InvalidSchemaInvariantProblem,
-  ObjectId,
-  SchemaSnapshot,
-} from "../semantic-engine";
+import type { ObjectId } from "../semantic-engine/ids";
+import type { SchemaSnapshot } from "../semantic-engine/model";
+import type { InvalidSchemaInvariantProblem } from "../semantic-engine/result";
+import { handlerFor, type ObjectKindRegistry } from "./registry";
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -41,14 +39,20 @@ function collisionProblems(
   return problems;
 }
 
-function invariantProblemsForSnapshot(
+export interface PostgresInvariantProof {
+  readonly problems: readonly InvalidSchemaInvariantProblem[];
+  dependencyIds(objectId: ObjectId): readonly ObjectId[];
+  isDependency(objectId: ObjectId): boolean;
+}
+
+export function buildPostgresInvariantProof(
   snapshot: SchemaSnapshot,
   registry: ObjectKindRegistry,
-): readonly InvalidSchemaInvariantProblem[] {
+): PostgresInvariantProof {
   const relations = new Map<string, ObjectId[]>();
   const constraints = new Map<string, ObjectId[]>();
   const primaryKeys = new Map<ObjectId, ObjectId[]>();
-  const uniqueTuples = new Set<string>();
+  const uniqueProviders = new Map<string, ObjectId[]>();
   const foreignKeyTargets: {
     readonly objectId: ObjectId;
     readonly tableId: ObjectId;
@@ -80,11 +84,13 @@ function invariantProblemsForSnapshot(
       addToGroup(primaryKeys, claims.primaryKeyOwnerId, object.id);
     }
     if (claims.uniqueColumnTuple !== undefined) {
-      uniqueTuples.add(
+      addToGroup(
+        uniqueProviders,
         tupleKey(
           claims.uniqueColumnTuple.tableId,
           claims.uniqueColumnTuple.columnIds,
         ),
+        object.id,
       );
     }
     if (claims.foreignKeyTarget !== undefined) {
@@ -109,18 +115,34 @@ function invariantProblemsForSnapshot(
       });
     }
   }
+
+  const dependencies = new Map<ObjectId, ObjectId>();
   for (const target of foreignKeyTargets.sort((left, right) =>
     compareText(left.objectId, right.objectId),
   )) {
-    if (!uniqueTuples.has(tupleKey(target.tableId, target.columnIds))) {
+    const provider = [...(uniqueProviders.get(
+      tupleKey(target.tableId, target.columnIds),
+    ) ?? [])].sort(compareText)[0];
+    if (provider === undefined) {
       problems.push({
         kind: "invalid-schema-invariant",
         rule: "foreign-key-target-not-unique",
         objectIds: [target.objectId, target.tableId],
       });
+    } else {
+      dependencies.set(target.objectId, provider);
     }
   }
-  return problems;
+
+  const dependencyObjectIds = new Set(dependencies.values());
+  return {
+    problems,
+    dependencyIds: (objectId) => {
+      const provider = dependencies.get(objectId);
+      return provider === undefined ? [] : [provider];
+    },
+    isDependency: (objectId) => dependencyObjectIds.has(objectId),
+  };
 }
 
 export function validatePostgresInvariants(
@@ -129,7 +151,8 @@ export function validatePostgresInvariants(
 ): readonly InvalidSchemaInvariantProblem[] {
   const unique = new Map<string, InvalidSchemaInvariantProblem>();
   for (const snapshot of snapshots) {
-    for (const problem of invariantProblemsForSnapshot(snapshot, registry)) {
+    for (const problem of buildPostgresInvariantProof(snapshot, registry)
+      .problems) {
       unique.set(JSON.stringify(problem), problem);
     }
   }

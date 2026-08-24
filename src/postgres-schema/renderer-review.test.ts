@@ -95,6 +95,7 @@ function index(
   parentId: ObjectId,
   name: string,
   columnIds: readonly ObjectId[],
+  uniqueIndex = false,
 ): DatabaseObject {
   return {
     id: objectId,
@@ -103,7 +104,7 @@ function index(
     name,
     parentId,
     columnIds,
-    unique: false,
+    unique: uniqueIndex,
   };
 }
 
@@ -163,6 +164,38 @@ test("renders and re-imports mutual foreign keys after every table", async () =>
   }
 });
 
+test("renders a unique-index provider before its foreign key", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const child = id("table_child");
+  const childParentId = id("column_child_parent_id");
+  const provider = id("index_parent_id_unique");
+  const fk = id("foreign_key_child_parent");
+  const rendered = postgresSchema.renderSnapshot(
+    schema(
+      table(parent, "parent", [parentId]),
+      column(parentId, parent, "id", 0),
+      table(child, "child", [childParentId]),
+      column(childParentId, child, "parent_id", 0),
+      index(provider, parent, "parent_id_unique_idx", [parentId], true),
+      foreignKey(
+        fk,
+        child,
+        "child_parent_fkey",
+        [childParentId],
+        parent,
+        [parentId],
+      ),
+    ),
+  );
+
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  expect(rendered.value.indexOf('CREATE UNIQUE INDEX "parent_id_unique_idx"')).toBeLessThan(
+    rendered.value.indexOf('ADD CONSTRAINT "child_parent_fkey"'),
+  );
+});
+
 test("re-adds a changed foreign key only after its newly added target", () => {
   const owner = id("table_owner");
   const ownerId = id("column_owner_id");
@@ -198,6 +231,172 @@ test("re-adds a changed foreign key only after its newly added target", () => {
   expect(rendered.value.indexOf('CREATE TABLE "public"."new_target"')).toBeLessThan(
     rendered.value.lastIndexOf("ADD CONSTRAINT"),
   );
+});
+
+test("adds a uniqueness provider before an adversarially addressed foreign key", () => {
+  const child = id("table_a_child");
+  const childParent = id("column_child_parent");
+  const parent = id("table_z_parent");
+  const parentId = id("column_parent_id");
+  const provider = id("unique_z_provider");
+  const fk = id("foreign_key_a_reference");
+  const base = schema(
+    table(child, "a_child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    table(parent, "z_parent", [parentId]),
+    column(parentId, parent, "id", 0),
+  );
+  const target = schema(
+    ...Object.values(base.objects),
+    unique(provider, parent, "z_parent_id_key", [parentId]),
+    foreignKey(
+      fk,
+      child,
+      "a_child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."z_parent"
+  ADD CONSTRAINT "z_parent_id_key" UNIQUE ("id");
+
+ALTER TABLE "public"."a_child"
+  ADD CONSTRAINT "a_child_parent_fkey" FOREIGN KEY ("parent_id") REFERENCES "public"."z_parent" ("id");
+`,
+  });
+});
+
+test("chooses the lowest stable provider ID when multiple unique proofs exist", () => {
+  const child = id("table_m_child");
+  const childParent = id("column_child_parent");
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const selectedProvider = id("unique_a_selected");
+  const otherProvider = id("unique_z_other");
+  const fk = id("foreign_key_m_reference");
+  const base = schema(
+    table(child, "m_child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+  );
+  const target = schema(
+    ...Object.values(base.objects),
+    unique(selectedProvider, parent, "z_selected_key", [parentId]),
+    unique(otherProvider, parent, "a_other_key", [parentId]),
+    foreignKey(
+      fk,
+      child,
+      "m_child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  expect(rendered.value.indexOf('ADD CONSTRAINT "z_selected_key"')).toBeLessThan(
+    rendered.value.indexOf('ADD CONSTRAINT "m_child_parent_fkey"'),
+  );
+});
+
+test("removes an adversarially addressed foreign key before its uniqueness provider", () => {
+  const child = id("table_a_child");
+  const childParent = id("column_child_parent");
+  const parent = id("table_z_parent");
+  const parentId = id("column_parent_id");
+  const provider = id("unique_z_provider");
+  const fk = id("foreign_key_a_reference");
+  const target = schema(
+    table(child, "a_child", [childParent]),
+    column(childParent, child, "parent_id", 0),
+    table(parent, "z_parent", [parentId]),
+    column(parentId, parent, "id", 0),
+  );
+  const base = schema(
+    ...Object.values(target.objects),
+    unique(provider, parent, "z_parent_id_key", [parentId]),
+    foreignKey(
+      fk,
+      child,
+      "a_child_parent_fkey",
+      [childParent],
+      parent,
+      [parentId],
+    ),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."a_child"
+  DROP CONSTRAINT "a_child_parent_fkey";
+
+ALTER TABLE "public"."z_parent"
+  DROP CONSTRAINT "z_parent_id_key";
+`,
+  });
+});
+
+test("rejects adding a column into the middle of an existing table", () => {
+  const users = id("table_users");
+  const first = id("column_first");
+  const inserted = id("column_inserted");
+  const last = id("column_last");
+  const base = schema(
+    table(users, "users", [first, last]),
+    column(first, users, "first", 0),
+    column(last, users, "last", 1),
+  );
+  const target = schema(
+    table(users, "users", [first, inserted, last]),
+    column(first, users, "first", 0),
+    column(inserted, users, "inserted", 1),
+    column(last, users, "last", 2),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-rendering",
+        reason: "column-addition-not-suffix",
+        objectIds: [inserted],
+      },
+    ],
+  });
+});
+
+test("appends multiple columns in target position order rather than address order", () => {
+  const users = id("table_users");
+  const existing = id("column_existing");
+  const firstAdded = id("column_z_first_added");
+  const secondAdded = id("column_a_second_added");
+  const base = schema(
+    table(users, "users", [existing]),
+    column(existing, users, "existing", 0),
+  );
+  const target = schema(
+    table(users, "users", [existing, firstAdded, secondAdded]),
+    column(existing, users, "existing", 0),
+    column(firstAdded, users, "z_first_added", 1),
+    column(secondAdded, users, "a_second_added", 2),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."users"
+  ADD COLUMN "z_first_added" INTEGER NOT NULL;
+
+ALTER TABLE "public"."users"
+  ADD COLUMN "a_second_added" INTEGER NOT NULL;
+`,
+  });
 });
 
 test("recreates changed indexes and constraints after a newly added column", () => {
@@ -436,6 +635,7 @@ test.each([
   { label: "empty", name: "" },
   { label: "NUL", name: "bad\0name" },
   { label: "overlong", name: "é".repeat(32) },
+  { label: "ill-formed UTF-16", name: "bad\ud800name" },
 ])("rejects $label PostgreSQL identifiers before snapshot SQL emission", ({ name }) => {
   const invalidTable = id("table_invalid_identifier");
   expect(postgresSchema.renderSnapshot(schema(table(invalidTable, name, [])))).toEqual({

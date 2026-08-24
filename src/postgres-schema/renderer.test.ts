@@ -101,6 +101,51 @@ test("rejects an invalid raw snapshot instead of repairing it", () => {
   });
 });
 
+test("renders a large default-registry snapshot deterministically", () => {
+  const objects: Record<ObjectId, DatabaseObject> = {};
+  for (let tableNumber = 0; tableNumber < 250; tableNumber += 1) {
+    const tableId = objectId(`table_scale_${tableNumber}`);
+    const firstColumnId = objectId(`column_scale_${tableNumber}_first`);
+    const secondColumnId = objectId(`column_scale_${tableNumber}_second`);
+    objects[tableId] = {
+      id: tableId,
+      kind: "table",
+      namespace: "public",
+      name: `scale_${tableNumber}`,
+      columnIds: [firstColumnId, secondColumnId],
+    };
+    objects[firstColumnId] = {
+      id: firstColumnId,
+      kind: "column",
+      namespace: "public",
+      name: "first",
+      parentId: tableId,
+      dataType: "integer",
+      nullable: false,
+      position: 0,
+    };
+    objects[secondColumnId] = {
+      id: secondColumnId,
+      kind: "column",
+      namespace: "public",
+      name: "second",
+      parentId: tableId,
+      dataType: "text",
+      nullable: true,
+      position: 1,
+    };
+  }
+  const large = { formatVersion: 1, objects } satisfies SchemaSnapshot;
+
+  const first = postgresSchema.renderSnapshot(large);
+  const second = postgresSchema.renderSnapshot(large);
+  expect(first).toEqual(second);
+  expect(first.ok).toBe(true);
+  if (first.ok) {
+    expect(first.value.match(/CREATE TABLE/g)).toHaveLength(250);
+  }
+});
+
 test("round-trips canonical SQL by semantic address without preserving IDs", async () => {
   const rendered = postgresSchema.renderSnapshot(commerceSnapshot());
   expect(rendered.ok).toBe(true);

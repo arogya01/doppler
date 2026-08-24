@@ -18,7 +18,7 @@ import {
   type UnsupportedConstructProblem,
 } from "./eligibility";
 import { parsePostgresSql, type SqlSyntaxProblem } from "./parser";
-import { validatePostgresInvariants } from "./invariants";
+import { validatePostgresInvariants } from "../object-kinds/postgres-invariants";
 
 export type ImportSqlProblem =
   | SqlSyntaxProblem

@@ -4,7 +4,10 @@ import {
   type ObjectKindRegistry,
 } from "../object-kinds/registry";
 import type { PostgresRenderingContext } from "../object-kinds/postgres-rendering";
-import { validatePostgresInvariants } from "./invariants";
+import {
+  buildPostgresInvariantProof,
+  validatePostgresInvariants,
+} from "../object-kinds/postgres-invariants";
 import {
   buildDependencyGraph,
   objectAddress,
@@ -83,9 +86,24 @@ function isRenderablePostgresIdentifier(identifier: string): boolean {
   return (
     identifier.length > 0 &&
     !identifier.includes("\0") &&
+    isWellFormedUtf16(identifier) &&
     postgresIdentifierEncoder.encode(identifier).length <=
       maxPostgresIdentifierBytes
   );
+}
+
+function isWellFormedUtf16(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const codeUnit = value.charCodeAt(index);
+    if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function invalidPostgresIdentifierObjectIds(
@@ -132,6 +150,17 @@ export function createPostgresRenderingContext(input: {
     }
     return parent;
   };
+  const childrenByOwner = new Map<ObjectId, Exclude<DatabaseObject, TableObject>[]>();
+  for (const candidate of Object.values(input.target.objects)) {
+    if (!("parentId" in candidate)) continue;
+    const children = childrenByOwner.get(candidate.parentId) ?? [];
+    children.push(candidate);
+    childrenByOwner.set(candidate.parentId, children);
+  }
+  const invariantProof = buildPostgresInvariantProof(
+    input.target,
+    input.registry,
+  );
 
   let context: PostgresRenderingContext;
   context = {
@@ -153,11 +182,7 @@ export function createPostgresRenderingContext(input: {
     inlineDefinitions: (tableId) => {
       const table = object(input.target, tableId);
       if (table.kind !== "table") return [];
-      return Object.values(input.target.objects)
-        .filter(
-          (candidate): candidate is Exclude<DatabaseObject, TableObject> =>
-            "parentId" in candidate && candidate.parentId === tableId,
-        )
+      return (childrenByOwner.get(tableId) ?? [])
         .filter((candidate) =>
           Boolean(handlerFor(input.registry, candidate).postgres.inlineDefinition),
         )
@@ -194,6 +219,8 @@ export function createPostgresRenderingContext(input: {
       const after = targetOwner.columnIds.filter((columnId) => shared.has(columnId));
       return before.every((columnId, index) => columnId === after[index]);
     },
+    isInvariantDependency: (objectId) =>
+      invariantProof.isDependency(objectId),
   };
   return context;
 }

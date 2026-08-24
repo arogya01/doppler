@@ -5,6 +5,7 @@ import {
   objectId,
   type ObjectId,
   type SchemaSnapshot,
+  type SupportedDataType,
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import { postgresSchema } from ".";
@@ -82,6 +83,36 @@ function diff(base: SchemaSnapshot, target: SchemaSnapshot) {
   expect(compared.ok).toBe(true);
   if (!compared.ok) throw new Error("Expected valid snapshots");
   return compared.value;
+}
+
+function withEmailType(
+  input: SchemaSnapshot,
+  dataType: SupportedDataType,
+): SchemaSnapshot {
+  const email = input.objects[ids.email]!;
+  if (email.kind !== "column") throw new Error("Expected email column");
+  return {
+    ...input,
+    objects: {
+      ...input.objects,
+      [ids.email]: { ...email, dataType },
+    },
+  };
+}
+
+function withIndexColumns(
+  input: SchemaSnapshot,
+  columnIds: readonly ObjectId[],
+): SchemaSnapshot {
+  const index = input.objects[ids.index]!;
+  if (index.kind !== "index") throw new Error("Expected index");
+  return {
+    ...input,
+    objects: {
+      ...input.objects,
+      [ids.index]: { ...index, columnIds },
+    },
+  };
 }
 
 test("renders renames before properties and creations before dependents", () => {
@@ -191,6 +222,70 @@ ALTER TABLE "public"."accounts"
 
 ALTER TABLE "public"."accounts"
   SET SCHEMA "sales";
+`,
+  });
+});
+
+test("rejects a PostgreSQL column cast outside the handler policy", () => {
+  const target = withEmailType(snapshot(), "integer");
+
+  expect(postgresSchema.renderMigration(diff(snapshot(), target))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-rendering",
+        reason: "unsupported-column-type-change",
+        objectIds: [ids.email],
+      },
+    ],
+  });
+});
+
+test("renders the handler's supported widening cast", () => {
+  const base = withEmailType(snapshot(), "integer");
+  const target = withEmailType(snapshot(), "bigint");
+
+  expect(postgresSchema.renderMigration(diff(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."users"
+  ALTER COLUMN "email" TYPE BIGINT;
+`,
+  });
+});
+
+test("renders an explicit USING expression for a supported text cast", () => {
+  const base = withEmailType(snapshot(), "integer");
+
+  expect(postgresSchema.renderMigration(diff(base, snapshot()))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."users"
+  ALTER COLUMN "email" TYPE TEXT USING "email"::TEXT;
+`,
+  });
+});
+
+test("drops changed dependencies before altering column properties", () => {
+  const base = withEmailType(
+    snapshot({ includeName: true, includeIndex: true }),
+    "integer",
+  );
+  const target = withIndexColumns(
+    withEmailType(
+      snapshot({ includeName: true, includeIndex: true }),
+      "bigint",
+    ),
+    [ids.name],
+  );
+
+  expect(postgresSchema.renderMigration(diff(base, target))).toEqual({
+    ok: true,
+    value: `DROP INDEX "public"."users_email_idx";
+
+ALTER TABLE "public"."users"
+  ALTER COLUMN "email" TYPE BIGINT;
+
+CREATE INDEX "users_email_idx"
+  ON "public"."users" ("name");
 `,
   });
 });

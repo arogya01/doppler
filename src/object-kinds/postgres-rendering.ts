@@ -32,6 +32,7 @@ export interface PostgresRenderingContext {
   currentOwner(object: Exclude<DatabaseObject, TableObject>): TableObject;
   inlineDefinitions(tableId: ObjectId): readonly string[];
   preservesSharedColumnOrder(column: ColumnObject): boolean;
+  isInvariantDependency(objectId: ObjectId): boolean;
 }
 
 export interface PostgresRenameRendering {
@@ -83,6 +84,11 @@ export interface PostgresObjectRendering<ObjectType extends DatabaseObject> {
     target: ObjectType,
     context: PostgresRenderingContext,
   ): PostgresNamespaceRelocation;
+  validateAdded?(
+    object: ObjectType,
+    context: PostgresRenderingContext,
+  ): PostgresRenderingProblem | undefined;
+  additionOrder?(object: ObjectType): number;
   inlineOrder?(object: ObjectType): number;
   inlineDefinition?(
     object: ObjectType,
@@ -120,6 +126,20 @@ const typeSql: Readonly<Record<SupportedDataType, string>> = {
   date: "DATE",
   timestamp: "TIMESTAMP WITHOUT TIME ZONE",
   timestamptz: "TIMESTAMP WITH TIME ZONE",
+};
+
+const supportedColumnTypeCasts: Readonly<
+  Record<string, "implicit" | "to-text">
+> = {
+  "integer:bigint": "implicit",
+  "date:timestamp": "implicit",
+  "integer:text": "to-text",
+  "bigint:text": "to-text",
+  "boolean:text": "to-text",
+  "uuid:text": "to-text",
+  "date:text": "to-text",
+  "timestamp:text": "to-text",
+  "timestamptz:text": "to-text",
 };
 
 function quote(identifier: string): string {
@@ -343,6 +363,28 @@ export const tablePostgres: PostgresObjectRendering<TableObject> = {
 export const columnPostgres: PostgresObjectRendering<ColumnObject> = {
   sortRank: 1,
   invariantClaims: () => ({}),
+  validateAdded: (object, context) => {
+    if (!context.base) return undefined;
+    const targetOwner = context.owner(context.target, object);
+    if (context.base.objects[targetOwner.id]?.kind !== "table") return undefined;
+    const addedColumnIds = targetOwner.columnIds.filter((columnId) =>
+      context.addedIds.has(columnId),
+    );
+    if (object.id !== addedColumnIds[0]) return undefined;
+    const firstAddedPosition = targetOwner.columnIds.findIndex((columnId) =>
+      context.addedIds.has(columnId),
+    );
+    const suffixContainsSharedColumn = targetOwner.columnIds
+      .slice(firstAddedPosition)
+      .some((columnId) => !context.addedIds.has(columnId));
+    return suffixContainsSharedColumn
+      ? {
+          reason: "column-addition-not-suffix",
+          objectIds: addedColumnIds,
+        }
+      : undefined;
+  },
+  additionOrder: (object) => object.position,
   inlineOrder: (object) => object.position,
   inlineDefinition: (object) =>
     `${quote(object.name)} ${typeSql[object.dataType]}${
@@ -366,7 +408,7 @@ export const columnPostgres: PostgresObjectRendering<ColumnObject> = {
   renameIdentity: (object, context) =>
     ownedRenameIdentity(object, context, "COLUMN"),
   renamed: (base, target, context) => ownedRename(base, target, context, "COLUMN"),
-  propertyChanged: (_base, target, change, context) => {
+  propertyChanged: (base, target, change, context) => {
     if (change.property === "namespace") return {};
     if (change.property === "position") {
       return context.preservesSharedColumnOrder(target)
@@ -384,7 +426,20 @@ export const columnPostgres: PostgresObjectRendering<ColumnObject> = {
       owner.name,
     )}\n  ALTER COLUMN ${quote(target.name)}`;
     if (change.property === "dataType") {
-      return { immediate: `${prefix} TYPE ${typeSql[target.dataType]};` };
+      const cast = supportedColumnTypeCasts[`${base.dataType}:${target.dataType}`];
+      if (!cast) {
+        return {
+          problem: {
+            reason: "unsupported-column-type-change",
+            objectIds: [target.id],
+          },
+        };
+      }
+      return {
+        immediate: `${prefix} TYPE ${typeSql[target.dataType]}${
+          cast === "to-text" ? ` USING ${quote(target.name)}::TEXT` : ""
+        };`,
+      };
     }
     if (change.property === "nullable") {
       return {
@@ -466,7 +521,10 @@ export const indexPostgres: PostgresObjectRendering<IndexObject> = {
         }
       : {}),
   }),
-  fullSchema: (object, context) => ({ phase: 30, sql: indexCreation(object, context) }),
+  fullSchema: (object, context) => ({
+    phase: context.isInvariantDependency(object.id) ? 15 : 30,
+    sql: indexCreation(object, context),
+  }),
   added: indexCreation,
   removed: (object, context) =>
     context.removedIds.has(object.parentId) ? undefined : indexDrop(object, context),

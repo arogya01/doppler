@@ -17,7 +17,7 @@ import {
   type UnsupportedRenderingProblem,
 } from "./renderer";
 import type { DatabaseObject } from "../semantic-engine/model";
-import { validatePostgresInvariants } from "./invariants";
+import { validatePostgresInvariants } from "../object-kinds/postgres-invariants";
 
 export type MigrationRenderingProblem = SemanticProblem | UnsupportedRenderingProblem;
 
@@ -341,6 +341,15 @@ export function renderMigration(
   }
 
   const problems: UnsupportedRenderingProblem[] = [];
+  for (const change of additions) {
+    const problem = handlerFor(
+      registry,
+      change.target,
+    ).postgres.validateAdded?.(change.target, context);
+    if (problem) {
+      problems.push({ kind: "unsupported-rendering", ...problem });
+    }
+  }
   const immediate: string[] = [];
   const preDrops = new Map<ObjectId, string>();
   const deferredAdds = new Map<ObjectId, string>();
@@ -379,7 +388,44 @@ export function renderMigration(
       ),
     })),
     ...[...deferredAdds].map(([objectId, sql]) => ({ objectId, sql })),
-  ].sort(compareByRank(creationRanks));
+  ].sort((left, right) => {
+    if (
+      targetGraph.value.shortestDependencyPath(left.objectId, right.objectId)
+    ) {
+      return 1;
+    }
+    if (
+      targetGraph.value.shortestDependencyPath(right.objectId, left.objectId)
+    ) {
+      return -1;
+    }
+    const leftObject = diff.target.objects[left.objectId]!;
+    const rightObject = diff.target.objects[right.objectId]!;
+    if (
+      "parentId" in leftObject &&
+      "parentId" in rightObject &&
+      leftObject.parentId === rightObject.parentId &&
+      addedIds.has(left.objectId) &&
+      addedIds.has(right.objectId)
+    ) {
+      const leftOrder = handlerFor(
+        registry,
+        leftObject,
+      ).postgres.additionOrder?.(leftObject);
+      const rightOrder = handlerFor(
+        registry,
+        rightObject,
+      ).postgres.additionOrder?.(rightObject);
+      if (
+        leftOrder !== undefined &&
+        rightOrder !== undefined &&
+        leftOrder !== rightOrder
+      ) {
+        return leftOrder - rightOrder;
+      }
+    }
+    return compareByRank(creationRanks)(left, right);
+  });
   const removalStatements = orderedRemovals.flatMap((change) => {
     const sql = handlerFor(registry, change.base).postgres.removed(
       change.base,
@@ -393,8 +439,8 @@ export function renderMigration(
   const statements = [
     ...renamePlan.statements,
     ...namespaceRelocationPlan.statements,
-    ...immediate,
     ...orderedPreDrops.map(({ sql }) => sql),
+    ...immediate,
     ...removalStatements,
     ...creationStatements,
   ];
