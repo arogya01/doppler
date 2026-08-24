@@ -93,10 +93,11 @@ e2e/evaluator-journey.spec.ts
 - Create: `src/app/App.tsx`
 - Create: `src/app/App.test.tsx`
 - Create: `src/app/styles.css`
+- Create: `src/lib/cn.ts`
 - Create: `src/test/setup.ts`
 - Create: `src/vite-env.d.ts`
 
-- [ ] **Step 1: Create the package manifest and strict tool configuration**
+- [x] **Step 1: Create the package manifest and strict tool configuration**
 
 Use these scripts as the repository contract:
 
@@ -120,18 +121,18 @@ Use these scripts as the repository contract:
 
 Set `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noFallthroughCasesInSwitch`, and `noEmit` in `tsconfig.json`. Configure Vitest for `jsdom`, `src/test/setup.ts`, restored mocks, and CSS support.
 
-- [ ] **Step 2: Install production and test dependencies**
+- [x] **Step 2: Install production and test dependencies**
 
 Run:
 
 ```bash
-pnpm add react react-dom @supabase/pg-parser zod dexie
-pnpm add -D typescript vite @vitejs/plugin-react vitest jsdom @testing-library/react @testing-library/jest-dom @testing-library/user-event @types/react @types/react-dom @playwright/test fake-indexeddb
+pnpm add react react-dom @supabase/pg-parser zod dexie clsx tailwind-merge
+pnpm add -D typescript vite @vitejs/plugin-react tailwindcss @tailwindcss/vite vitest jsdom @testing-library/react @testing-library/jest-dom @testing-library/user-event @types/react @types/react-dom @playwright/test fake-indexeddb
 ```
 
 Expected: `package.json` and `pnpm-lock.yaml` resolve without peer-dependency errors.
 
-- [ ] **Step 3: Write the failing application-shell test**
+- [x] **Step 3: Write the failing application-shell test**
 
 ```tsx
 import { render, screen } from "@testing-library/react";
@@ -144,13 +145,13 @@ test("introduces the merge-review journey", () => {
 });
 ```
 
-- [ ] **Step 4: Run the test and verify RED**
+- [x] **Step 4: Run the test and verify RED**
 
 Run: `pnpm test src/app/App.test.tsx`
 
 Expected: FAIL because `src/app/App.tsx` does not exist.
 
-- [ ] **Step 5: Add the minimal accessible shell**
+- [x] **Step 5: Add the minimal accessible shell**
 
 ```tsx
 export function App() {
@@ -165,9 +166,9 @@ export function App() {
 }
 ```
 
-Mount `<App />` from `src/main.tsx`. Add a restrained responsive light theme with one blue action color, native focus outlines, readable line lengths, and no gradients, glow, or card wall.
+Mount `<App />` from `src/main.tsx`. Configure the official Tailwind Vite plugin and put `@import "tailwindcss";` in `src/app/styles.css`. Add a `cn(...inputs)` helper built from `clsx` and `twMerge`. Style the shell with default Tailwind tokens: a restrained responsive light theme, one blue action color, visible focus rings, `text-balance` headings, `text-pretty` body copy, readable line lengths, and no gradients, glow, animation, or card wall.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run: `pnpm test src/app/App.test.tsx && pnpm build`
 
