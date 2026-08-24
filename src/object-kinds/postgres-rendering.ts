@@ -9,6 +9,7 @@ import type {
   SupportedDataType,
   TableObject,
   UniqueConstraintObject,
+  SchemaSnapshot,
   ValidatedSchemaSnapshot,
 } from "../semantic-engine/model";
 
@@ -47,6 +48,23 @@ export interface PostgresNamespaceRelocation {
   readonly sql: string;
 }
 
+export interface PostgresInvariantClaims {
+  readonly relationName?: string;
+  readonly constraint?: {
+    readonly ownerId: ObjectId;
+    readonly name: string;
+  };
+  readonly primaryKeyOwnerId?: ObjectId;
+  readonly uniqueColumnTuple?: {
+    readonly tableId: ObjectId;
+    readonly columnIds: readonly ObjectId[];
+  };
+  readonly foreignKeyTarget?: {
+    readonly tableId: ObjectId;
+    readonly columnIds: readonly ObjectId[];
+  };
+}
+
 export interface PostgresPropertyRendering {
   readonly preDrop?: string;
   readonly immediate?: string;
@@ -56,8 +74,10 @@ export interface PostgresPropertyRendering {
 
 export interface PostgresObjectRendering<ObjectType extends DatabaseObject> {
   readonly sortRank: number;
-  /** The PostgreSQL relation name occupied by this object, when it has one. */
-  relationName?(object: ObjectType): string;
+  invariantClaims(
+    object: ObjectType,
+    snapshot: SchemaSnapshot,
+  ): PostgresInvariantClaims;
   namespaceRelocation?(
     base: ObjectType,
     target: ObjectType,
@@ -201,10 +221,21 @@ function constraintDrop(
 
 function constraintPolicy<ObjectType extends
   | PrimaryKeyObject
-  | UniqueConstraintObject>(sortRank: number): PostgresObjectRendering<ObjectType> {
+  | UniqueConstraintObject>(
+  sortRank: number,
+  primaryKey: boolean,
+): PostgresObjectRendering<ObjectType> {
   return {
     sortRank,
-    relationName: (object) => object.name,
+    invariantClaims: (object) => ({
+      relationName: object.name,
+      constraint: { ownerId: object.parentId, name: object.name },
+      ...(primaryKey ? { primaryKeyOwnerId: object.parentId } : {}),
+      uniqueColumnTuple: {
+        tableId: object.parentId,
+        columnIds: object.columnIds,
+      },
+    }),
     inlineOrder: () => 0,
     inlineDefinition: (object, context) => constraintDefinition(object, context),
     fullSchema: () => undefined,
@@ -254,7 +285,7 @@ function indexDrop(object: IndexObject, context: PostgresRenderingContext): stri
 
 export const tablePostgres: PostgresObjectRendering<TableObject> = {
   sortRank: 0,
-  relationName: (object) => object.name,
+  invariantClaims: (object) => ({ relationName: object.name }),
   namespaceRelocation: (base, target) => ({
     fromNamespace: base.namespace,
     toNamespace: target.namespace,
@@ -311,6 +342,7 @@ export const tablePostgres: PostgresObjectRendering<TableObject> = {
 
 export const columnPostgres: PostgresObjectRendering<ColumnObject> = {
   sortRank: 1,
+  invariantClaims: () => ({}),
   inlineOrder: (object) => object.position,
   inlineDefinition: (object) =>
     `${quote(object.name)} ${typeSql[object.dataType]}${
@@ -368,12 +400,31 @@ export const columnPostgres: PostgresObjectRendering<ColumnObject> = {
   },
 };
 
-export const primaryKeyPostgres = constraintPolicy<PrimaryKeyObject>(2);
+export const primaryKeyPostgres = constraintPolicy<PrimaryKeyObject>(2, true);
 export const uniqueConstraintPostgres =
-  constraintPolicy<UniqueConstraintObject>(3);
+  constraintPolicy<UniqueConstraintObject>(3, false);
 
 export const foreignKeyPostgres: PostgresObjectRendering<ForeignKeyObject> = {
   sortRank: 4,
+  invariantClaims: (object, snapshot) => {
+    const targetColumnsExist = object.referencedColumnIds.every((columnId) => {
+      const column = snapshot.objects[columnId];
+      return (
+        column?.kind === "column" && column.parentId === object.referencedTableId
+      );
+    });
+    return {
+      constraint: { ownerId: object.parentId, name: object.name },
+      ...(targetColumnsExist
+        ? {
+            foreignKeyTarget: {
+              tableId: object.referencedTableId,
+              columnIds: object.referencedColumnIds,
+            },
+          }
+        : {}),
+    };
+  },
   fullSchema: (object, context) => ({
     phase: 20,
     sql: constraintAddition(object, context),
@@ -404,7 +455,17 @@ export const foreignKeyPostgres: PostgresObjectRendering<ForeignKeyObject> = {
 
 export const indexPostgres: PostgresObjectRendering<IndexObject> = {
   sortRank: 5,
-  relationName: (object) => object.name,
+  invariantClaims: (object) => ({
+    relationName: object.name,
+    ...(object.unique
+      ? {
+          uniqueColumnTuple: {
+            tableId: object.parentId,
+            columnIds: object.columnIds,
+          },
+        }
+      : {}),
+  }),
   fullSchema: (object, context) => ({ phase: 30, sql: indexCreation(object, context) }),
   added: indexCreation,
   removed: (object, context) =>

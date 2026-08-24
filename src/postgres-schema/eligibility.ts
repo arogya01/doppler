@@ -1,7 +1,4 @@
-import type {
-  InvalidSchemaInvariantRule,
-  SupportedDataType,
-} from "../semantic-engine";
+import type { SupportedDataType } from "../semantic-engine";
 import type { ParsedPostgresDocument } from "./parser";
 
 export interface UnsupportedConstructProblem {
@@ -50,7 +47,6 @@ export interface NormalizedIndex {
 
 export interface EligiblePostgresSchema {
   readonly statements: readonly (NormalizedTable | NormalizedIndex)[];
-  readonly invariants: readonly NormalizedSchemaInvariant[];
   readonly referencedColumnNames: ReadonlyMap<
     NormalizedConstraint,
     readonly string[]
@@ -72,11 +68,6 @@ export type NormalizedSchemaObject =
   | NormalizedTable
   | NormalizedConstraint
   | NormalizedIndex;
-
-export interface NormalizedSchemaInvariant {
-  readonly rule: InvalidSchemaInvariantRule;
-  readonly objects: readonly NormalizedSchemaObject[];
-}
 
 type JsonObject = Record<string, unknown>;
 
@@ -839,25 +830,10 @@ function choosePostgresName(
   }
 }
 
-function sameNameSet(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  const leftNames = new Set(left);
-  const rightNames = new Set(right);
-  return (
-    leftNames.size === left.length &&
-    rightNames.size === right.length &&
-    left.every((name) => rightNames.has(name))
-  );
-}
-
 function applyPostgresNamingPolicy(
   statements: readonly (NormalizedTable | NormalizedIndex)[],
 ): EligiblePostgresSchema {
   const relationNames = new Map<string, NormalizedSchemaObject>();
-  const invariants: NormalizedSchemaInvariant[] = [];
   const namedStatements: (NormalizedTable | NormalizedIndex)[] = [];
 
   const registerRelationName = (
@@ -866,15 +842,7 @@ function applyPostgresNamingPolicy(
     subject: NormalizedSchemaObject,
   ): void => {
     const key = schemaNameKey(namespace, name);
-    const existing = relationNames.get(key);
-    if (existing) {
-      invariants.push({
-        rule: "relation-name-collision",
-        objects: [existing, subject],
-      });
-      return;
-    }
-    relationNames.set(key, subject);
+    if (!relationNames.has(key)) relationNames.set(key, subject);
   };
 
   for (const statement of statements) {
@@ -934,13 +902,7 @@ function applyPostgresNamingPolicy(
                   )),
             );
       const namedConstraint = { ...constraint, name };
-      const existingConstraint = tableConstraintNames.get(name);
-      if (existingConstraint) {
-        invariants.push({
-          rule: "constraint-name-collision",
-          objects: [existingConstraint, namedConstraint],
-        });
-      } else {
+      if (!tableConstraintNames.has(name)) {
         tableConstraintNames.set(name, namedConstraint);
       }
       if (hasBackingIndex) {
@@ -964,26 +926,6 @@ function applyPostgresNamingPolicy(
     if (!tablesByName.has(key)) {
       tablesByName.set(key, table);
     }
-    const primaryKeys = table.constraints.filter(
-      (constraint) => constraint.kind === "primary-key",
-    );
-    if (primaryKeys.length > 1) {
-      invariants.push({
-        rule: "multiple-primary-keys",
-        objects: [table, ...primaryKeys],
-      });
-    }
-  }
-
-  const uniqueIndexesByTable = new Map<string, NormalizedIndex[]>();
-  for (const statement of namedStatements) {
-    if (statement.kind !== "index" || !statement.unique) {
-      continue;
-    }
-    const key = schemaNameKey(statement.namespace, statement.tableName);
-    const indexes = uniqueIndexesByTable.get(key) ?? [];
-    indexes.push(statement);
-    uniqueIndexesByTable.set(key, indexes);
   }
 
   const referencedColumnNames = new Map<
@@ -1014,10 +956,6 @@ function applyPostgresNamingPolicy(
           (candidate) => candidate.kind === "primary-key",
         );
         if (primaryKeys.length !== 1) {
-          invariants.push({
-            rule: "foreign-key-target-not-unique",
-            objects: [constraint, targetTable],
-          });
           referencedColumnNames.set(constraint, []);
           continue;
         }
@@ -1025,34 +963,11 @@ function applyPostgresNamingPolicy(
       }
 
       referencedColumnNames.set(constraint, targetColumns);
-      const targetTableColumnNames = new Set(
-        targetTable.columns.map((column) => column.name),
-      );
-      if (!targetColumns.every((name) => targetTableColumnNames.has(name))) {
-        continue;
-      }
-
-      const constraintMatches = targetTable.constraints.some(
-        (candidate) =>
-          (candidate.kind === "primary-key" ||
-            candidate.kind === "unique-constraint") &&
-          sameNameSet(candidate.columnNames, targetColumns),
-      );
-      const indexMatches = (uniqueIndexesByTable.get(targetKey) ?? []).some(
-        (index) => sameNameSet(index.columnNames, targetColumns),
-      );
-      if (!constraintMatches && !indexMatches) {
-        invariants.push({
-          rule: "foreign-key-target-not-unique",
-          objects: [constraint, targetTable],
-        });
-      }
     }
   }
 
   return {
     statements: namedStatements,
-    invariants,
     referencedColumnNames,
   };
 }

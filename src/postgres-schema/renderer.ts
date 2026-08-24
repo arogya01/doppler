@@ -4,6 +4,7 @@ import {
   type ObjectKindRegistry,
 } from "../object-kinds/registry";
 import type { PostgresRenderingContext } from "../object-kinds/postgres-rendering";
+import { validatePostgresInvariants } from "./invariants";
 import {
   buildDependencyGraph,
   objectAddress,
@@ -203,6 +204,10 @@ export function renderSnapshot(
 ): RenderSnapshotResult {
   const validated = validateSchemaSnapshotWithRegistry(snapshot, registry);
   if (!validated.ok) return validated;
+  const invariantProblems = validatePostgresInvariants([validated.value], registry);
+  if (invariantProblems.length > 0) {
+    return { ok: false, problems: invariantProblems };
+  }
   const invalidIdentifierIds = invalidPostgresIdentifierObjectIds(
     validated.value,
   );

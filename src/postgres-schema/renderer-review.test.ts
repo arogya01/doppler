@@ -474,6 +474,187 @@ test("rejects an invalid rename target before migration SQL emission", () => {
   });
 });
 
+test("rejects schema-wide PostgreSQL relation-name collisions", () => {
+  const firstTable = id("table_first");
+  const firstColumn = id("column_first");
+  const firstIndex = id("index_first");
+  const secondTable = id("table_second");
+  const secondColumn = id("column_second");
+  const secondIndex = id("index_second");
+
+  expect(
+    postgresSchema.renderSnapshot(
+      schema(
+        table(firstTable, "first", [firstColumn]),
+        column(firstColumn, firstTable, "id", 0),
+        index(firstIndex, firstTable, "shared_idx", [firstColumn]),
+        table(secondTable, "second", [secondColumn]),
+        column(secondColumn, secondTable, "id", 0),
+        index(secondIndex, secondTable, "shared_idx", [secondColumn]),
+      ),
+    ),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-invariant",
+        rule: "relation-name-collision",
+        objectIds: [firstIndex, secondIndex],
+      },
+    ],
+  });
+});
+
+test("rejects multiple primary keys on one table", () => {
+  const accounts = id("table_accounts");
+  const accountId = id("column_account_id");
+  const accountCode = id("column_account_code");
+  const firstPrimaryKey = id("primary_key_first");
+  const secondPrimaryKey = id("primary_key_second");
+
+  expect(
+    postgresSchema.renderSnapshot(
+      schema(
+        table(accounts, "accounts", [accountId, accountCode]),
+        column(accountId, accounts, "id", 0),
+        column(accountCode, accounts, "code", 1),
+        {
+          id: firstPrimaryKey,
+          kind: "primary-key",
+          namespace: "public",
+          name: "accounts_first_pkey",
+          parentId: accounts,
+          columnIds: [accountId],
+        },
+        {
+          id: secondPrimaryKey,
+          kind: "primary-key",
+          namespace: "public",
+          name: "accounts_second_pkey",
+          parentId: accounts,
+          columnIds: [accountCode],
+        },
+      ),
+    ),
+  ).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-invariant",
+        rule: "multiple-primary-keys",
+        objectIds: [accounts, firstPrimaryKey, secondPrimaryKey],
+      },
+    ],
+  });
+});
+
+test("rejects a foreign key target tuple without a PostgreSQL unique key", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const child = id("table_child");
+  const childParentId = id("column_child_parent_id");
+  const childForeignKey = id("foreign_key_child_parent");
+  const invalid = schema(
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+    table(child, "child", [childParentId]),
+    column(childParentId, child, "parent_id", 0),
+    foreignKey(
+      childForeignKey,
+      child,
+      "child_parent_fkey",
+      [childParentId],
+      parent,
+      [parentId],
+    ),
+  );
+
+  expect(postgresSchema.renderSnapshot(invalid)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-invariant",
+        rule: "foreign-key-target-not-unique",
+        objectIds: [childForeignKey, parent],
+      },
+    ],
+  });
+});
+
+test("rejects a migration whose target violates PostgreSQL invariants", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const child = id("table_child");
+  const childParentId = id("column_child_parent_id");
+  const childForeignKey = id("foreign_key_child_parent");
+  const base = schema(
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+    table(child, "child", [childParentId]),
+    column(childParentId, child, "parent_id", 0),
+  );
+  const target = schema(
+    ...Object.values(base.objects),
+    foreignKey(
+      childForeignKey,
+      child,
+      "child_parent_fkey",
+      [childParentId],
+      parent,
+      [parentId],
+    ),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-invariant",
+        rule: "foreign-key-target-not-unique",
+        objectIds: [childForeignKey, parent],
+      },
+    ],
+  });
+});
+
+test("rejects a migration whose base violates PostgreSQL invariants", () => {
+  const parent = id("table_parent");
+  const parentId = id("column_parent_id");
+  const child = id("table_child");
+  const childParentId = id("column_child_parent_id");
+  const childForeignKey = id("foreign_key_child_parent");
+  const parentUnique = id("unique_parent_id");
+  const base = schema(
+    table(parent, "parent", [parentId]),
+    column(parentId, parent, "id", 0),
+    table(child, "child", [childParentId]),
+    column(childParentId, child, "parent_id", 0),
+    foreignKey(
+      childForeignKey,
+      child,
+      "child_parent_fkey",
+      [childParentId],
+      parent,
+      [parentId],
+    ),
+  );
+  const target = schema(
+    ...Object.values(base.objects),
+    unique(parentUnique, parent, "parent_id_key", [parentId]),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-schema-invariant",
+        rule: "foreign-key-target-not-unique",
+        objectIds: [childForeignKey, parent],
+      },
+    ],
+  });
+});
+
 test("rejects a transient schema-address swap", () => {
   const first = id("table_first");
   const firstId = id("column_first_id");

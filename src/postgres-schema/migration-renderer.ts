@@ -17,6 +17,7 @@ import {
   type UnsupportedRenderingProblem,
 } from "./renderer";
 import type { DatabaseObject } from "../semantic-engine/model";
+import { validatePostgresInvariants } from "./invariants";
 
 export type MigrationRenderingProblem = SemanticProblem | UnsupportedRenderingProblem;
 
@@ -137,12 +138,16 @@ function relationNameAfterRenames(
   registry: ObjectKindRegistry,
   recreateFromBaseIds: ReadonlySet<ObjectId>,
 ): string | undefined {
-  const baseName = handlerFor(registry, base).postgres.relationName?.(base);
+  const baseName = handlerFor(registry, base).postgres.invariantClaims(
+    base,
+    diff.base,
+  ).relationName;
   if (baseName === undefined || recreateFromBaseIds.has(base.id)) return baseName;
   const target = diff.target.objects[base.id];
   return target === undefined
     ? baseName
-    : handlerFor(registry, target).postgres.relationName?.(target) ?? baseName;
+    : handlerFor(registry, target).postgres.invariantClaims(target, diff.target)
+        .relationName ?? baseName;
 }
 
 function relationKey(namespace: string, name: string): string {
@@ -262,6 +267,13 @@ export function renderMigration(
   diff: SemanticDiff,
   registry: ObjectKindRegistry = objectKindRegistry,
 ): RenderMigrationResult {
+  const invariantProblems = validatePostgresInvariants(
+    [diff.base, diff.target],
+    registry,
+  );
+  if (invariantProblems.length > 0) {
+    return { ok: false, problems: invariantProblems };
+  }
   const invalidIdentifierIds = invalidPostgresIdentifierObjectIds(
     diff.base,
     diff.target,

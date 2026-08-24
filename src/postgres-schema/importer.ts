@@ -2,23 +2,23 @@ import {
   objectId,
   validateSchemaSnapshot,
   type DatabaseObject,
-  type InvalidSchemaInvariantProblem,
   type ObjectId,
   type SchemaSnapshot,
   type SemanticProblem,
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import { objectKindRegistry } from "../object-kinds/registry";
 import {
   evaluatePostgresEligibility,
   type EligiblePostgresSchema,
   type NormalizedColumn,
   type NormalizedConstraint,
   type NormalizedIndex,
-  type NormalizedSchemaObject,
   type NormalizedTable,
   type UnsupportedConstructProblem,
 } from "./eligibility";
 import { parsePostgresSql, type SqlSyntaxProblem } from "./parser";
+import { validatePostgresInvariants } from "./invariants";
 
 export type ImportSqlProblem =
   | SqlSyntaxProblem
@@ -155,30 +155,6 @@ function allocateSchemaIds(
       indexObjectIds,
     },
   };
-}
-
-function idForSchemaObject(
-  object: NormalizedSchemaObject,
-  ids: AllocatedSchemaIds,
-): ObjectId {
-  if (object.kind === "table") {
-    return ids.tableObjectIds.get(object)!;
-  }
-  if (object.kind === "index") {
-    return ids.indexObjectIds.get(object)!;
-  }
-  return ids.constraintObjectIds.get(object)!;
-}
-
-function schemaInvariantProblems(
-  schema: EligiblePostgresSchema,
-  ids: AllocatedSchemaIds,
-): readonly InvalidSchemaInvariantProblem[] {
-  return schema.invariants.map((invariant) => ({
-    kind: "invalid-schema-invariant",
-    rule: invariant.rule,
-    objectIds: invariant.objects.map((object) => idForSchemaObject(object, ids)),
-  }));
 }
 
 function assembleSnapshot(
@@ -341,9 +317,10 @@ export async function importSql(input: ImportSqlInput): Promise<ImportSqlResult>
     };
   }
 
-  const invariantProblems = schemaInvariantProblems(
-    eligible.value,
-    allocated.value,
+  const assembled = assembleSnapshot(eligible.value, allocated.value);
+  const invariantProblems = validatePostgresInvariants(
+    [assembled],
+    objectKindRegistry,
   );
   if (invariantProblems.length > 0) {
     return {
@@ -355,7 +332,7 @@ export async function importSql(input: ImportSqlInput): Promise<ImportSqlResult>
   }
 
   const validated = validateSchemaSnapshot(
-    assembleSnapshot(eligible.value, allocated.value),
+    assembled,
   );
   return validated.ok
     ? { ok: true, value: { snapshot: validated.value } }
