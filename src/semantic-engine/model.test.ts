@@ -1237,6 +1237,62 @@ test("validation rejects duplicate owned semantic addresses deterministically", 
   });
 });
 
+test("validation rejects the later cross-kind owned address collision", () => {
+  const firstId = objectId("index_a");
+  const secondId = objectId("unique_b");
+  const sharedName = "customers_email_key";
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [tableId]: {
+        id: tableId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [localColumnId],
+      },
+      [localColumnId]: {
+        id: localColumnId,
+        kind: "column",
+        namespace: "public",
+        parentId: tableId,
+        name: "email",
+        dataType: "text",
+        nullable: false,
+        position: 0,
+      },
+      [secondId]: {
+        id: secondId,
+        kind: "unique-constraint",
+        namespace: "public",
+        parentId: tableId,
+        name: sharedName,
+        columnIds: [localColumnId],
+      },
+      [firstId]: {
+        id: firstId,
+        kind: "index",
+        namespace: "public",
+        parentId: tableId,
+        name: sharedName,
+        columnIds: [localColumnId],
+        unique: true,
+      },
+    },
+  };
+
+  expect(validateSchemaSnapshot(snapshot)).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-address",
+        objectId: secondId,
+        reason: "duplicate-object-address",
+      },
+    ],
+  });
+});
+
 const ownedObjects = [
   {
     id: objectId("column_email"),

@@ -161,6 +161,29 @@ function hasDuplicates(ids: readonly ObjectId[]): boolean {
   return new Set(ids).size !== ids.length;
 }
 
+function objectAddressParts(
+  snapshot: SchemaSnapshot,
+  object: DatabaseObject,
+): readonly string[] | undefined {
+  if (object.kind === "table") {
+    return [object.namespace, object.name];
+  }
+
+  const owner = ownObject(snapshot, object.parentId);
+
+  return owner?.kind === "table"
+    ? [owner.namespace, owner.name, object.name]
+    : undefined;
+}
+
+function objectAddressKey(
+  snapshot: SchemaSnapshot,
+  object: DatabaseObject,
+): string | undefined {
+  const parts = objectAddressParts(snapshot, object);
+  return parts ? JSON.stringify(parts) : undefined;
+}
+
 function validateColumnReferences(
   snapshot: SchemaSnapshot,
   objectId: ObjectId,
@@ -283,26 +306,25 @@ function validateObjectReferences(
 }
 
 function validateUniqueObjectAddresses(
+  snapshot: SchemaSnapshot,
   entries: readonly (readonly [ObjectId, DatabaseObject])[],
   problems: SemanticProblem[],
 ): void {
-  const tableAddresses = new Set<string>();
-  const ownedAddresses = new Set<string>();
+  const addresses = new Set<string>();
 
   for (const [registryId, object] of entries) {
-    const addressKey =
-      object.kind === "table"
-        ? JSON.stringify([object.namespace, object.name])
-        : JSON.stringify([object.parentId, object.kind, object.name]);
-    const seenAddresses =
-      object.kind === "table" ? tableAddresses : ownedAddresses;
+    const addressKey = objectAddressKey(snapshot, object);
 
-    if (seenAddresses.has(addressKey)) {
+    if (!addressKey) {
+      continue;
+    }
+
+    if (addresses.has(addressKey)) {
       problems.push(
         invalidAddressProblem(registryId, "duplicate-object-address"),
       );
     } else {
-      seenAddresses.add(addressKey);
+      addresses.add(addressKey);
     }
   }
 }
@@ -407,7 +429,7 @@ export function validateSchemaSnapshot(
   }
 
   validateObjectReferences(snapshot, entries, problems);
-  validateUniqueObjectAddresses(entries, problems);
+  validateUniqueObjectAddresses(snapshot, entries, problems);
 
   if (problems.length > 0) {
     return { ok: false, problems };
@@ -434,7 +456,7 @@ export function objectAddress(
   }
 
   if (object.kind === "table") {
-    return { ok: true, value: [object.namespace, object.name] };
+    return { ok: true, value: objectAddressParts(snapshot, object)! };
   }
 
   const directOwnerId = object.parentId;
@@ -486,6 +508,6 @@ export function objectAddress(
 
   return {
     ok: true,
-    value: [current.namespace, current.name, object.name],
+    value: objectAddressParts(snapshot, object)!,
   };
 }
