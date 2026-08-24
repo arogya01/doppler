@@ -33,6 +33,8 @@ export type BuiltInMergeRuleCode =
   | "drop-versus-modify"
   | "drop-versus-new-dependency"
   | "independent-creations-same-address"
+  | "overlapping-automatic-changes"
+  | "overlapping-change"
   | "invalid-proposed-snapshot";
 
 export type MergeRuleCode = string;
@@ -58,7 +60,7 @@ export interface ProofValidation {
 
 export interface MergeProof {
   readonly proofKey: string;
-  readonly outcome: "automatic" | "conflict" | "resolved";
+  readonly outcome: "automatic" | "conflict";
   readonly status: "automatic" | "unresolved" | "resolved";
   readonly objectIds: readonly ObjectId[];
   readonly baseFacts: readonly ProofFact[];
@@ -74,7 +76,7 @@ export interface MergeProof {
 export interface SemanticChangeCard {
   readonly key: string;
   readonly proofKey: string;
-  readonly outcome: "automatic" | "conflict" | "resolved";
+  readonly outcome: "automatic" | "conflict";
   readonly status: "automatic" | "unresolved" | "resolved";
   readonly objectIds: readonly ObjectId[];
   readonly summary: string;
@@ -444,6 +446,8 @@ interface MergeDecision {
   readonly safeObject?: DatabaseObject;
   readonly applyChoice?: Choice;
   readonly wholeSnapshot?: boolean;
+  readonly automaticMembers?: readonly MergeDecision[];
+  readonly contestedFactLocators?: readonly ContestedFactLocator[];
 }
 
 type OperationApplier = (input: {
@@ -451,19 +455,84 @@ type OperationApplier = (input: {
   readonly operation: SchemaOperation;
 }) => SemanticResult<{ readonly snapshot: ValidatedSchemaSnapshot }>;
 
-function operationObjectIds(operation: SchemaOperation): readonly ObjectId[] {
-  switch (operation.kind) {
-    case "add-table":
-      return [operation.table.id];
-    case "add-column":
-      return [operation.tableId, operation.column.id];
-    case "add-index":
-      return [operation.tableId, operation.index.id];
-    case "rename-object":
-    case "change-column":
-    case "remove-object":
-      return [operation.objectId];
+interface ContestedFact {
+  readonly objectId: ObjectId;
+  readonly aspect: "presence" | "object" | "name" | "property";
+  readonly property?: string;
+  readonly leftValue: unknown;
+  readonly rightValue: unknown;
+}
+
+type ContestedFactLocator = Omit<
+  ContestedFact,
+  "leftValue" | "rightValue"
+>;
+
+function contestedFactValue(
+  snapshot: SchemaSnapshot,
+  fact: ContestedFactLocator,
+): unknown {
+  const object = ownObject(snapshot, fact.objectId);
+  if (fact.aspect === "presence") return object !== undefined;
+  if (fact.aspect === "object") return object;
+  if (fact.aspect === "name") return object?.name;
+  return object === undefined || fact.property === undefined
+    ? undefined
+    : (object as unknown as Readonly<Record<string, unknown>>)[fact.property];
+}
+
+function factLocatorsForChanges(
+  changes: readonly SemanticChange[],
+): readonly ContestedFactLocator[] {
+  const facts = new Map<string, ContestedFactLocator>();
+  for (const change of changes) {
+    const fact: ContestedFactLocator =
+      change.kind === "added" || change.kind === "removed"
+        ? { objectId: change.objectId, aspect: "presence" }
+        : change.kind === "renamed"
+          ? { objectId: change.objectId, aspect: "name" }
+          : {
+              objectId: change.objectId,
+              aspect: "property",
+              property: change.property,
+            };
+    facts.set(stableValue(fact), fact);
   }
+  return [...facts.values()].sort((left, right) =>
+    compareText(stableValue(left), stableValue(right)),
+  );
+}
+
+function uniqueFactLocators(
+  locators: readonly ContestedFactLocator[],
+): readonly ContestedFactLocator[] {
+  const unique = new Map<string, ContestedFactLocator>();
+  for (const locator of locators) unique.set(stableValue(locator), locator);
+  return [...unique.values()].sort((left, right) =>
+    compareText(stableValue(left), stableValue(right)),
+  );
+}
+
+function contestedFacts(
+  decision: MergeDecision,
+  snapshots: Readonly<Record<Choice, ValidatedSchemaSnapshot>>,
+): readonly ContestedFact[] {
+  const locators = decision.contestedFactLocators ?? factLocatorsForChanges([
+    ...decision.leftChanges,
+    ...decision.rightChanges,
+  ]);
+  return locators
+    .map((fact) => ({
+      ...fact,
+      leftValue: cloneValue(contestedFactValue(snapshots.left, fact)),
+      rightValue: cloneValue(contestedFactValue(snapshots.right, fact)),
+    }))
+    .filter((fact) =>
+      stableValue(fact.leftValue) !== stableValue(fact.rightValue),
+    )
+    .sort((left, right) =>
+      compareText(stableValue(left), stableValue(right)),
+    );
 }
 
 const ruleSummaries: Readonly<Record<BuiltInMergeRuleCode, string>> = {
@@ -478,6 +547,10 @@ const ruleSummaries: Readonly<Record<BuiltInMergeRuleCode, string>> = {
     "One branch drops an identity required by a new dependency.",
   "independent-creations-same-address":
     "Independent identities claim the same database address.",
+  "overlapping-automatic-changes":
+    "Compatible lifecycle decisions overlap and must be applied together.",
+  "overlapping-change":
+    "Multiple conflicting lifecycle decisions overlap.",
   "invalid-proposed-snapshot":
     "The combined proposal does not pass whole-snapshot validation.",
 };
@@ -1023,6 +1096,7 @@ function objectDecision(
       ...shared,
       outcome: "conflict",
       rule: mergeRule("same-property"),
+      contestedFactLocators: [{ objectId, aspect: "object" }],
     };
   }
   if (!leftObject && !rightObject) {
@@ -1066,6 +1140,7 @@ function objectDecision(
       outcome: "conflict",
       rule: mergeRule("competing-rename"),
       safeObject,
+      contestedFactLocators: [{ objectId, aspect: "name" }],
     };
   }
   if (merged.outcome === "conflict") {
@@ -1079,6 +1154,11 @@ function objectDecision(
       outcome: "conflict",
       rule: cloneValue(merged.rule),
       safeObject,
+      contestedFactLocators: merged.conflictingProperties.map((property) => ({
+        objectId,
+        aspect: "property" as const,
+        property,
+      })),
     };
   }
   if (leftRenamed || rightRenamed) {
@@ -1092,6 +1172,147 @@ function objectDecision(
     rule: cloneValue(merged.rule),
     automaticObject: safeObject,
   };
+}
+
+function uniqueChanges(
+  changes: readonly SemanticChange[],
+): readonly SemanticChange[] {
+  const unique = new Map<string, SemanticChange>();
+  for (const change of changes) unique.set(stableValue(change), change);
+  return [...unique.values()].sort((left, right) =>
+    compareText(stableValue(left), stableValue(right)),
+  );
+}
+
+function orderedAutomaticMembers(
+  members: readonly MergeDecision[],
+): readonly MergeDecision[] {
+  const fallbackOrder = (left: MergeDecision, right: MergeDecision) => (
+    right.affectedIds.length - left.affectedIds.length ||
+      compareText(
+        proofKey(left.rule.code, left.objectIds),
+        proofKey(right.rule.code, right.objectIds),
+      )
+  );
+  const remaining = [...members].sort(fallbackOrder);
+  const ordered: MergeDecision[] = [];
+  while (remaining.length > 0) {
+    const ready = remaining.filter((candidate) => {
+      const candidatePrimary =
+        candidate.primaryObjectId ?? candidate.objectIds[0]!;
+      return !remaining.some((peer) => {
+        if (peer === candidate) return false;
+        const peerPrimary = peer.primaryObjectId ?? peer.objectIds[0]!;
+        return (
+          peer.affectedIds.includes(candidatePrimary) &&
+          !candidate.affectedIds.includes(peerPrimary)
+        );
+      });
+    });
+    const next = [...(ready.length > 0 ? ready : remaining)].sort(
+      fallbackOrder,
+    )[0]!;
+    ordered.push(next);
+    remaining.splice(remaining.indexOf(next), 1);
+  }
+  return ordered;
+}
+
+function planDecisionComponents(
+  candidates: readonly MergeDecision[],
+): readonly MergeDecision[] {
+  const visited = new Set<MergeDecision>();
+  const components: MergeDecision[] = [];
+  const orderedCandidates = [...candidates].sort((left, right) =>
+    compareText(
+      stableValue(left.affectedIds),
+      stableValue(right.affectedIds),
+    ) || compareText(
+      proofKey(left.rule.code, left.objectIds),
+      proofKey(right.rule.code, right.objectIds),
+    ),
+  );
+
+  for (const candidate of orderedCandidates) {
+    if (visited.has(candidate)) continue;
+    const pending = [candidate];
+    const members: MergeDecision[] = [];
+    visited.add(candidate);
+    while (pending.length > 0) {
+      const current = pending.shift()!;
+      members.push(current);
+      for (const peer of orderedCandidates) {
+        if (
+          visited.has(peer) ||
+          !intersects(current.affectedIds, peer.affectedIds)
+        ) {
+          continue;
+        }
+        visited.add(peer);
+        pending.push(peer);
+      }
+    }
+    if (members.length === 1) {
+      components.push(members[0]!);
+      continue;
+    }
+
+    const conflicts = members.filter(({ outcome }) => outcome === "conflict");
+    const objectIds = [...new Set(
+      members.flatMap(({ objectIds: ids }) => ids),
+    )].sort(compareText);
+    const affectedIds = [...new Set(
+      members.flatMap(({ affectedIds: ids }) => ids),
+    )].sort(compareText);
+    const leftChanges = uniqueChanges(
+      members.flatMap(({ leftChanges: changes }) => changes),
+    );
+    const rightChanges = uniqueChanges(
+      members.flatMap(({ rightChanges: changes }) => changes),
+    );
+    if (conflicts.length === 0) {
+      components.push({
+        outcome: "automatic",
+        rule: mergeRule("overlapping-automatic-changes"),
+        objectIds,
+        affectedIds,
+        leftChanges,
+        rightChanges,
+        automaticMembers: orderedAutomaticMembers(members),
+      });
+      continue;
+    }
+
+    components.push({
+      outcome: "conflict",
+      rule: conflicts.length === 1
+        ? cloneValue(conflicts[0]!.rule)
+        : mergeRule("overlapping-change"),
+      objectIds,
+      affectedIds,
+      leftChanges,
+      rightChanges,
+      contestedFactLocators: uniqueFactLocators(
+        conflicts.flatMap((conflict) =>
+          conflict.contestedFactLocators ?? factLocatorsForChanges([
+            ...conflict.leftChanges,
+            ...conflict.rightChanges,
+          ]),
+        ),
+      ),
+      ...(conflicts.length === 1 && conflicts[0]!.dependencyPath
+        ? { dependencyPath: [...conflicts[0]!.dependencyPath] }
+        : {}),
+      applyChoice: "base",
+    });
+  }
+
+  return components.sort((left, right) =>
+    compareText(
+      proofKey(left.rule.code, left.objectIds),
+      proofKey(right.rule.code, right.objectIds),
+    ),
+  );
 }
 
 function decisionProof(
@@ -1113,7 +1334,7 @@ function decisionProof(
   }
   return {
     proofKey: key,
-    outcome: status === "resolved" ? "resolved" : decision.outcome,
+    outcome: decision.outcome,
     status,
     objectIds: [...decision.objectIds],
     baseFacts:
@@ -1164,6 +1385,12 @@ function applyDecision(
   choice: Choice | "automatic" | "safe",
   snapshots: Readonly<Record<Choice, ValidatedSchemaSnapshot>>,
 ): void {
+  if (choice === "automatic" && decision.automaticMembers) {
+    for (const member of decision.automaticMembers) {
+      applyDecision(objects, member, "automatic", snapshots);
+    }
+    return;
+  }
   if (decision.wholeSnapshot) {
     const selected =
       choice === "left" || choice === "right" ? snapshots[choice] : snapshots.base;
@@ -1319,7 +1546,7 @@ export function analyzeMerge(
     leftChanges,
     rightChanges,
   );
-  const decisions = [...cross.decisions];
+  const decisionCandidates = [...cross.decisions];
   const changedIds = [...new Set([
     ...leftChanges.keys(),
     ...rightChanges.keys(),
@@ -1337,18 +1564,14 @@ export function analyzeMerge(
         rightChanges.get(objectId) ?? [],
       ),
     );
-  for (const candidate of [
-    ...objectCandidates.filter(({ affectedIds }) => affectedIds.length > 1),
-    ...objectCandidates.filter(({ affectedIds }) => affectedIds.length === 1),
-  ]) {
-    if (candidate.affectedIds.some((id) => cross.reserved.has(id))) continue;
-    decisions.push({
+  for (const candidate of objectCandidates) {
+    decisionCandidates.push({
       ...candidate,
       leftChanges: changesForIds(leftChanges, candidate.affectedIds),
       rightChanges: changesForIds(rightChanges, candidate.affectedIds),
     });
-    for (const id of candidate.affectedIds) cross.reserved.add(id);
   }
+  const decisions = [...planDecisionComponents(decisionCandidates)];
   decisions.sort((first, second) => {
     const firstKey = proofKey(first.rule.code, first.objectIds);
     const secondKey = proofKey(second.rule.code, second.objectIds);
@@ -1423,19 +1646,6 @@ export function analyzeMerge(
         conflictId: resolution.conflictId,
         reason: "stale-conflict",
       });
-    } else if (
-      resolution.kind === "guided" &&
-      !resolution.operations.some((operation) =>
-        operationObjectIds(operation).some((id) =>
-          decision.affectedIds.includes(id),
-        ),
-      )
-    ) {
-      resolutionProblems.push({
-        kind: "invalid-conflict-resolution",
-        conflictId: resolution.conflictId,
-        reason: "irrelevant-guided-resolution",
-      });
     } else {
       resolutionById.set(resolution.conflictId, resolution);
     }
@@ -1454,7 +1664,10 @@ export function analyzeMerge(
   }
 
   const objects = cloneValue(base.value.objects) as Record<ObjectId, DatabaseObject>;
-  const guidedResolutions: Extract<ConflictResolution, { kind: "guided" }>[] = [];
+  const guidedResolutions: {
+    readonly resolution: Extract<ConflictResolution, { kind: "guided" }>;
+    readonly decision: MergeDecision;
+  }[] = [];
   for (const decision of decisions) {
     if (decision.outcome === "automatic") {
       applyDecision(objects, decision, "automatic", snapshots);
@@ -1470,7 +1683,7 @@ export function analyzeMerge(
       applyDecision(objects, decision, "right", snapshots);
     } else {
       applyDecision(objects, decision, "safe", snapshots);
-      guidedResolutions.push(resolution);
+      guidedResolutions.push({ resolution, decision });
     }
   }
   if (validationDecision) {
@@ -1487,14 +1700,15 @@ export function analyzeMerge(
       applyDecision(objects, validationDecision, "right", snapshots);
     } else if (resolution?.kind === "guided") {
       applyDecision(objects, validationDecision, "base", snapshots);
-      guidedResolutions.push(resolution);
+      guidedResolutions.push({ resolution, decision: validationDecision });
     }
   }
 
   let proposedSnapshot: SchemaSnapshot = { formatVersion: 1, objects };
-  for (const resolution of guidedResolutions.sort((first, second) =>
-    compareText(first.conflictId, second.conflictId),
+  for (const guided of guidedResolutions.sort((first, second) =>
+    compareText(first.resolution.conflictId, second.resolution.conflictId),
   )) {
+    const { resolution, decision } = guided;
     if (!applyOperation) {
       return {
         ok: false,
@@ -1527,6 +1741,24 @@ export function analyzeMerge(
             kind: "invalid-conflict-resolution",
             conflictId: resolution.conflictId,
             reason: "no-op-guided-resolution",
+          },
+        ],
+      };
+    }
+    const facts = contestedFacts(decision, snapshots);
+    if (
+      !facts.some((fact) =>
+        stableValue(contestedFactValue(validBeforeOperation.value, fact)) !==
+        stableValue(contestedFactValue(current, fact)),
+      )
+    ) {
+      return {
+        ok: false,
+        problems: [
+          {
+            kind: "invalid-conflict-resolution",
+            conflictId: resolution.conflictId,
+            reason: "irrelevant-guided-resolution",
           },
         ],
       };

@@ -11,6 +11,7 @@ import {
   mergeConflictId,
   objectId,
   type ColumnObject,
+  type IndexObject,
   type ObjectId,
   type SchemaSnapshot,
   type TableObject,
@@ -217,6 +218,115 @@ describe("proof-based three-way merge", () => {
     });
   });
 
+  test("composes overlapping automatic owner, member, and index decisions without loss", () => {
+    const columnName = objectId("column_component_name");
+    const componentBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [indexEmail]: {
+          id: indexEmail,
+          kind: "index",
+          namespace: "public",
+          name: "customers_lookup_idx",
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+          unique: false,
+        },
+      },
+    };
+    const newColumn: ColumnObject = {
+      id: columnName,
+      kind: "column",
+      namespace: "public",
+      name: "name",
+      parentId: tableCustomers,
+      dataType: "text",
+      nullable: false,
+      position: 1,
+    };
+    const left: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [columnName]: newColumn,
+        [indexEmail]: {
+          ...(componentBase.objects[indexEmail] as IndexObject),
+          columnIds: [columnEmail, columnName],
+        },
+        [columnEmail]: componentBase.objects[columnEmail]!,
+        [tableCustomers]: {
+          ...(componentBase.objects[tableCustomers] as TableObject),
+          columnIds: [columnEmail, columnName],
+        },
+      },
+    };
+    const reorderedLeft: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [tableCustomers]: left.objects[tableCustomers]!,
+        [columnEmail]: left.objects[columnEmail]!,
+        [indexEmail]: left.objects[indexEmail]!,
+        [columnName]: left.objects[columnName]!,
+      },
+    };
+    const right: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...componentBase.objects,
+        [indexEmail]: {
+          ...(componentBase.objects[indexEmail] as IndexObject),
+          unique: true,
+        },
+      },
+    };
+    const engine = createSemanticEngine(objectKindRegistry);
+    const forward = engine.analyzeMerge({
+      base: componentBase,
+      left,
+      right,
+      resolutions: [],
+    });
+    const reordered = engine.analyzeMerge({
+      base: componentBase,
+      left: reorderedLeft,
+      right,
+      resolutions: [],
+    });
+    const swapped = engine.analyzeMerge({
+      base: componentBase,
+      left: right,
+      right: left,
+      resolutions: [],
+    });
+
+    expect(forward.ok && reordered.ok && swapped.ok).toBe(true);
+    if (!forward.ok || !reordered.ok || !swapped.ok) return;
+    expect(forward.value.conflicts).toEqual([]);
+    expect(forward.value.proposedSnapshot.objects[tableCustomers]).toMatchObject({
+      columnIds: [columnEmail, columnName],
+    });
+    expect(forward.value.proposedSnapshot.objects[columnName]).toEqual(
+      newColumn,
+    );
+    expect(forward.value.proposedSnapshot.objects[indexEmail]).toMatchObject({
+      columnIds: [columnEmail, columnName],
+      unique: true,
+    });
+    expect(forward.value.proofs).toHaveLength(1);
+    expect(forward.value.proofs[0]).toMatchObject({
+      outcome: "automatic",
+      status: "automatic",
+      objectIds: [columnName, indexEmail, tableCustomers].sort(),
+    });
+    expect(reordered.value).toEqual(forward.value);
+    expect(swapped.value.proposedSnapshot).toEqual(
+      forward.value.proposedSnapshot,
+    );
+    expect(swapped.value.proofs.map(({ proofKey }) => proofKey)).toEqual(
+      forward.value.proofs.map(({ proofKey }) => proofKey),
+    );
+  });
+
   test("delegates existing-object property merging to its registered handler", () => {
     let calls = 0;
     const registry = {
@@ -304,12 +414,12 @@ describe("proof-based three-way merge", () => {
         conflicts: [],
         proofs: [
           {
-            outcome: "resolved",
+            outcome: "conflict",
             status: "resolved",
             resolution: { kind: "use-right" },
           },
         ],
-        changeCards: [{ outcome: "resolved", status: "resolved" }],
+        changeCards: [{ outcome: "conflict", status: "resolved" }],
       },
     });
   });
@@ -335,7 +445,7 @@ describe("proof-based three-way merge", () => {
         proposedSnapshot: { objects: { [columnEmail]: { name: "email" } } },
         proofs: [
           {
-            outcome: "resolved",
+            outcome: "conflict",
             status: "resolved",
             resolution: { kind: "keep-base", conflictId: conflict },
             conclusion: "The conflict is resolved by keep-base.",
@@ -369,7 +479,7 @@ describe("proof-based three-way merge", () => {
         },
         proofs: [
           {
-            outcome: "resolved",
+            outcome: "conflict",
             status: "resolved",
             resolution: {
               kind: "guided",
@@ -387,6 +497,16 @@ describe("proof-based three-way merge", () => {
         ],
       },
     });
+
+    const resolved = engine.analyzeMerge({
+      ...input,
+      resolutions: [{ kind: "keep-base", conflictId: conflict }],
+    });
+    if (resolved.ok) {
+      const lockedOutcomes: readonly ("automatic" | "conflict")[] =
+        resolved.value.proofs.map(({ outcome }) => outcome);
+      expect(lockedOutcomes).toEqual(["conflict"]);
+    }
   });
 
   test("rejects stale and duplicate conflict resolutions", () => {
@@ -485,6 +605,34 @@ describe("proof-based three-way merge", () => {
                 kind: "rename-object",
                 objectId: tableCustomers,
                 name: "renamed_customers",
+              },
+            ],
+          },
+        ],
+      }),
+    ).toEqual({
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-conflict-resolution",
+          conflictId: conflict,
+          reason: "irrelevant-guided-resolution",
+        },
+      ],
+    });
+
+    expect(
+      engine.analyzeMerge({
+        ...input,
+        resolutions: [
+          {
+            kind: "guided",
+            conflictId: conflict,
+            operations: [
+              {
+                kind: "change-column",
+                objectId: columnEmail,
+                nullable: true,
               },
             ],
           },
@@ -1045,6 +1193,12 @@ describe("proof-based three-way merge", () => {
       objectIds: [leftColumn, rightColumn, tableCustomers].sort(),
     });
     expect(unresolved.value.validation[0]).toMatchObject({ ok: true });
+    expect(unresolved.value.proofs).toHaveLength(1);
+    expect(unresolved.value.proofs[0]).toMatchObject({
+      outcome: "conflict",
+      status: "unresolved",
+      objectIds: [leftColumn, rightColumn, tableCustomers].sort(),
+    });
     const conflict = unresolved.value.conflicts[0]!;
     const useLeft = engine.analyzeMerge({
       base,
@@ -1066,6 +1220,87 @@ describe("proof-based three-way merge", () => {
       ok: true,
       value: { conflicts: [], proposedSnapshot: right },
     });
+  });
+
+  test("collapses multiple overlapping conflicts into one conservative component", () => {
+    const leftColumn = objectId("column_overlap_left");
+    const rightColumn = objectId("column_overlap_right");
+    const branch = (
+      columnId: ObjectId,
+      columnName: string,
+      indexName: string,
+    ): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        [tableCustomers]: {
+          ...(indexedEmail.objects[tableCustomers] as TableObject),
+          columnIds: [columnEmail, columnId],
+        },
+        [columnEmail]: indexedEmail.objects[columnEmail]!,
+        [columnId]: {
+          id: columnId,
+          kind: "column",
+          namespace: "public",
+          name: columnName,
+          parentId: tableCustomers,
+          dataType: "text",
+          nullable: false,
+          position: 1,
+        },
+        [indexEmail]: {
+          ...(indexedEmail.objects[indexEmail] as IndexObject),
+          name: indexName,
+          columnIds: [columnEmail, columnId],
+        },
+      },
+    });
+    const left = branch(leftColumn, "left_value", "left_lookup_idx");
+    const right = branch(rightColumn, "right_value", "right_lookup_idx");
+    const engine = createSemanticEngine(objectKindRegistry);
+    const unresolved = engine.analyzeMerge({
+      base: indexedEmail,
+      left,
+      right,
+      resolutions: [],
+    });
+    const swapped = engine.analyzeMerge({
+      base: indexedEmail,
+      left: right,
+      right: left,
+      resolutions: [],
+    });
+
+    expect(unresolved.ok && swapped.ok).toBe(true);
+    if (!unresolved.ok || !swapped.ok) return;
+    expect(unresolved.value.conflicts).toHaveLength(1);
+    expect(unresolved.value.proofs).toHaveLength(1);
+    expect(unresolved.value.conflicts[0]).toMatchObject({
+      rule: { code: "overlapping-change" },
+      objectIds: [
+        leftColumn,
+        rightColumn,
+        indexEmail,
+        tableCustomers,
+      ].sort(),
+    });
+    expect(swapped.value.conflicts).toEqual(unresolved.value.conflicts);
+    const conflict = unresolved.value.conflicts[0]!;
+    expect(
+      engine.analyzeMerge({
+        base: indexedEmail,
+        left,
+        right,
+        resolutions: [{ kind: "use-left", conflictId: conflict.id }],
+      }),
+    ).toMatchObject({ ok: true, value: { conflicts: [], proposedSnapshot: left } });
+    expect(
+      engine.analyzeMerge({
+        base: indexedEmail,
+        left,
+        right,
+        resolutions: [{ kind: "use-right", conflictId: conflict.id }],
+      }),
+    ).toMatchObject({ ok: true, value: { conflicts: [], proposedSnapshot: right } });
   });
 
   test("turns whole-proposal validation failures into explicit conflicts", () => {
