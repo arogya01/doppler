@@ -551,8 +551,10 @@ export function renderMigration(
     if (!providerWillBeReplaced) continue;
     const drop = handlerFor(registry, target).postgres.removed(target, context);
     const add = handlerFor(registry, target).postgres.added(target, context);
-    if (drop) preDrops.set(target.id, drop);
-    if (add) deferredAdds.set(target.id, add);
+    if (drop && !preDrops.has(target.id)) preDrops.set(target.id, drop);
+    if (add && !deferredAdds.has(target.id)) {
+      deferredAdds.set(target.id, add);
+    }
   }
   if (problems.length > 0) return { ok: false, problems };
 

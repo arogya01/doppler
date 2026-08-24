@@ -488,6 +488,70 @@ ALTER TABLE "public"."child"
   });
 });
 
+test("preserves moved-FK source and target actions during provider rebinding", () => {
+  const source = id("table_source");
+  const sourceRef = id("column_source_ref");
+  const destination = id("table_destination");
+  const destinationRef = id("column_destination_ref");
+  const oldTarget = id("table_old_target");
+  const oldTargetId = id("column_old_target_id");
+  const newTarget = id("table_new_target");
+  const newTargetId = id("column_new_target_id");
+  const oldProvider = id("unique_old_provider");
+  const newProvider = id("unique_new_provider");
+  const fk = id("foreign_key_moved");
+  const common = [
+    table(source, "source", [sourceRef]),
+    column(sourceRef, source, "target_id", 0),
+    table(destination, "destination", [destinationRef]),
+    column(destinationRef, destination, "target_id", 0),
+    table(oldTarget, "old_target", [oldTargetId]),
+    column(oldTargetId, oldTarget, "id", 0),
+    table(newTarget, "new_target", [newTargetId]),
+    column(newTargetId, newTarget, "id", 0),
+  ] as const;
+  const base = schema(
+    ...common,
+    unique(oldProvider, oldTarget, "old_target_id_key", [oldTargetId]),
+    foreignKey(
+      fk,
+      source,
+      "moved_target_fkey",
+      [sourceRef],
+      oldTarget,
+      [oldTargetId],
+    ),
+  );
+  const target = schema(
+    ...common,
+    unique(newProvider, newTarget, "new_target_id_key", [newTargetId]),
+    foreignKey(
+      fk,
+      destination,
+      "moved_target_fkey",
+      [destinationRef],
+      newTarget,
+      [newTargetId],
+    ),
+  );
+
+  expect(postgresSchema.renderMigration(compare(base, target))).toEqual({
+    ok: true,
+    value: `ALTER TABLE "public"."source"
+  DROP CONSTRAINT "moved_target_fkey";
+
+ALTER TABLE "public"."old_target"
+  DROP CONSTRAINT "old_target_id_key";
+
+ALTER TABLE "public"."new_target"
+  ADD CONSTRAINT "new_target_id_key" UNIQUE ("id");
+
+ALTER TABLE "public"."destination"
+  ADD CONSTRAINT "moved_target_fkey" FOREIGN KEY ("target_id") REFERENCES "public"."new_target" ("id");
+`,
+  });
+});
+
 test("rejects adding a column into the middle of an existing table", () => {
   const users = id("table_users");
   const first = id("column_first");
