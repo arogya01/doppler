@@ -1,12 +1,22 @@
 import { importSql } from "./importer";
+import {
+  objectKindRegistry,
+  type ObjectKindRegistry,
+} from "../object-kinds/registry";
 import { renderMigration } from "./migration-renderer";
 import { renderSnapshot } from "./renderer";
 
-export const postgresSchema = {
-  importSql,
-  renderMigration,
-  renderSnapshot,
-} as const;
+export function createPostgresSchemaAdapter(registry: ObjectKindRegistry) {
+  return {
+    importSql,
+    renderMigration: (diff: Parameters<typeof renderMigration>[0]) =>
+      renderMigration(diff, registry),
+    renderSnapshot: (snapshot: Parameters<typeof renderSnapshot>[0]) =>
+      renderSnapshot(snapshot, registry),
+  } as const;
+}
+
+export const postgresSchema = createPostgresSchemaAdapter(objectKindRegistry);
 
 export {
   importSql,

@@ -57,6 +57,17 @@ export interface EligiblePostgresSchema {
   >;
 }
 
+interface NormalizedAlterForeignKey {
+  readonly kind: "alter-foreign-key";
+  readonly namespace: string;
+  readonly tableName: string;
+  readonly constraint: Extract<
+    NormalizedConstraint,
+    { readonly kind: "foreign-key" }
+  >;
+  readonly path: string;
+}
+
 export type NormalizedSchemaObject =
   | NormalizedTable
   | NormalizedConstraint
@@ -697,6 +708,67 @@ function normalizeCreateIndex(
   };
 }
 
+function normalizeAlterForeignKey(
+  value: JsonObject,
+  statementPath: string,
+  problems: UnsupportedConstructProblem[],
+): NormalizedAlterForeignKey | undefined {
+  const relation = rangeVar(value.relation);
+  validateRangeVar(value.relation, `${statementPath}.relation`, problems);
+  if (string(value.objtype) !== "OBJECT_TABLE") {
+    unsupported(problems, `${statementPath}.objtype`, "non-table ALTER target");
+  }
+  if (value.missing_ok === true) {
+    unsupported(problems, `${statementPath}.missing_ok`, "ALTER TABLE IF EXISTS");
+  }
+  const commands = array(value.cmds);
+  if (commands.length !== 1) {
+    unsupported(
+      problems,
+      `${statementPath}.cmds`,
+      "multiple ALTER TABLE commands",
+    );
+    return undefined;
+  }
+  const commandPath = `${statementPath}.cmds[0].AlterTableCmd`;
+  const command = wrapped(commands[0], "AlterTableCmd");
+  if (!command || string(command.subtype) !== "AT_AddConstraint") {
+    unsupported(
+      problems,
+      commandPath,
+      string(command?.subtype) || "ALTER TABLE command",
+    );
+    return undefined;
+  }
+  if (
+    string(command.name) !== "" ||
+    command.missing_ok === true ||
+    command.recurse === true ||
+    string(command.behavior) !== "DROP_RESTRICT"
+  ) {
+    unsupported(problems, commandPath, "non-canonical ADD CONSTRAINT options");
+  }
+  const constraintPath = `${commandPath}.def.Constraint`;
+  const constraint = wrapped(command.def, "Constraint");
+  const normalized = constraint ? normalizeConstraint(constraint) : undefined;
+  if (!constraint || normalized?.kind !== "foreign-key") {
+    unsupported(
+      problems,
+      constraintPath,
+      "ALTER TABLE constraint other than foreign key",
+    );
+    return undefined;
+  }
+  validateConstraintOptions(constraint, constraintPath, problems);
+  return {
+    kind: "alter-foreign-key",
+    namespace: relation.namespace,
+    tableName: relation.name,
+    constraint: normalized,
+    path: statementPath,
+  };
+}
+
 function schemaNameKey(namespace: string, name: string): string {
   return JSON.stringify([namespace, name]);
 }
@@ -994,7 +1066,11 @@ export function evaluatePostgresEligibility(
       readonly problems: readonly UnsupportedConstructProblem[];
     } {
   const problems: UnsupportedConstructProblem[] = [];
-  const statements: (NormalizedTable | NormalizedIndex)[] = [];
+  const statements: (
+    | NormalizedTable
+    | NormalizedIndex
+    | NormalizedAlterForeignKey
+  )[] = [];
   const root = object(document);
 
   for (const [statementIndex, rawStatementValue] of array(root?.stmts).entries()) {
@@ -1002,6 +1078,7 @@ export function evaluatePostgresEligibility(
     const statement = object(object(rawStatementValue)?.stmt);
     const createTable = object(statement?.CreateStmt);
     const createIndex = object(statement?.IndexStmt);
+    const alterTable = object(statement?.AlterTableStmt);
 
     if (createTable) {
       statements.push(
@@ -1011,6 +1088,13 @@ export function evaluatePostgresEligibility(
       statements.push(
         normalizeCreateIndex(createIndex, `${statementPath}.IndexStmt`, problems),
       );
+    } else if (alterTable) {
+      const normalized = normalizeAlterForeignKey(
+        alterTable,
+        `${statementPath}.AlterTableStmt`,
+        problems,
+      );
+      if (normalized) statements.push(normalized);
     } else {
       const construct = Object.keys(statement ?? {})[0] || "unknown statement";
       problems.push({
@@ -1021,10 +1105,48 @@ export function evaluatePostgresEligibility(
     }
   }
 
+  const alters = statements.filter(
+    (statement): statement is NormalizedAlterForeignKey =>
+      statement.kind === "alter-foreign-key",
+  );
+  const createStatements = statements.filter(
+    (statement): statement is NormalizedTable | NormalizedIndex =>
+      statement.kind !== "alter-foreign-key",
+  );
+  const tablesByKey = new Map(
+    createStatements
+      .filter(
+        (statement): statement is NormalizedTable => statement.kind === "table",
+      )
+      .map((table) => [schemaNameKey(table.namespace, table.name), table]),
+  );
+  const constraintsByTable = new Map<NormalizedTable, NormalizedConstraint[]>();
+  for (const alter of alters) {
+    const owner = tablesByKey.get(
+      schemaNameKey(alter.namespace, alter.tableName),
+    );
+    if (!owner) {
+      unsupported(
+        problems,
+        `${alter.path}.relation`,
+        "ALTER TABLE target outside imported schema",
+      );
+      continue;
+    }
+    const constraints = constraintsByTable.get(owner) ?? [...owner.constraints];
+    constraints.push(alter.constraint);
+    constraintsByTable.set(owner, constraints);
+  }
+  const foldedStatements = createStatements.map((statement) =>
+    statement.kind === "table" && constraintsByTable.has(statement)
+      ? { ...statement, constraints: constraintsByTable.get(statement)! }
+      : statement,
+  );
+
   return problems.length > 0
     ? { ok: false, problems }
     : {
         ok: true,
-        value: applyPostgresNamingPolicy(statements),
+        value: applyPostgresNamingPolicy(foldedStatements),
       };
 }

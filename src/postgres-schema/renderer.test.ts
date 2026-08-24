@@ -50,13 +50,13 @@ function commerceSnapshot(reverse = false): SchemaSnapshot {
   };
 }
 
-test("renders identical canonical bytes regardless of record insertion order", () => {
+test("renders identical canonical bytes regardless of record insertion order", async () => {
   const first = postgresSchema.renderSnapshot(commerceSnapshot());
   const second = postgresSchema.renderSnapshot(commerceSnapshot(true));
 
   expect(first).toEqual(second);
   if (first.ok) {
-    expect(first.value).toMatchFileSnapshot("./__snapshots__/commerce-schema.sql");
+    await expect(first.value).toMatchFileSnapshot("./__snapshots__/commerce-schema.sql");
   }
   expect(first).toEqual({
     ok: true,
@@ -69,9 +69,11 @@ test("renders identical canonical bytes regardless of record insertion order", (
 
 CREATE TABLE "sales"."orders" (
   "id" BIGINT NOT NULL,
-  "customer_id" UUID NOT NULL,
-  CONSTRAINT "orders_customer_fkey" FOREIGN KEY ("customer_id") REFERENCES "public"."customers" ("id")
+  "customer_id" UUID NOT NULL
 );
+
+ALTER TABLE "sales"."orders"
+  ADD CONSTRAINT "orders_customer_fkey" FOREIGN KEY ("customer_id") REFERENCES "public"."customers" ("id");
 
 CREATE INDEX "orders_customer_idx"
   ON "sales"."orders" ("customer_id");
@@ -148,43 +150,4 @@ test("round-trips canonical SQL by semantic address without preserving IDs", asy
   expect(byAddress(imported.value.snapshot)).toEqual(
     byAddress(validatedSource.value),
   );
-});
-
-test("refuses mutually dependent inline table definitions instead of emitting unsafe SQL", () => {
-  const a = objectId("table_a");
-  const aId = objectId("column_a_id");
-  const aOther = objectId("column_a_other");
-  const aUnique = objectId("unique_a_id");
-  const aFk = objectId("fk_a_other");
-  const b = objectId("table_b");
-  const bId = objectId("column_b_id");
-  const bOther = objectId("column_b_other");
-  const bUnique = objectId("unique_b_id");
-  const bFk = objectId("fk_b_other");
-  const cyclic: SchemaSnapshot = {
-    formatVersion: 1,
-    objects: {
-      [a]: { id: a, kind: "table", namespace: "public", name: "a", columnIds: [aId, aOther] },
-      [aId]: { id: aId, kind: "column", namespace: "public", name: "id", parentId: a, dataType: "integer", nullable: false, position: 0 },
-      [aOther]: { id: aOther, kind: "column", namespace: "public", name: "b_id", parentId: a, dataType: "integer", nullable: false, position: 1 },
-      [aUnique]: { id: aUnique, kind: "unique-constraint", namespace: "public", name: "a_id_key", parentId: a, columnIds: [aId] },
-      [aFk]: { id: aFk, kind: "foreign-key", namespace: "public", name: "a_b_fkey", parentId: a, columnIds: [aOther], referencedTableId: b, referencedColumnIds: [bId] },
-      [b]: { id: b, kind: "table", namespace: "public", name: "b", columnIds: [bId, bOther] },
-      [bId]: { id: bId, kind: "column", namespace: "public", name: "id", parentId: b, dataType: "integer", nullable: false, position: 0 },
-      [bOther]: { id: bOther, kind: "column", namespace: "public", name: "a_id", parentId: b, dataType: "integer", nullable: false, position: 1 },
-      [bUnique]: { id: bUnique, kind: "unique-constraint", namespace: "public", name: "b_id_key", parentId: b, columnIds: [bId] },
-      [bFk]: { id: bFk, kind: "foreign-key", namespace: "public", name: "b_a_fkey", parentId: b, columnIds: [bOther], referencedTableId: a, referencedColumnIds: [aId] },
-    },
-  };
-
-  expect(postgresSchema.renderSnapshot(cyclic)).toEqual({
-    ok: false,
-    problems: [
-      {
-        kind: "unsupported-rendering",
-        reason: "cyclic-table-reference",
-        objectIds: [a, b],
-      },
-    ],
-  });
 });

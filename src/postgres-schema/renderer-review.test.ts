@@ -1,0 +1,377 @@
+import { expect, test } from "vitest";
+import {
+  objectKindRegistry,
+  type ObjectKindRegistry,
+} from "../object-kinds/registry";
+import {
+  createSemanticEngine,
+  objectId,
+  type DatabaseObject,
+  type ObjectId,
+  type SchemaSnapshot,
+  type SemanticDiff,
+} from "../semantic-engine";
+import { createPostgresSchemaAdapter, postgresSchema } from ".";
+
+const id = (value: string) => objectId(value);
+
+function schema(...objects: readonly DatabaseObject[]): SchemaSnapshot {
+  return {
+    formatVersion: 1,
+    objects: Object.fromEntries(
+      objects.map((object) => [object.id, object]),
+    ) as SchemaSnapshot["objects"],
+  };
+}
+
+function table(
+  objectId: ObjectId,
+  name: string,
+  columnIds: readonly ObjectId[],
+  namespace = "public",
+): DatabaseObject {
+  return { id: objectId, kind: "table", namespace, name, columnIds };
+}
+
+function column(
+  objectId: ObjectId,
+  parentId: ObjectId,
+  name: string,
+  position: number,
+  namespace = "public",
+): DatabaseObject {
+  return {
+    id: objectId,
+    kind: "column",
+    namespace,
+    name,
+    parentId,
+    dataType: "integer",
+    nullable: false,
+    position,
+  };
+}
+
+function unique(
+  objectId: ObjectId,
+  parentId: ObjectId,
+  name: string,
+  columnIds: readonly ObjectId[],
+  namespace = "public",
+): DatabaseObject {
+  return {
+    id: objectId,
+    kind: "unique-constraint",
+    namespace,
+    name,
+    parentId,
+    columnIds,
+  };
+}
+
+function foreignKey(
+  objectId: ObjectId,
+  parentId: ObjectId,
+  name: string,
+  columnIds: readonly ObjectId[],
+  referencedTableId: ObjectId,
+  referencedColumnIds: readonly ObjectId[],
+  namespace = "public",
+): DatabaseObject {
+  return {
+    id: objectId,
+    kind: "foreign-key",
+    namespace,
+    name,
+    parentId,
+    columnIds,
+    referencedTableId,
+    referencedColumnIds,
+  };
+}
+
+function index(
+  objectId: ObjectId,
+  parentId: ObjectId,
+  name: string,
+  columnIds: readonly ObjectId[],
+): DatabaseObject {
+  return {
+    id: objectId,
+    kind: "index",
+    namespace: "public",
+    name,
+    parentId,
+    columnIds,
+    unique: false,
+  };
+}
+
+function compare(base: SchemaSnapshot, target: SchemaSnapshot): SemanticDiff {
+  const result = createSemanticEngine(objectKindRegistry).compareSnapshots({
+    base,
+    target,
+  });
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error("Expected valid snapshots");
+  return result.value;
+}
+
+function mutualForeignKeys(): SchemaSnapshot {
+  const a = id("table_a");
+  const aId = id("column_a_id");
+  const aB = id("column_a_b");
+  const b = id("table_b");
+  const bId = id("column_b_id");
+  const bA = id("column_b_a");
+  return schema(
+    table(a, "a", [aId, aB]),
+    column(aId, a, "id", 0),
+    column(aB, a, "b_id", 1),
+    unique(id("unique_a"), a, "a_id_key", [aId]),
+    foreignKey(id("fk_a_b"), a, "a_b_fkey", [aB], b, [bId]),
+    table(b, "b", [bId, bA]),
+    column(bId, b, "id", 0),
+    column(bA, b, "a_id", 1),
+    unique(id("unique_b"), b, "b_id_key", [bId]),
+    foreignKey(id("fk_b_a"), b, "b_a_fkey", [bA], a, [aId]),
+  );
+}
+
+test("renders and re-imports mutual foreign keys after every table", async () => {
+  const rendered = postgresSchema.renderSnapshot(mutualForeignKeys());
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+
+  const secondTableEnd = rendered.value.indexOf(");", rendered.value.indexOf("CREATE TABLE", 1));
+  const firstForeignKey = rendered.value.indexOf("ADD CONSTRAINT");
+  expect(firstForeignKey).toBeGreaterThan(secondTableEnd);
+  expect(rendered.value.match(/ALTER TABLE/g)).toHaveLength(2);
+
+  let next = 0;
+  const imported = await postgresSchema.importSql({
+    sql: rendered.value,
+    nextId: () => id(`imported-${++next}`),
+  });
+  expect(imported).toEqual(expect.objectContaining({ ok: true }));
+  if (imported.ok) {
+    expect(
+      Object.values(imported.value.snapshot.objects).filter(
+        (object) => object.kind === "foreign-key",
+      ),
+    ).toHaveLength(2);
+  }
+});
+
+test("re-adds a changed foreign key only after its newly added target", () => {
+  const owner = id("table_owner");
+  const ownerId = id("column_owner_id");
+  const ownerRef = id("column_owner_ref");
+  const oldTarget = id("table_old_target");
+  const oldId = id("column_old_id");
+  const newTarget = id("table_new_target");
+  const newId = id("column_new_id");
+  const fk = id("fk_owner_target");
+  const base = schema(
+    table(owner, "owner", [ownerId, ownerRef]),
+    column(ownerId, owner, "id", 0),
+    column(ownerRef, owner, "target_id", 1),
+    table(oldTarget, "old_target", [oldId]),
+    column(oldId, oldTarget, "id", 0),
+    unique(id("unique_old"), oldTarget, "old_target_id_key", [oldId]),
+    foreignKey(fk, owner, "owner_target_fkey", [ownerRef], oldTarget, [oldId]),
+  );
+  const target = schema(
+    ...Object.values(base.objects).filter((object) => object.id !== fk),
+    foreignKey(fk, owner, "owner_target_fkey", [ownerRef], newTarget, [newId]),
+    table(newTarget, "new_target", [newId]),
+    column(newId, newTarget, "id", 0),
+    unique(id("unique_new"), newTarget, "new_target_id_key", [newId]),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  expect(rendered.value.indexOf("DROP CONSTRAINT")).toBeLessThan(
+    rendered.value.indexOf('CREATE TABLE "public"."new_target"'),
+  );
+  expect(rendered.value.indexOf('CREATE TABLE "public"."new_target"')).toBeLessThan(
+    rendered.value.lastIndexOf("ADD CONSTRAINT"),
+  );
+});
+
+test("recreates changed indexes and constraints after a newly added column", () => {
+  const users = id("table_users");
+  const email = id("column_email");
+  const normalized = id("column_normalized");
+  const emailIndex = id("index_email");
+  const emailUnique = id("unique_email");
+  const base = schema(
+    table(users, "users", [email]),
+    column(email, users, "email", 0),
+    unique(emailUnique, users, "users_email_key", [email]),
+    index(emailIndex, users, "users_email_idx", [email]),
+  );
+  const target = schema(
+    table(users, "users", [email, normalized]),
+    column(email, users, "email", 0),
+    column(normalized, users, "normalized_email", 1),
+    unique(emailUnique, users, "users_email_key", [normalized]),
+    index(emailIndex, users, "users_email_idx", [normalized]),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  const addColumn = rendered.value.indexOf("ADD COLUMN");
+  expect(addColumn).toBeGreaterThan(rendered.value.indexOf("DROP INDEX"));
+  expect(addColumn).toBeGreaterThan(rendered.value.indexOf("DROP CONSTRAINT"));
+  expect(addColumn).toBeLessThan(rendered.value.lastIndexOf("CREATE INDEX"));
+  expect(addColumn).toBeLessThan(rendered.value.lastIndexOf("ADD CONSTRAINT"));
+});
+
+test("uses a renamed object's current name for its later recreation", () => {
+  const users = id("table_users");
+  const email = id("column_email");
+  const name = id("column_name");
+  const emailIndex = id("index_email");
+  const emailUnique = id("unique_email");
+  const base = schema(
+    table(users, "users", [email, name]),
+    column(email, users, "email", 0),
+    column(name, users, "name", 1),
+    unique(emailUnique, users, "users_email_key", [email]),
+    index(emailIndex, users, "users_email_idx", [email]),
+  );
+  const target = schema(
+    table(users, "users", [email, name]),
+    column(email, users, "email", 0),
+    column(name, users, "name", 1),
+    unique(emailUnique, users, "users_name_key", [name]),
+    index(emailIndex, users, "users_name_idx", [name]),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  expect(rendered.value).toContain('DROP INDEX "public"."users_name_idx"');
+  expect(rendered.value).toContain('DROP CONSTRAINT "users_name_key"');
+  expect(rendered.value).not.toContain('DROP INDEX "public"."users_email_idx"');
+  expect(rendered.value).not.toContain('DROP CONSTRAINT "users_email_key"');
+});
+
+test("uses post-rename table and schema addresses for later removals", () => {
+  const users = id("table_users");
+  const email = id("column_email");
+  const name = id("column_name");
+  const base = schema(
+    table(users, "users", [email, name]),
+    column(email, users, "email", 0),
+    column(name, users, "name", 1),
+  );
+  const renamed = schema(
+    table(users, "accounts", [name]),
+    column(name, users, "name", 0),
+  );
+  const moved = schema(
+    table(users, "users", [name], "sales"),
+    column(name, users, "name", 0, "sales"),
+  );
+
+  const renamedSql = postgresSchema.renderMigration(compare(base, renamed));
+  expect(renamedSql.ok).toBe(true);
+  if (renamedSql.ok) {
+    expect(renamedSql.value).toContain('ALTER TABLE "public"."accounts"\n  DROP COLUMN "email"');
+  }
+  const movedSql = postgresSchema.renderMigration(compare(base, moved));
+  expect(movedSql.ok).toBe(true);
+  if (movedSql.ok) {
+    expect(movedSql.value).toContain('ALTER TABLE "sales"."users"\n  DROP COLUMN "email"');
+  }
+});
+
+test("does not emit an executable-looking migration for a transient rename swap", () => {
+  const users = id("table_users");
+  const first = id("column_first");
+  const second = id("column_second");
+  const base = schema(
+    table(users, "users", [first, second]),
+    column(first, users, "first", 0),
+    column(second, users, "second", 1),
+  );
+  const target = schema(
+    table(users, "users", [first, second]),
+    column(first, users, "second", 0),
+    column(second, users, "first", 1),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-rendering",
+        reason: "transient-rename-collision",
+        objectIds: [first, second],
+      },
+    ],
+  });
+});
+
+test("orders a rename chain from its free destination backward", () => {
+  const users = id("table_users");
+  const first = id("column_first");
+  const second = id("column_second");
+  const base = schema(
+    table(users, "users", [first, second]),
+    column(first, users, "first", 0),
+    column(second, users, "second", 1),
+  );
+  const target = schema(
+    table(users, "users", [first, second]),
+    column(first, users, "second", 0),
+    column(second, users, "third", 1),
+  );
+
+  const rendered = postgresSchema.renderMigration(compare(base, target));
+  expect(rendered.ok).toBe(true);
+  if (rendered.ok) {
+    expect(rendered.value.indexOf('RENAME COLUMN "second" TO "third"')).toBeLessThan(
+      rendered.value.indexOf('RENAME COLUMN "first" TO "second"'),
+    );
+  }
+});
+
+test("composes PostgreSQL rendering from the supplied object-kind handlers", () => {
+  const users = id("table_users");
+  const email = id("column_email");
+  const emailIndex = id("index_email");
+  const registry = {
+    ...objectKindRegistry,
+    index: {
+      ...objectKindRegistry.index,
+      postgres: {
+        ...objectKindRegistry.index.postgres,
+        fullSchema: () => ({
+          phase: 30,
+          sql: "CREATE INDEX supplied_by_the_registered_handler;",
+        }),
+      },
+    },
+  } satisfies ObjectKindRegistry;
+  const adapter = createPostgresSchemaAdapter(registry);
+  const rendered = adapter.renderSnapshot(
+    schema(
+      table(users, "users", [email]),
+      column(email, users, "email", 0),
+      index(emailIndex, users, "users_email_idx", [email]),
+    ),
+  );
+
+  expect(rendered.ok).toBe(true);
+  if (rendered.ok) {
+    expect(rendered.value).toContain(
+      "CREATE INDEX supplied_by_the_registered_handler;",
+    );
+  }
+});

@@ -25,6 +25,15 @@ import type {
   SemanticProblem,
   SemanticResult,
 } from "../semantic-engine/result";
+import {
+  columnPostgres,
+  foreignKeyPostgres,
+  indexPostgres,
+  primaryKeyPostgres,
+  tablePostgres,
+  uniqueConstraintPostgres,
+  type PostgresObjectRendering,
+} from "./postgres-rendering";
 
 export type ObjectKind = DatabaseObject["kind"];
 
@@ -40,6 +49,7 @@ export type HandlerOperationResult<ObjectType extends DatabaseObject> =
 
 export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
   readonly kind: ObjectType["kind"];
+  readonly postgres: PostgresObjectRendering<ObjectType>;
   validateShape(
     objectId: ObjectId,
     value: unknown,
@@ -393,6 +403,7 @@ function commonExistingOperation<ObjectType extends DatabaseObject>(
 
 export const tableHandler: ObjectKindHandler<TableObject> = {
   kind: "table",
+  postgres: tablePostgres,
   validateShape: (objectId, value) =>
     validatePersistedShape<TableObject>(objectId, value, "table", {
       columnIds: objectIdArrayShape,
@@ -428,6 +439,7 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
 
 export const columnHandler: ObjectKindHandler<ColumnObject> = {
   kind: "column",
+  postgres: columnPostgres,
   validateShape: (objectId, value) =>
     validatePersistedShape<ColumnObject>(objectId, value, "column", {
       parentId: objectIdShape,
@@ -488,6 +500,7 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
 
 export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
   kind: "primary-key",
+  postgres: primaryKeyPostgres,
   validateShape: (objectId, value) =>
     validatePersistedShape<PrimaryKeyObject>(
       objectId,
@@ -523,6 +536,7 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
 export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> =
   {
     kind: "unique-constraint",
+    postgres: uniqueConstraintPostgres,
     validateShape: (objectId, value) =>
       validatePersistedShape<UniqueConstraintObject>(
         objectId,
@@ -557,6 +571,7 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
 
 export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
   kind: "foreign-key",
+  postgres: foreignKeyPostgres,
   validateShape: (objectId, value) =>
     validatePersistedShape<ForeignKeyObject>(
       objectId,
@@ -660,6 +675,7 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
 
 export const indexHandler: ObjectKindHandler<IndexObject> = {
   kind: "index",
+  postgres: indexPostgres,
   validateShape: (objectId, value) =>
     validatePersistedShape<IndexObject>(objectId, value, "index", {
       parentId: objectIdShape,

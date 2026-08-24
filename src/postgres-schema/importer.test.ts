@@ -192,6 +192,36 @@ test("does not allocate IDs when any statement is unsupported", async () => {
   expect(calls).toBe(0);
 });
 
+test.each([
+  {
+    label: "an added column",
+    sql: "CREATE TABLE t (id integer); ALTER TABLE t ADD COLUMN name text;",
+    construct: "AT_AddColumn",
+  },
+  {
+    label: "an added unique constraint",
+    sql: "CREATE TABLE t (id integer); ALTER TABLE t ADD CONSTRAINT t_id_key UNIQUE (id);",
+    construct: "ALTER TABLE constraint other than foreign key",
+  },
+])("keeps ALTER TABLE support limited to emitted foreign keys: $label", async ({ sql, construct }) => {
+  let calls = 0;
+  const result = await postgresSchema.importSql({
+    sql,
+    nextId: () => objectId(`object-${++calls}`),
+  });
+
+  expect(result.ok).toBe(false);
+  expect(calls).toBe(0);
+  if (!result.ok) {
+    expect(result.problems).toContainEqual(
+      expect.objectContaining({
+        kind: "unsupported-construct",
+        construct,
+      }),
+    );
+  }
+});
+
 test("normalizes every supported built-in type and timestamp spelling", async () => {
   const result = await postgresSchema.importSql({
     sql: `CREATE TABLE values_by_type (
