@@ -1,0 +1,485 @@
+import { expect, test } from "vitest";
+import { objectId } from "../semantic-engine";
+import { postgresSchema } from ".";
+
+const commerceSql = `
+  CREATE TABLE public.customers (
+    id uuid NOT NULL,
+    email text,
+    CONSTRAINT customers_pkey PRIMARY KEY (id),
+    CONSTRAINT customers_email_key UNIQUE (email)
+  );
+
+  CREATE TABLE sales.orders (
+    id bigint NOT NULL,
+    customer_id uuid NOT NULL,
+    CONSTRAINT orders_customer_fkey
+      FOREIGN KEY (customer_id) REFERENCES public.customers (id)
+  );
+
+  CREATE INDEX orders_customer_idx
+    ON sales.orders (customer_id);
+`;
+
+function fixedIdSource(): () => ReturnType<typeof objectId> {
+  let next = 0;
+  return () => objectId(`object-${++next}`);
+}
+
+test("imports supported tables, keys, foreign keys, and indexes", async () => {
+  const result = await postgresSchema.importSql({
+    sql: commerceSql,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+
+  const objects = Object.values(result.value.snapshot.objects);
+  expect(objects.map((object) => object.kind)).toEqual([
+    "table",
+    "column",
+    "column",
+    "primary-key",
+    "unique-constraint",
+    "table",
+    "column",
+    "column",
+    "foreign-key",
+    "index",
+  ]);
+
+  expect(objects).toMatchObject([
+    {
+      id: "object-1",
+      kind: "table",
+      namespace: "public",
+      name: "customers",
+      columnIds: ["object-2", "object-3"],
+    },
+    {
+      id: "object-2",
+      kind: "column",
+      namespace: "public",
+      name: "id",
+      parentId: "object-1",
+      dataType: "uuid",
+      nullable: false,
+      position: 0,
+    },
+    {
+      id: "object-3",
+      kind: "column",
+      namespace: "public",
+      name: "email",
+      parentId: "object-1",
+      dataType: "text",
+      nullable: true,
+      position: 1,
+    },
+    {
+      id: "object-4",
+      kind: "primary-key",
+      namespace: "public",
+      name: "customers_pkey",
+      parentId: "object-1",
+      columnIds: ["object-2"],
+    },
+    {
+      id: "object-5",
+      kind: "unique-constraint",
+      namespace: "public",
+      name: "customers_email_key",
+      parentId: "object-1",
+      columnIds: ["object-3"],
+    },
+    {
+      id: "object-6",
+      kind: "table",
+      namespace: "sales",
+      name: "orders",
+      columnIds: ["object-7", "object-8"],
+    },
+    {
+      id: "object-7",
+      kind: "column",
+      namespace: "sales",
+      name: "id",
+      parentId: "object-6",
+      dataType: "bigint",
+      nullable: false,
+      position: 0,
+    },
+    {
+      id: "object-8",
+      kind: "column",
+      namespace: "sales",
+      name: "customer_id",
+      parentId: "object-6",
+      dataType: "uuid",
+      nullable: false,
+      position: 1,
+    },
+    {
+      id: "object-9",
+      kind: "foreign-key",
+      namespace: "sales",
+      name: "orders_customer_fkey",
+      parentId: "object-6",
+      columnIds: ["object-8"],
+      referencedTableId: "object-1",
+      referencedColumnIds: ["object-2"],
+    },
+    {
+      id: "object-10",
+      kind: "index",
+      namespace: "sales",
+      name: "orders_customer_idx",
+      parentId: "object-6",
+      columnIds: ["object-8"],
+      unique: false,
+    },
+  ]);
+});
+
+test("reports PostgreSQL syntax errors with their zero-based position", async () => {
+  const result = await postgresSchema.importSql({
+    sql: "CREATE TABLE broken (",
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "sql-syntax",
+        message: "syntax error at end of input",
+        position: 21,
+      },
+    ],
+  });
+});
+
+test("rejects CREATE VIEW at its exact statement path", async () => {
+  const result = await postgresSchema.importSql({
+    sql: "CREATE VIEW customer_names AS SELECT name FROM customers;",
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-construct",
+        path: "stmts[0].stmt.ViewStmt",
+        construct: "ViewStmt",
+      },
+    ],
+  });
+});
+
+test("does not allocate IDs when any statement is unsupported", async () => {
+  let calls = 0;
+  const result = await postgresSchema.importSql({
+    sql: "CREATE TABLE customers (id integer); CREATE VIEW v AS SELECT 1;",
+    nextId: () => {
+      calls += 1;
+      return objectId(`object-${calls}`);
+    },
+  });
+
+  expect(result.ok).toBe(false);
+  expect(calls).toBe(0);
+});
+
+test("normalizes every supported built-in type and timestamp spelling", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `CREATE TABLE values_by_type (
+      integer_value integer,
+      bigint_value bigint,
+      text_value text,
+      boolean_value boolean,
+      uuid_value uuid,
+      date_value date,
+      timestamp_value timestamp,
+      timestamp_without_value timestamp without time zone,
+      timestamptz_value timestamptz,
+      timestamp_with_value timestamp with time zone
+    );`,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(
+    Object.values(result.value.snapshot.objects)
+      .filter((object) => object.kind === "column")
+      .map((column) => column.dataType),
+  ).toEqual([
+    "integer",
+    "bigint",
+    "text",
+    "boolean",
+    "uuid",
+    "date",
+    "timestamp",
+    "timestamp",
+    "timestamptz",
+    "timestamptz",
+  ]);
+});
+
+test.each([
+  {
+    label: "default expression",
+    sql: "CREATE TABLE t (a integer DEFAULT 1);",
+    path: "stmts[0].stmt.CreateStmt.tableElts[0].ColumnDef.constraints[0].Constraint",
+    construct: "CONSTR_DEFAULT",
+  },
+  {
+    label: "generated column",
+    sql: "CREATE TABLE t (a integer GENERATED ALWAYS AS (1) STORED);",
+    path: "stmts[0].stmt.CreateStmt.tableElts[0].ColumnDef.constraints[0].Constraint",
+    construct: "CONSTR_GENERATED",
+  },
+  {
+    label: "check constraint",
+    sql: "CREATE TABLE t (a integer, CHECK (a > 0));",
+    path: "stmts[0].stmt.CreateStmt.tableElts[1].Constraint",
+    construct: "CONSTR_CHECK",
+  },
+  {
+    label: "non-built-in type",
+    sql: "CREATE TABLE t (a custom_type);",
+    path: "stmts[0].stmt.CreateStmt.tableElts[0].ColumnDef.typeName",
+    construct: "non-built-in data type",
+  },
+  {
+    label: "partial index",
+    sql: "CREATE TABLE t (a integer); CREATE INDEX i ON t (a) WHERE a > 0;",
+    path: "stmts[1].stmt.IndexStmt.whereClause",
+    construct: "partial index",
+  },
+  {
+    label: "expression index",
+    sql: "CREATE TABLE t (a text); CREATE INDEX i ON t ((lower(a)));",
+    path: "stmts[1].stmt.IndexStmt.indexParams[0].IndexElem.expr",
+    construct: "expression index",
+  },
+  {
+    label: "include index",
+    sql: "CREATE TABLE t (a integer, b integer); CREATE INDEX i ON t (a) INCLUDE (b);",
+    path: "stmts[1].stmt.IndexStmt.indexIncludingParams",
+    construct: "include columns",
+  },
+  {
+    label: "index storage option",
+    sql: "CREATE TABLE t (a integer); CREATE INDEX i ON t (a) WITH (fillfactor=70);",
+    path: "stmts[1].stmt.IndexStmt.options",
+    construct: "index storage parameters",
+  },
+  {
+    label: "foreign-key action",
+    sql: "CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (pid integer REFERENCES p(id) ON DELETE CASCADE);",
+    path: "stmts[1].stmt.CreateStmt.tableElts[0].ColumnDef.constraints[0].Constraint.fk_del_action",
+    construct: "foreign-key delete action",
+  },
+])("rejects $label at its exact AST path", async ({ sql, path, construct }) => {
+  const result = await postgresSchema.importSql({
+    sql,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [{ kind: "unsupported-construct", path, construct }],
+  });
+});
+
+test.each([
+  {
+    label: "temporary table",
+    sql: "CREATE TEMP TABLE t (a integer);",
+    path: "stmts[0].stmt.CreateStmt.relation.relpersistence",
+    construct: "non-permanent table",
+  },
+  {
+    label: "conditional table creation",
+    sql: "CREATE TABLE IF NOT EXISTS t (a integer);",
+    path: "stmts[0].stmt.CreateStmt.if_not_exists",
+    construct: "IF NOT EXISTS",
+  },
+  {
+    label: "table inheritance",
+    sql: "CREATE TABLE t (a integer) INHERITS (parent);",
+    path: "stmts[0].stmt.CreateStmt.inhRelations",
+    construct: "table inheritance",
+  },
+  {
+    label: "table partitioning",
+    sql: "CREATE TABLE t (a integer) PARTITION BY RANGE (a);",
+    path: "stmts[0].stmt.CreateStmt.partspec",
+    construct: "table partitioning",
+  },
+  {
+    label: "table storage parameters",
+    sql: "CREATE TABLE t (a integer) WITH (fillfactor=70);",
+    path: "stmts[0].stmt.CreateStmt.options",
+    construct: "table storage parameters",
+  },
+  {
+    label: "column collation",
+    sql: "CREATE TABLE t (a text COLLATE en_US);",
+    path: "stmts[0].stmt.CreateStmt.tableElts[0].ColumnDef.collClause",
+    construct: "column collation",
+  },
+  {
+    label: "constraint deferrability",
+    sql: "CREATE TABLE t (a integer, PRIMARY KEY (a) DEFERRABLE);",
+    path: "stmts[0].stmt.CreateStmt.tableElts[1].Constraint.deferrable",
+    construct: "deferrable constraint",
+  },
+  {
+    label: "NULLS NOT DISTINCT uniqueness",
+    sql: "CREATE TABLE t (a integer, UNIQUE NULLS NOT DISTINCT (a));",
+    path: "stmts[0].stmt.CreateStmt.tableElts[1].Constraint.nulls_not_distinct",
+    construct: "NULLS NOT DISTINCT",
+  },
+  {
+    label: "foreign-key match mode",
+    sql: "CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (pid integer, FOREIGN KEY (pid) REFERENCES p (id) MATCH FULL);",
+    path: "stmts[1].stmt.CreateStmt.tableElts[1].Constraint.fk_matchtype",
+    construct: "foreign-key match mode",
+  },
+  {
+    label: "non-btree access method",
+    sql: "CREATE TABLE t (a integer); CREATE INDEX i ON t USING hash (a);",
+    path: "stmts[1].stmt.IndexStmt.accessMethod",
+    construct: "non-btree index access method",
+  },
+  {
+    label: "index ordering",
+    sql: "CREATE TABLE t (a integer); CREATE INDEX i ON t (a DESC);",
+    path: "stmts[1].stmt.IndexStmt.indexParams[0].IndexElem.ordering",
+    construct: "index column ordering",
+  },
+  {
+    label: "concurrent index creation",
+    sql: "CREATE TABLE t (a integer); CREATE INDEX CONCURRENTLY i ON t (a);",
+    path: "stmts[1].stmt.IndexStmt.concurrent",
+    construct: "CONCURRENTLY",
+  },
+])("fully consumes and rejects $label", async ({ sql, path, construct }) => {
+  let calls = 0;
+  const result = await postgresSchema.importSql({
+    sql,
+    nextId: () => objectId(`object-${++calls}`),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [{ kind: "unsupported-construct", path, construct }],
+  });
+  expect(calls).toBe(0);
+});
+
+test.each([
+  "CREATE TABLE child (parent_id integer, CONSTRAINT child_parent_fkey FOREIGN KEY (parent_id) REFERENCES missing (id));",
+  "CREATE TABLE parent (id integer); CREATE TABLE child (parent_id integer, CONSTRAINT child_parent_fkey FOREIGN KEY (parent_id) REFERENCES parent (missing_id));",
+])("turns unresolved references into validation problems without throwing", async (sql) => {
+  const result = await postgresSchema.importSql({
+    sql,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.problems[0]?.kind).toBe("invalid-imported-schema");
+});
+
+test("returns the same snapshot for repeated input and fixed IDs", async () => {
+  const first = await postgresSchema.importSql({
+    sql: commerceSql,
+    nextId: fixedIdSource(),
+  });
+  const second = await postgresSchema.importSql({
+    sql: commerceSql,
+    nextId: fixedIdSource(),
+  });
+
+  expect(first).toEqual(second);
+});
+
+test("supports inline constraints, unique indexes, and forward references", async () => {
+  const result = await postgresSchema.importSql({
+    sql: `
+      CREATE TABLE child (
+        id integer PRIMARY KEY,
+        code text UNIQUE,
+        parent_id bigint REFERENCES parent (id)
+      );
+      CREATE TABLE parent (id bigint PRIMARY KEY);
+      CREATE UNIQUE INDEX child_code_idx ON child (code);
+    `,
+    nextId: fixedIdSource(),
+  });
+
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const objects = Object.values(result.value.snapshot.objects);
+  expect(objects.map((object) => object.kind)).toEqual([
+    "table",
+    "column",
+    "column",
+    "column",
+    "primary-key",
+    "unique-constraint",
+    "foreign-key",
+    "table",
+    "column",
+    "primary-key",
+    "index",
+  ]);
+  expect(objects[1]).toMatchObject({ nullable: false });
+  expect(objects[8]).toMatchObject({ nullable: false });
+  expect(objects[6]).toMatchObject({
+    referencedTableId: "object-8",
+    referencedColumnIds: ["object-9"],
+  });
+  expect(objects[10]).toMatchObject({ unique: true });
+});
+
+test("collects every unsupported construct in stable AST traversal order", async () => {
+  const importUnsupported = () =>
+    postgresSchema.importSql({
+      sql: `
+        CREATE TABLE t (a custom_type DEFAULT 1);
+        CREATE INDEX i ON t (a) WHERE a > 0;
+      `,
+      nextId: fixedIdSource(),
+    });
+
+  const first = await importUnsupported();
+  const second = await importUnsupported();
+  expect(first).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "unsupported-construct",
+        path: "stmts[0].stmt.CreateStmt.tableElts[0].ColumnDef.typeName",
+        construct: "non-built-in data type",
+      },
+      {
+        kind: "unsupported-construct",
+        path: "stmts[0].stmt.CreateStmt.tableElts[0].ColumnDef.constraints[0].Constraint",
+        construct: "CONSTR_DEFAULT",
+      },
+      {
+        kind: "unsupported-construct",
+        path: "stmts[1].stmt.IndexStmt.whereClause",
+        construct: "partial index",
+      },
+    ],
+  });
+  expect(second).toEqual(first);
+});

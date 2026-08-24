@@ -1,0 +1,710 @@
+import type { SupportedDataType } from "../semantic-engine";
+import type { ParsedPostgresDocument } from "./parser";
+
+export interface UnsupportedConstructProblem {
+  readonly kind: "unsupported-construct";
+  readonly path: string;
+  readonly construct: string;
+}
+
+export interface NormalizedColumn {
+  readonly name: string;
+  readonly dataType: SupportedDataType;
+  readonly nullable: boolean;
+}
+
+export type NormalizedConstraint =
+  | {
+      readonly kind: "primary-key" | "unique-constraint";
+      readonly name: string;
+      readonly columnNames: readonly string[];
+    }
+  | {
+      readonly kind: "foreign-key";
+      readonly name: string;
+      readonly columnNames: readonly string[];
+      readonly referencedNamespace: string;
+      readonly referencedTableName: string;
+      readonly referencedColumnNames: readonly string[];
+    };
+
+export interface NormalizedTable {
+  readonly kind: "table";
+  readonly namespace: string;
+  readonly name: string;
+  readonly columns: readonly NormalizedColumn[];
+  readonly constraints: readonly NormalizedConstraint[];
+}
+
+export interface NormalizedIndex {
+  readonly kind: "index";
+  readonly namespace: string;
+  readonly name: string;
+  readonly tableName: string;
+  readonly columnNames: readonly string[];
+  readonly unique: boolean;
+}
+
+export interface EligiblePostgresSchema {
+  readonly statements: readonly (NormalizedTable | NormalizedIndex)[];
+}
+
+type JsonObject = Record<string, unknown>;
+
+function object(value: unknown): JsonObject | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as JsonObject)
+    : undefined;
+}
+
+function array(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function string(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function wrapped(value: unknown, key: string): JsonObject | undefined {
+  return object(object(value)?.[key]);
+}
+
+function unsupported(
+  problems: UnsupportedConstructProblem[],
+  path: string,
+  construct: string,
+): void {
+  problems.push({ kind: "unsupported-construct", path, construct });
+}
+
+function present(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+function validateRangeVar(
+  value: unknown,
+  path: string,
+  problems: UnsupportedConstructProblem[],
+): void {
+  const relation = object(value);
+  if (string(relation?.catalogname) !== "") {
+    unsupported(problems, `${path}.catalogname`, "catalog-qualified relation");
+  }
+  if (string(relation?.relpersistence) !== "p") {
+    unsupported(problems, `${path}.relpersistence`, "non-permanent table");
+  }
+  if (present(relation?.alias)) {
+    unsupported(problems, `${path}.alias`, "relation alias");
+  }
+  if (relation?.inh === false) {
+    unsupported(problems, `${path}.inh`, "ONLY relation");
+  }
+}
+
+function rangeVar(value: unknown): {
+  readonly namespace: string;
+  readonly name: string;
+} {
+  const relation = object(value);
+  return {
+    namespace: string(relation?.schemaname) || "public",
+    name: string(relation?.relname),
+  };
+}
+
+function stringNodes(value: unknown): readonly string[] {
+  return array(value).map((node) => string(wrapped(node, "String")?.sval));
+}
+
+function normalizeType(typeNameValue: unknown): SupportedDataType | undefined {
+  const typeName = object(typeNameValue);
+  const names = stringNodes(typeName?.names);
+  const qualifiedName = names.join(".");
+  const aliases: Readonly<Record<string, SupportedDataType>> = {
+    "pg_catalog.int4": "integer",
+    int4: "integer",
+    integer: "integer",
+    "pg_catalog.int8": "bigint",
+    int8: "bigint",
+    bigint: "bigint",
+    text: "text",
+    "pg_catalog.text": "text",
+    bool: "boolean",
+    boolean: "boolean",
+    "pg_catalog.bool": "boolean",
+    uuid: "uuid",
+    "pg_catalog.uuid": "uuid",
+    date: "date",
+    "pg_catalog.date": "date",
+    timestamp: "timestamp",
+    "pg_catalog.timestamp": "timestamp",
+    "timestamp without time zone": "timestamp",
+    timestamptz: "timestamptz",
+    "pg_catalog.timestamptz": "timestamptz",
+    "timestamp with time zone": "timestamptz",
+  };
+  return aliases[qualifiedName];
+}
+
+function validateTypeOptions(
+  value: unknown,
+  path: string,
+  problems: UnsupportedConstructProblem[],
+): void {
+  const typeName = object(value);
+  if (typeName?.setof === true) {
+    unsupported(problems, `${path}.setof`, "set-returning data type");
+  }
+  if (typeName?.pct_type === true) {
+    unsupported(problems, `${path}.pct_type`, "%TYPE reference");
+  }
+  if (typeof typeName?.typeOid === "number" && typeName.typeOid !== 0) {
+    unsupported(problems, `${path}.typeOid`, "resolved type OID");
+  }
+  if (array(typeName?.typmods).length > 0) {
+    unsupported(problems, `${path}.typmods`, "data type modifiers");
+  }
+  if (typeof typeName?.typemod === "number" && typeName.typemod !== -1) {
+    unsupported(problems, `${path}.typemod`, "resolved data type modifier");
+  }
+  if (array(typeName?.arrayBounds).length > 0) {
+    unsupported(problems, `${path}.arrayBounds`, "array data type");
+  }
+}
+
+function validateConstraintOptions(
+  value: JsonObject,
+  path: string,
+  problems: UnsupportedConstructProblem[],
+): void {
+  if (value.deferrable === true) {
+    unsupported(problems, `${path}.deferrable`, "deferrable constraint");
+  }
+  if (value.initdeferred === true) {
+    unsupported(problems, `${path}.initdeferred`, "initially deferred constraint");
+  }
+  if (value.skip_validation === true) {
+    unsupported(problems, `${path}.skip_validation`, "NOT VALID constraint");
+  }
+  if (value.is_no_inherit === true) {
+    unsupported(problems, `${path}.is_no_inherit`, "NO INHERIT constraint");
+  }
+  if (value.nulls_not_distinct === true) {
+    unsupported(problems, `${path}.nulls_not_distinct`, "NULLS NOT DISTINCT");
+  }
+  if (string(value.indexname) !== "") {
+    unsupported(problems, `${path}.indexname`, "existing index constraint");
+  }
+  if (string(value.indexspace) !== "") {
+    unsupported(problems, `${path}.indexspace`, "constraint tablespace");
+  }
+  if (string(value.access_method) !== "") {
+    unsupported(problems, `${path}.access_method`, "constraint access method");
+  }
+  if (array(value.options).length > 0) {
+    unsupported(problems, `${path}.options`, "constraint storage parameters");
+  }
+  if (array(value.including).length > 0) {
+    unsupported(problems, `${path}.including`, "constraint include columns");
+  }
+  if (array(value.exclusions).length > 0) {
+    unsupported(problems, `${path}.exclusions`, "exclusion constraint");
+  }
+  if (present(value.where_clause)) {
+    unsupported(problems, `${path}.where_clause`, "constraint predicate");
+  }
+  if (value.reset_default_tblspc === true) {
+    unsupported(
+      problems,
+      `${path}.reset_default_tblspc`,
+      "constraint tablespace reset",
+    );
+  }
+  if (string(value.cooked_expr) !== "") {
+    unsupported(problems, `${path}.cooked_expr`, "cooked constraint expression");
+  }
+  if (string(value.generated_when) !== "") {
+    unsupported(problems, `${path}.generated_when`, "generated constraint");
+  }
+  if (typeof value.inhcount === "number" && value.inhcount !== 0) {
+    unsupported(problems, `${path}.inhcount`, "inherited constraint");
+  }
+
+  if (string(value.contype) === "CONSTR_FOREIGN") {
+    validateRangeVar(value.pktable, `${path}.pktable`, problems);
+    if (string(value.fk_matchtype) !== "s") {
+      unsupported(problems, `${path}.fk_matchtype`, "foreign-key match mode");
+    }
+    if (string(value.fk_upd_action) !== "a") {
+      unsupported(
+        problems,
+        `${path}.fk_upd_action`,
+        "foreign-key update action",
+      );
+    }
+    if (string(value.fk_del_action) !== "a") {
+      unsupported(
+        problems,
+        `${path}.fk_del_action`,
+        "foreign-key delete action",
+      );
+    }
+    if (array(value.fk_del_set_cols).length > 0) {
+      unsupported(
+        problems,
+        `${path}.fk_del_set_cols`,
+        "foreign-key SET columns",
+      );
+    }
+    if (array(value.old_conpfeqop).length > 0) {
+      unsupported(
+        problems,
+        `${path}.old_conpfeqop`,
+        "resolved foreign-key operators",
+      );
+    }
+    if (
+      typeof value.old_pktable_oid === "number" &&
+      value.old_pktable_oid !== 0
+    ) {
+      unsupported(
+        problems,
+        `${path}.old_pktable_oid`,
+        "resolved foreign-key table OID",
+      );
+    }
+  }
+}
+
+function validateColumnOptions(
+  value: JsonObject,
+  path: string,
+  problems: UnsupportedConstructProblem[],
+): void {
+  validateTypeOptions(value.typeName, `${path}.typeName`, problems);
+  if (string(value.compression) !== "") {
+    unsupported(problems, `${path}.compression`, "column compression");
+  }
+  if (string(value.storage) !== "") {
+    unsupported(problems, `${path}.storage`, "column storage");
+  }
+  if (string(value.storage_name) !== "") {
+    unsupported(problems, `${path}.storage_name`, "column storage name");
+  }
+  if (string(value.identity) !== "") {
+    unsupported(problems, `${path}.identity`, "identity column");
+  }
+  if (string(value.generated) !== "") {
+    unsupported(problems, `${path}.generated`, "generated column");
+  }
+  if (present(value.collClause)) {
+    unsupported(problems, `${path}.collClause`, "column collation");
+  }
+  if (array(value.fdwoptions).length > 0) {
+    unsupported(problems, `${path}.fdwoptions`, "foreign column options");
+  }
+  if (value.is_from_type === true) {
+    unsupported(problems, `${path}.is_from_type`, "typed-table column");
+  }
+  if (present(value.raw_default)) {
+    unsupported(problems, `${path}.raw_default`, "column default expression");
+  }
+  if (present(value.cooked_default)) {
+    unsupported(
+      problems,
+      `${path}.cooked_default`,
+      "cooked column default expression",
+    );
+  }
+  if (present(value.identitySequence)) {
+    unsupported(problems, `${path}.identitySequence`, "identity sequence");
+  }
+  if (typeof value.inhcount === "number" && value.inhcount !== 0) {
+    unsupported(problems, `${path}.inhcount`, "inherited column");
+  }
+  if (value.is_local === false) {
+    unsupported(problems, `${path}.is_local`, "non-local column");
+  }
+  if (typeof value.collOid === "number" && value.collOid !== 0) {
+    unsupported(problems, `${path}.collOid`, "resolved column collation");
+  }
+}
+
+function normalizeConstraint(
+  value: JsonObject,
+  table: { readonly namespace: string; readonly name: string },
+  implicitColumnName?: string,
+): NormalizedConstraint | undefined {
+  const contype = string(value.contype);
+  const explicitColumnNames = stringNodes(value.keys);
+  const columnNames =
+    explicitColumnNames.length > 0
+      ? explicitColumnNames
+      : implicitColumnName
+        ? [implicitColumnName]
+        : [];
+
+  if (contype === "CONSTR_PRIMARY") {
+    return {
+      kind: "primary-key",
+      name: string(value.conname) || `${table.name}_pkey`,
+      columnNames,
+    };
+  }
+
+  if (contype === "CONSTR_UNIQUE") {
+    return {
+      kind: "unique-constraint",
+      name:
+        string(value.conname) || `${table.name}_${columnNames.join("_")}_key`,
+      columnNames,
+    };
+  }
+
+  if (contype === "CONSTR_FOREIGN") {
+    const referencedTable = rangeVar(value.pktable);
+    const explicitForeignColumns = stringNodes(value.fk_attrs);
+    const foreignColumns =
+      explicitForeignColumns.length > 0
+        ? explicitForeignColumns
+        : implicitColumnName
+          ? [implicitColumnName]
+          : [];
+    return {
+      kind: "foreign-key",
+      name:
+        string(value.conname) || `${table.name}_${foreignColumns.join("_")}_fkey`,
+      columnNames: foreignColumns,
+      referencedNamespace: referencedTable.namespace,
+      referencedTableName: referencedTable.name,
+      referencedColumnNames: stringNodes(value.pk_attrs),
+    };
+  }
+
+  return undefined;
+}
+
+function normalizeCreateTable(
+  value: JsonObject,
+  statementPath: string,
+  problems: UnsupportedConstructProblem[],
+): NormalizedTable {
+  const table = rangeVar(value.relation);
+  const columns: NormalizedColumn[] = [];
+  const constraints: NormalizedConstraint[] = [];
+
+  validateRangeVar(value.relation, `${statementPath}.relation`, problems);
+  if (value.if_not_exists === true) {
+    unsupported(problems, `${statementPath}.if_not_exists`, "IF NOT EXISTS");
+  }
+  if (array(value.inhRelations).length > 0) {
+    unsupported(problems, `${statementPath}.inhRelations`, "table inheritance");
+  }
+  if (present(value.partspec)) {
+    unsupported(problems, `${statementPath}.partspec`, "table partitioning");
+  }
+  if (present(value.partbound)) {
+    unsupported(problems, `${statementPath}.partbound`, "table partition bound");
+  }
+  if (present(value.ofTypename)) {
+    unsupported(problems, `${statementPath}.ofTypename`, "typed table");
+  }
+  if (array(value.constraints).length > 0) {
+    unsupported(
+      problems,
+      `${statementPath}.constraints`,
+      "transformed table constraints",
+    );
+  }
+  if (array(value.options).length > 0) {
+    unsupported(
+      problems,
+      `${statementPath}.options`,
+      "table storage parameters",
+    );
+  }
+  if (string(value.oncommit) !== "ONCOMMIT_NOOP") {
+    unsupported(problems, `${statementPath}.oncommit`, "ON COMMIT behavior");
+  }
+  if (string(value.tablespacename) !== "") {
+    unsupported(problems, `${statementPath}.tablespacename`, "table tablespace");
+  }
+  if (string(value.accessMethod) !== "") {
+    unsupported(problems, `${statementPath}.accessMethod`, "table access method");
+  }
+
+  for (const [elementIndex, element] of array(value.tableElts).entries()) {
+    const elementPath = `${statementPath}.tableElts[${elementIndex}]`;
+    const column = wrapped(element, "ColumnDef");
+
+    if (column) {
+      const columnPath = `${elementPath}.ColumnDef`;
+      validateColumnOptions(column, columnPath, problems);
+      const dataType = normalizeType(column.typeName);
+      if (!dataType) {
+        problems.push({
+          kind: "unsupported-construct",
+          path: `${elementPath}.ColumnDef.typeName`,
+          construct: "non-built-in data type",
+        });
+      }
+
+      let nullable = column.is_not_null !== true;
+      for (const [constraintIndex, constraintNode] of array(
+        column.constraints,
+      ).entries()) {
+        const constraint = wrapped(constraintNode, "Constraint");
+        const constraintType = string(constraint?.contype);
+        if (constraintType === "CONSTR_NOTNULL") {
+          nullable = false;
+        } else if (constraintType === "CONSTR_NULL") {
+          nullable = true;
+        } else {
+          const constraintPath = `${elementPath}.ColumnDef.constraints[${constraintIndex}].Constraint`;
+          const normalized = constraint
+            ? normalizeConstraint(constraint, table, string(column.colname))
+            : undefined;
+          if (normalized && constraint) {
+            validateConstraintOptions(constraint, constraintPath, problems);
+            constraints.push(normalized);
+          } else {
+            problems.push({
+              kind: "unsupported-construct",
+              path: constraintPath,
+              construct: constraintType || "column constraint",
+            });
+          }
+        }
+      }
+
+      if (dataType) {
+        columns.push({
+          name: string(column.colname),
+          dataType,
+          nullable,
+        });
+      }
+      continue;
+    }
+
+    const constraint = wrapped(element, "Constraint");
+    const normalized = constraint
+      ? normalizeConstraint(constraint, table)
+      : undefined;
+    if (normalized && constraint) {
+      validateConstraintOptions(
+        constraint,
+        `${elementPath}.Constraint`,
+        problems,
+      );
+      constraints.push(normalized);
+    } else {
+      problems.push({
+        kind: "unsupported-construct",
+        path: constraint
+          ? `${elementPath}.Constraint`
+          : elementPath,
+        construct: constraint
+          ? string(constraint.contype) || "table constraint"
+          : Object.keys(object(element) ?? {})[0] || "table element",
+      });
+    }
+  }
+
+  const primaryKeyColumns = new Set(
+    constraints
+      .filter((constraint) => constraint.kind === "primary-key")
+      .flatMap((constraint) => constraint.columnNames),
+  );
+
+  return {
+    kind: "table",
+    ...table,
+    columns: columns.map((column) =>
+      primaryKeyColumns.has(column.name)
+        ? { ...column, nullable: false }
+        : column,
+    ),
+    constraints,
+  };
+}
+
+function normalizeCreateIndex(
+  value: JsonObject,
+  statementPath: string,
+  problems: UnsupportedConstructProblem[],
+): NormalizedIndex {
+  const table = rangeVar(value.relation);
+  validateRangeVar(value.relation, `${statementPath}.relation`, problems);
+  if (string(value.accessMethod) !== "btree") {
+    unsupported(
+      problems,
+      `${statementPath}.accessMethod`,
+      "non-btree index access method",
+    );
+  }
+  if (string(value.tableSpace) !== "") {
+    unsupported(problems, `${statementPath}.tableSpace`, "index tablespace");
+  }
+  if (value.whereClause !== undefined) {
+    problems.push({
+      kind: "unsupported-construct",
+      path: `${statementPath}.whereClause`,
+      construct: "partial index",
+    });
+  }
+  if (array(value.indexIncludingParams).length > 0) {
+    problems.push({
+      kind: "unsupported-construct",
+      path: `${statementPath}.indexIncludingParams`,
+      construct: "include columns",
+    });
+  }
+  if (array(value.options).length > 0) {
+    problems.push({
+      kind: "unsupported-construct",
+      path: `${statementPath}.options`,
+      construct: "index storage parameters",
+    });
+  }
+  if (value.nulls_not_distinct === true) {
+    unsupported(problems, `${statementPath}.nulls_not_distinct`, "NULLS NOT DISTINCT");
+  }
+  if (value.concurrent === true) {
+    unsupported(problems, `${statementPath}.concurrent`, "CONCURRENTLY");
+  }
+  if (value.if_not_exists === true) {
+    unsupported(problems, `${statementPath}.if_not_exists`, "IF NOT EXISTS");
+  }
+  if (array(value.excludeOpNames).length > 0) {
+    unsupported(problems, `${statementPath}.excludeOpNames`, "exclusion index");
+  }
+  if (string(value.idxcomment) !== "") {
+    unsupported(problems, `${statementPath}.idxcomment`, "index comment");
+  }
+  for (const field of [
+    "indexOid",
+    "oldNumber",
+    "oldCreateSubid",
+    "oldFirstRelfilelocatorSubid",
+  ] as const) {
+    if (typeof value[field] === "number" && value[field] !== 0) {
+      unsupported(problems, `${statementPath}.${field}`, "resolved index metadata");
+    }
+  }
+  if (value.reset_default_tblspc === true) {
+    unsupported(
+      problems,
+      `${statementPath}.reset_default_tblspc`,
+      "index tablespace reset",
+    );
+  }
+  if (
+    value.primary === true ||
+    value.isconstraint === true ||
+    value.deferrable === true ||
+    value.initdeferred === true ||
+    value.transformed === true
+  ) {
+    unsupported(problems, statementPath, "non-ordinary index");
+  }
+
+  const columnNames = array(value.indexParams).map((element, index) => {
+    const indexElement = wrapped(element, "IndexElem");
+    if (indexElement?.expr !== undefined) {
+      problems.push({
+        kind: "unsupported-construct",
+        path: `${statementPath}.indexParams[${index}].IndexElem.expr`,
+        construct: "expression index",
+      });
+    }
+    if (array(indexElement?.collation).length > 0) {
+      unsupported(
+        problems,
+        `${statementPath}.indexParams[${index}].IndexElem.collation`,
+        "index collation",
+      );
+    }
+    if (array(indexElement?.opclass).length > 0) {
+      unsupported(
+        problems,
+        `${statementPath}.indexParams[${index}].IndexElem.opclass`,
+        "index operator class",
+      );
+    }
+    if (string(indexElement?.ordering) !== "SORTBY_DEFAULT") {
+      unsupported(
+        problems,
+        `${statementPath}.indexParams[${index}].IndexElem.ordering`,
+        "index column ordering",
+      );
+    }
+    if (
+      string(indexElement?.nulls_ordering) !== "SORTBY_NULLS_DEFAULT"
+    ) {
+      unsupported(
+        problems,
+        `${statementPath}.indexParams[${index}].IndexElem.nulls_ordering`,
+        "index NULLS ordering",
+      );
+    }
+    if (array(indexElement?.opclassopts).length > 0) {
+      unsupported(
+        problems,
+        `${statementPath}.indexParams[${index}].IndexElem.opclassopts`,
+        "index operator-class options",
+      );
+    }
+    return string(indexElement?.name);
+  });
+
+  return {
+    kind: "index",
+    namespace: table.namespace,
+    name: string(value.idxname),
+    tableName: table.name,
+    columnNames,
+    unique: value.unique === true,
+  };
+}
+
+export function evaluatePostgresEligibility(
+  document: ParsedPostgresDocument,
+):
+  | { readonly ok: true; readonly value: EligiblePostgresSchema }
+  | {
+      readonly ok: false;
+      readonly problems: readonly UnsupportedConstructProblem[];
+    } {
+  const problems: UnsupportedConstructProblem[] = [];
+  const statements: (NormalizedTable | NormalizedIndex)[] = [];
+  const root = object(document);
+
+  for (const [statementIndex, rawStatementValue] of array(root?.stmts).entries()) {
+    const statementPath = `stmts[${statementIndex}].stmt`;
+    const statement = object(object(rawStatementValue)?.stmt);
+    const createTable = object(statement?.CreateStmt);
+    const createIndex = object(statement?.IndexStmt);
+
+    if (createTable) {
+      statements.push(
+        normalizeCreateTable(createTable, `${statementPath}.CreateStmt`, problems),
+      );
+    } else if (createIndex) {
+      statements.push(
+        normalizeCreateIndex(createIndex, `${statementPath}.IndexStmt`, problems),
+      );
+    } else {
+      const construct = Object.keys(statement ?? {})[0] || "unknown statement";
+      problems.push({
+        kind: "unsupported-construct",
+        path: `${statementPath}.${construct}`,
+        construct,
+      });
+    }
+  }
+
+  return problems.length > 0
+    ? { ok: false, problems }
+    : { ok: true, value: { statements } };
+}
