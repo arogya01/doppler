@@ -1,0 +1,475 @@
+import { z } from "zod";
+import {
+  branchId,
+  objectId,
+  projectId,
+  proposalId,
+  revisionId,
+  validateHistory,
+  validateSchemaSnapshot,
+  type Branch,
+  type BranchId,
+  type HistoryProblem,
+  type ProjectId,
+  type ProposalId,
+  type RevisionId,
+  type SchemaRevision,
+  type SemanticProblem,
+} from "../semantic-engine";
+
+interface StoredMergeProposalFields {
+  readonly id: ProposalId;
+  readonly baseRevisionId: RevisionId;
+  readonly leftRevisionId: RevisionId;
+  readonly rightRevisionId: RevisionId;
+}
+
+export type StoredMergeProposalV1 = StoredMergeProposalFields &
+  (
+    | {
+        readonly status: "draft";
+        readonly finalizedRevisionId?: never;
+      }
+    | {
+        readonly status: "finalized";
+        readonly finalizedRevisionId: RevisionId;
+      }
+  );
+
+export interface ProjectDocumentV1 {
+  readonly formatVersion: 1;
+  readonly id: ProjectId;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly revisions: Readonly<Record<RevisionId, SchemaRevision>>;
+  readonly branches: Readonly<Record<BranchId, Branch>>;
+  readonly proposals: Readonly<Record<ProposalId, StoredMergeProposalV1>>;
+}
+
+interface UncheckedStoredMergeProposalV1 extends StoredMergeProposalFields {
+  readonly status: "draft" | "finalized";
+  readonly finalizedRevisionId?: RevisionId;
+}
+
+type UncheckedProjectDocumentV1 = Omit<ProjectDocumentV1, "proposals"> & {
+  readonly proposals: Readonly<
+    Record<ProposalId, UncheckedStoredMergeProposalV1>
+  >;
+};
+
+export interface UnsupportedVersionProblem {
+  readonly kind: "unsupported-version";
+  readonly formatVersion: number;
+}
+
+export interface InvalidProjectDocumentProblem {
+  readonly kind: "invalid-project-document";
+  readonly path: readonly (string | number)[];
+  readonly reason: string;
+}
+
+export interface InvalidRevisionSnapshotProblem {
+  readonly kind: "invalid-revision-snapshot";
+  readonly revisionId: RevisionId;
+  readonly problems: readonly SemanticProblem[];
+}
+
+export interface ProposalKeyMismatchProblem {
+  readonly kind: "proposal-key-mismatch";
+  readonly registryProposalId: ProposalId;
+  readonly proposalId: ProposalId;
+}
+
+export interface MissingProposalRevisionProblem {
+  readonly kind: "missing-proposal-revision";
+  readonly proposalId: ProposalId;
+  readonly field:
+    | "baseRevisionId"
+    | "leftRevisionId"
+    | "rightRevisionId"
+    | "finalizedRevisionId";
+  readonly revisionId: RevisionId;
+}
+
+export interface InvalidProposalFinalizationProblem {
+  readonly kind: "invalid-proposal-finalization";
+  readonly proposalId: ProposalId;
+  readonly status: StoredMergeProposalV1["status"];
+  readonly reason:
+    | "draft-has-finalized-revision"
+    | "finalized-missing-finalized-revision";
+}
+
+export type ProjectFormatProblem =
+  | UnsupportedVersionProblem
+  | InvalidProjectDocumentProblem
+  | InvalidRevisionSnapshotProblem
+  | ProposalKeyMismatchProblem
+  | MissingProposalRevisionProblem
+  | InvalidProposalFinalizationProblem
+  | HistoryProblem;
+
+export type ProjectDocumentResult =
+  | { readonly ok: true; readonly value: ProjectDocumentV1 }
+  | { readonly ok: false; readonly problems: readonly ProjectFormatProblem[] };
+
+const nonblankString = z.string().refine((value) => value.trim().length > 0, {
+  message: "must not be blank",
+});
+const instant = z.iso.datetime({ offset: true });
+const objectIdSchema = nonblankString.transform(objectId);
+const revisionIdSchema = nonblankString.transform(revisionId);
+const branchIdSchema = nonblankString.transform(branchId);
+const projectIdSchema = nonblankString.transform(projectId);
+const proposalIdSchema = nonblankString.transform(proposalId);
+const dataTypeSchema = z.enum([
+  "integer",
+  "bigint",
+  "text",
+  "boolean",
+  "uuid",
+  "date",
+  "timestamp",
+  "timestamptz",
+]);
+
+const tableSchema = z
+  .object({
+    id: objectIdSchema,
+    kind: z.literal("table"),
+    namespace: z.string(),
+    name: z.string(),
+    columnIds: z.array(objectIdSchema),
+  })
+  .strict();
+const columnSchema = z
+  .object({
+    id: objectIdSchema,
+    kind: z.literal("column"),
+    namespace: z.string(),
+    name: z.string(),
+    parentId: objectIdSchema,
+    dataType: dataTypeSchema,
+    nullable: z.boolean(),
+    position: z.number().int(),
+  })
+  .strict();
+const ownedColumnListFields = {
+  id: objectIdSchema,
+  namespace: z.string(),
+  name: z.string(),
+  parentId: objectIdSchema,
+  columnIds: z.array(objectIdSchema),
+};
+const primaryKeySchema = z
+  .object({ ...ownedColumnListFields, kind: z.literal("primary-key") })
+  .strict();
+const uniqueConstraintSchema = z
+  .object({ ...ownedColumnListFields, kind: z.literal("unique-constraint") })
+  .strict();
+const foreignKeySchema = z
+  .object({
+    ...ownedColumnListFields,
+    kind: z.literal("foreign-key"),
+    referencedTableId: objectIdSchema,
+    referencedColumnIds: z.array(objectIdSchema),
+  })
+  .strict();
+const indexSchema = z
+  .object({
+    ...ownedColumnListFields,
+    kind: z.literal("index"),
+    unique: z.boolean(),
+  })
+  .strict();
+const databaseObjectSchema = z.discriminatedUnion("kind", [
+  tableSchema,
+  columnSchema,
+  primaryKeySchema,
+  uniqueConstraintSchema,
+  foreignKeySchema,
+  indexSchema,
+]);
+const snapshotSchema = z
+  .object({
+    formatVersion: z.literal(1),
+    objects: z.record(z.string(), databaseObjectSchema),
+  })
+  .strict();
+
+const operationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("add-table"), table: tableSchema }).strict(),
+  z
+    .object({
+      kind: z.literal("add-column"),
+      tableId: objectIdSchema,
+      column: columnSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("add-index"),
+      tableId: objectIdSchema,
+      index: indexSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("rename-object"),
+      objectId: objectIdSchema,
+      name: z.string(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("change-column"),
+      objectId: objectIdSchema,
+      dataType: dataTypeSchema.optional(),
+      nullable: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal("remove-object"), objectId: objectIdSchema })
+    .strict(),
+]);
+const evidenceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("import") }).strict(),
+  z
+    .object({ kind: z.literal("operation"), operation: operationSchema })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("merge"),
+      proposalId: proposalIdSchema,
+      baseRevisionId: revisionIdSchema,
+      leftRevisionId: revisionIdSchema,
+      rightRevisionId: revisionIdSchema,
+    })
+    .strict(),
+]);
+const revisionSchema = z
+  .object({
+    id: revisionIdSchema,
+    parentIds: z.array(revisionIdSchema),
+    snapshot: snapshotSchema,
+    evidence: evidenceSchema,
+    createdAt: instant,
+  })
+  .strict();
+const branchSchema = z
+  .object({
+    id: branchIdSchema,
+    name: nonblankString,
+    headRevisionId: revisionIdSchema,
+  })
+  .strict();
+const proposalSchema = z
+  .object({
+    id: proposalIdSchema,
+    baseRevisionId: revisionIdSchema,
+    leftRevisionId: revisionIdSchema,
+    rightRevisionId: revisionIdSchema,
+    status: z.enum(["draft", "finalized"]),
+    finalizedRevisionId: revisionIdSchema.optional(),
+  })
+  .strict();
+const projectDocumentSchema = z
+  .object({
+    formatVersion: z.literal(1),
+    id: projectIdSchema,
+    name: nonblankString,
+    createdAt: instant,
+    updatedAt: instant,
+    revisions: z.record(z.string(), revisionSchema),
+    branches: z.record(z.string(), branchSchema),
+    proposals: z.record(z.string(), proposalSchema),
+  })
+  .strict();
+
+function ownValue<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function inputValue(input: unknown):
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly problem: InvalidProjectDocumentProblem } {
+  if (typeof input !== "string") {
+    return { ok: true, value: input };
+  }
+
+  try {
+    return { ok: true, value: JSON.parse(input) as unknown };
+  } catch {
+    return {
+      ok: false,
+      problem: {
+        kind: "invalid-project-document",
+        path: [],
+        reason: "invalid JSON",
+      },
+    };
+  }
+}
+
+export function parseProjectDocument(input: unknown): ProjectDocumentResult {
+  const decoded = inputValue(input);
+  if (!decoded.ok) {
+    return { ok: false, problems: [decoded.problem] };
+  }
+
+  const candidate = decoded.value;
+  if (
+    candidate !== null &&
+    typeof candidate === "object" &&
+    Object.prototype.hasOwnProperty.call(candidate, "formatVersion")
+  ) {
+    const version = (candidate as { readonly formatVersion?: unknown })
+      .formatVersion;
+    if (typeof version === "number" && version !== 1) {
+      return {
+        ok: false,
+        problems: [{ kind: "unsupported-version", formatVersion: version }],
+      };
+    }
+  }
+
+  const parsed = projectDocumentSchema.safeParse(candidate);
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map<InvalidProjectDocumentProblem>((issue) => ({
+        kind: "invalid-project-document",
+        path: issue.path.map((part) =>
+          typeof part === "number" ? part : String(part),
+        ),
+        reason:
+          issue.code === "unrecognized_keys"
+            ? `${issue.keys.length === 1 ? "Unrecognized key" : "Unrecognized keys"}: ${[...issue.keys]
+                .sort()
+                .map((key) => JSON.stringify(key))
+                .join(", ")}`
+            : issue.message,
+      }))
+      .sort((left, right) =>
+        JSON.stringify(left.path).localeCompare(JSON.stringify(right.path)) ||
+        left.reason.localeCompare(right.reason),
+      );
+    return { ok: false, problems };
+  }
+
+  const document = parsed.data as unknown as UncheckedProjectDocumentV1;
+  const snapshotProblems: InvalidRevisionSnapshotProblem[] = [];
+  for (const key of Object.keys(document.revisions).sort()) {
+    const revision = ownValue(document.revisions, key)!;
+    const validation = validateSchemaSnapshot(revision.snapshot);
+    if (!validation.ok) {
+      snapshotProblems.push({
+        kind: "invalid-revision-snapshot",
+        revisionId: revision.id,
+        problems: validation.problems,
+      });
+    }
+  }
+
+  if (snapshotProblems.length > 0) {
+    return { ok: false, problems: snapshotProblems };
+  }
+
+  const history = validateHistory(document.revisions, document.branches);
+  if (!history.ok) {
+    return history;
+  }
+
+  const proposalProblems: (
+    | ProposalKeyMismatchProblem
+    | MissingProposalRevisionProblem
+    | InvalidProposalFinalizationProblem
+  )[] = [];
+  for (const key of Object.keys(document.proposals).sort()) {
+    const proposal = ownValue(document.proposals, key)!;
+    if (proposal.id !== key) {
+      proposalProblems.push({
+        kind: "proposal-key-mismatch",
+        registryProposalId: proposalId(key),
+        proposalId: proposal.id,
+      });
+    }
+
+    const pinnedRevisionFields = [
+      "baseRevisionId",
+      "leftRevisionId",
+      "rightRevisionId",
+      "finalizedRevisionId",
+    ] as const;
+    for (const field of pinnedRevisionFields) {
+      const pinnedRevisionId = proposal[field];
+      if (
+        pinnedRevisionId !== undefined &&
+        !ownValue(document.revisions, pinnedRevisionId)
+      ) {
+        proposalProblems.push({
+          kind: "missing-proposal-revision",
+          proposalId: proposal.id,
+          field,
+          revisionId: pinnedRevisionId,
+        });
+      }
+    }
+
+    if (
+      proposal.status === "draft" &&
+      proposal.finalizedRevisionId !== undefined
+    ) {
+      proposalProblems.push({
+        kind: "invalid-proposal-finalization",
+        proposalId: proposal.id,
+        status: proposal.status,
+        reason: "draft-has-finalized-revision",
+      });
+    } else if (
+      proposal.status === "finalized" &&
+      proposal.finalizedRevisionId === undefined
+    ) {
+      proposalProblems.push({
+        kind: "invalid-proposal-finalization",
+        proposalId: proposal.id,
+        status: proposal.status,
+        reason: "finalized-missing-finalized-revision",
+      });
+    }
+  }
+
+  if (proposalProblems.length > 0) {
+    return { ok: false, problems: proposalProblems };
+  }
+
+  return { ok: true, value: document as ProjectDocumentV1 };
+}
+
+function canonicalJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalJsonValue);
+  }
+
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [
+          key,
+          canonicalJsonValue((value as Readonly<Record<string, unknown>>)[key]),
+        ]),
+    );
+  }
+
+  return value;
+}
+
+export function serializeProjectDocument(document: ProjectDocumentV1): string {
+  return `${JSON.stringify(canonicalJsonValue(document), null, 2)}\n`;
+}
