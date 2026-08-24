@@ -227,6 +227,12 @@ describe("proof-based three-way merge", () => {
           calls += 1;
           return {
             object: { ...baseColumn, nullable: true, dataType: "bigint" },
+            outcome: "automatic" as const,
+            classification: "custom-test" as const,
+            rule: {
+              code: "disjoint-property-changes",
+              summary: "The changed properties do not compete.",
+            },
             leftOnlyProperties: ["nullable"],
             rightOnlyProperties: ["dataType"],
             identicalProperties: [],
@@ -585,7 +591,7 @@ describe("proof-based three-way merge", () => {
     });
   });
 
-  test("keeps supported PostgreSQL invariants inside the proof gate", () => {
+  test("leaves PostgreSQL-only invariants outside the pure semantic merge gate", () => {
     const leftKey = objectId("primary_key_left");
     const rightKey = objectId("primary_key_right");
     const withPrimaryKey = (id: ObjectId, name: string): SchemaSnapshot => ({
@@ -609,62 +615,13 @@ describe("proof-based three-way merge", () => {
       right: withPrimaryKey(rightKey, "customers_right_pkey"),
       resolutions: [],
     });
-    const validationConflict = mergeConflictId("invalid-proposed-snapshot", [
-      leftKey,
-      rightKey,
-      tableCustomers,
-    ]);
-
     expect(unresolved).toMatchObject({
-      ok: true,
-      value: {
-        conflicts: [
-          {
-            id: validationConflict,
-            rule: { code: "invalid-proposed-snapshot" },
-          },
-        ],
-        validation: [
-          {
-            ok: false,
-            problems: [
-              {
-                kind: "invalid-schema-invariant",
-                rule: "multiple-primary-keys",
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    const resolved = engine.analyzeMerge({
-      base,
-      left: withPrimaryKey(leftKey, "customers_left_pkey"),
-      right: withPrimaryKey(rightKey, "customers_right_pkey"),
-      resolutions: [
-        { kind: "keep-base", conflictId: validationConflict },
-      ],
-    });
-    expect(resolved).toMatchObject({
       ok: true,
       value: {
         conflicts: [],
         validation: [{ ok: true }],
       },
     });
-    if (resolved.ok) {
-      expect(
-        resolved.value.proofs.map((proof) => [
-          proof.outcome,
-          proof.rule.code,
-        ]),
-      ).toEqual([
-        ["automatic", "one-sided-change"],
-        ["automatic", "one-sided-change"],
-        ["conflict", "invalid-proposed-snapshot"],
-      ]);
-    }
   });
 
   test("is symmetric, byte-deterministic, and detached from deeply frozen inputs", () => {
@@ -764,5 +721,398 @@ describe("proof-based three-way merge", () => {
     expect(mergeConflictId("same-property", [columnEmail])).toBe(
       mergeConflictId("same-property", [columnEmail]),
     );
+  });
+
+  test("coalesces owner removal and its closure into one lifecycle decision", () => {
+    const primaryKey = objectId("primary_key_customers");
+    const uniqueEmail = objectId("unique_customers_email");
+    const baseIndex = objectId("index_customers_email");
+    const tableOrders = objectId("table_orders");
+    const columnOrderEmail = objectId("column_order_email");
+    const foreignKey = objectId("foreign_key_orders_customer_email");
+    const ownedBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [primaryKey]: {
+          id: primaryKey,
+          kind: "primary-key",
+          namespace: "public",
+          name: "customers_pkey",
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+        },
+        [uniqueEmail]: {
+          id: uniqueEmail,
+          kind: "unique-constraint",
+          namespace: "public",
+          name: "customers_email_key",
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+        },
+        [baseIndex]: {
+          id: baseIndex,
+          kind: "index",
+          namespace: "public",
+          name: "customers_email_idx",
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+          unique: false,
+        },
+      },
+    };
+    const dropped: SchemaSnapshot = { formatVersion: 1, objects: {} };
+    const dependent: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...ownedBase.objects,
+        [tableOrders]: {
+          id: tableOrders,
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [columnOrderEmail],
+        },
+        [columnOrderEmail]: {
+          id: columnOrderEmail,
+          kind: "column",
+          namespace: "public",
+          name: "customer_email",
+          parentId: tableOrders,
+          dataType: "text",
+          nullable: false,
+          position: 0,
+        },
+        [foreignKey]: {
+          id: foreignKey,
+          kind: "foreign-key",
+          namespace: "public",
+          name: "orders_customer_email_fkey",
+          parentId: tableOrders,
+          columnIds: [columnOrderEmail],
+          referencedTableId: tableCustomers,
+          referencedColumnIds: [columnEmail],
+        },
+      },
+    };
+    const engine = createSemanticEngine(objectKindRegistry);
+    const automaticDrop = engine.analyzeMerge({
+      base: ownedBase,
+      left: dropped,
+      right: ownedBase,
+      resolutions: [],
+    });
+    expect(automaticDrop.ok).toBe(true);
+    if (!automaticDrop.ok) return;
+    expect(automaticDrop.value.proofs).toHaveLength(1);
+    expect(automaticDrop.value.proofs[0]).toMatchObject({
+      rule: { code: "one-sided-change" },
+      objectIds: [
+        columnEmail,
+        baseIndex,
+        primaryKey,
+        tableCustomers,
+        uniqueEmail,
+      ].sort(),
+    });
+
+    const unresolved = engine.analyzeMerge({
+      base: ownedBase,
+      left: dropped,
+      right: dependent,
+      resolutions: [],
+    });
+    expect(unresolved.ok).toBe(true);
+    if (!unresolved.ok) return;
+    expect(
+      unresolved.value.conflicts.filter(
+        (entry) => entry.rule.code === "drop-versus-new-dependency",
+      ),
+    ).toHaveLength(1);
+    expect(
+      unresolved.value.proofs.filter((proof) =>
+        [columnEmail, baseIndex, primaryKey, uniqueEmail].some(
+          (id) =>
+            proof.rule.code === "one-sided-change" &&
+            proof.objectIds.includes(id),
+        ),
+      ),
+    ).toEqual([]);
+
+    const dependencyConflict = unresolved.value.conflicts.find(
+      (entry) => entry.rule.code === "drop-versus-new-dependency",
+    )!;
+    const useLeft = engine.analyzeMerge({
+      base: ownedBase,
+      left: dropped,
+      right: dependent,
+      resolutions: [
+        { kind: "use-left", conflictId: dependencyConflict.id },
+      ],
+    });
+    const useRight = engine.analyzeMerge({
+      base: ownedBase,
+      left: dropped,
+      right: dependent,
+      resolutions: [
+        { kind: "use-right", conflictId: dependencyConflict.id },
+      ],
+    });
+    expect(useLeft).toMatchObject({ ok: true, value: { conflicts: [], validation: [{ ok: true }] } });
+    expect(useRight).toMatchObject({ ok: true, value: { conflicts: [], validation: [{ ok: true }] } });
+    if (useLeft.ok) {
+      for (const id of [tableCustomers, columnEmail, primaryKey, uniqueEmail, baseIndex, foreignKey]) {
+        expect(useLeft.value.proposedSnapshot.objects[id]).toBeUndefined();
+      }
+      expect(useLeft.value.proposedSnapshot.objects[tableOrders]).toBeDefined();
+    }
+    if (useRight.ok) {
+      for (const id of [tableCustomers, columnEmail, primaryKey, uniqueEmail, baseIndex, foreignKey]) {
+        expect(useRight.value.proposedSnapshot.objects[id]).toBeDefined();
+      }
+    }
+  });
+
+  test("turns a combined handler-declared dependency cycle into a proof conflict", () => {
+    const indexA = objectId("index_cycle_a");
+    const indexB = objectId("index_cycle_b");
+    const cycleBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [indexA]: {
+          id: indexA,
+          kind: "index",
+          namespace: "public",
+          name: "cycle_a_idx",
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+          unique: false,
+        },
+        [indexB]: {
+          id: indexB,
+          kind: "index",
+          namespace: "public",
+          name: "cycle_b_idx",
+          parentId: tableCustomers,
+          columnIds: [columnEmail],
+          unique: false,
+        },
+      },
+    };
+    const registry = {
+      ...objectKindRegistry,
+      index: {
+        ...objectKindRegistry.index,
+        referencedIds: (index) => [
+          ...objectKindRegistry.index.referencedIds(index),
+          ...(index.unique ? [index.id === indexA ? indexB : indexA] : []),
+        ],
+      },
+    } satisfies ObjectKindRegistry;
+    const result = createSemanticEngine(registry).analyzeMerge({
+      base: cycleBase,
+      left: {
+        formatVersion: 1,
+        objects: { ...cycleBase.objects, [indexA]: { ...cycleBase.objects[indexA]!, unique: true } },
+      },
+      right: {
+        formatVersion: 1,
+        objects: { ...cycleBase.objects, [indexB]: { ...cycleBase.objects[indexB]!, unique: true } },
+      },
+      resolutions: [],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [{ rule: { code: "invalid-proposed-snapshot" } }],
+        validation: [{ ok: false, problems: [{ kind: "dependency-cycle" }] }],
+      },
+    });
+  });
+
+  test("rejects malformed resolution data without throwing", () => {
+    const engine = createSemanticEngine(objectKindRegistry);
+    const malformedInputs = [
+      [null],
+      [{ kind: "mystery", conflictId: "conflict" }],
+      [{ kind: "keep-base", conflictId: "", extra: true }],
+      [{ kind: "guided", conflictId: "conflict", operations: [{ kind: "remove-object" }] }],
+    ];
+    for (const resolutions of malformedInputs) {
+      expect(() =>
+        engine.analyzeMerge({
+          base,
+          left: withColumn(base, { dataType: "bigint" }),
+          right: withColumn(base, { dataType: "uuid" }),
+          resolutions: resolutions as never,
+        }),
+      ).not.toThrow();
+      expect(
+        engine.analyzeMerge({
+          base,
+          left: withColumn(base, { dataType: "bigint" }),
+          right: withColumn(base, { dataType: "uuid" }),
+          resolutions: resolutions as never,
+        }),
+      ).toMatchObject({
+        ok: false,
+        problems: [{ kind: "invalid-conflict-resolution" }],
+      });
+    }
+  });
+
+  test("returns fresh proposal evidence with no cross-field or cross-call aliases", () => {
+    const input = {
+      base,
+      left: withColumn(base, { dataType: "bigint" as const }),
+      right: withColumn(base, { dataType: "uuid" as const }),
+      resolutions: [],
+    };
+    const engine = createSemanticEngine(objectKindRegistry);
+    const first = engine.analyzeMerge(input);
+    const second = engine.analyzeMerge(input);
+    expect(first.ok && second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    const firstMutable = first.value as unknown as {
+      validation: Array<{ problems: unknown[] }>;
+      proofs: Array<{ objectIds: string[]; rule: { summary: string } }>;
+      changeCards: Array<{ objectIds: string[] }>;
+      conflicts: Array<{ objectIds: string[]; rule: { summary: string } }>;
+      resolutions: unknown[];
+      proposedSnapshot: { objects: Record<string, { name: string }> };
+    };
+    expect(first.value.proofs[0]!.objectIds).not.toBe(
+      first.value.changeCards[0]!.objectIds,
+    );
+    expect(first.value.proofs[0]!.rule).not.toBe(
+      first.value.conflicts[0]!.rule,
+    );
+    firstMutable.validation[0]!.problems.push({ mutated: true });
+    firstMutable.proofs[0]!.objectIds.push("mutated");
+    firstMutable.proofs[0]!.rule.summary = "mutated";
+    expect(first.value.changeCards[0]!.objectIds).not.toContain("mutated");
+    expect(first.value.conflicts[0]!.rule.summary).not.toBe("mutated");
+    firstMutable.changeCards[0]!.objectIds.push("mutated");
+    firstMutable.conflicts[0]!.objectIds.push("mutated");
+    firstMutable.conflicts[0]!.rule.summary = "mutated";
+    firstMutable.resolutions.push({ mutated: true });
+    firstMutable.proposedSnapshot.objects[columnEmail]!.name = "mutated";
+
+    expect(second).toEqual(engine.analyzeMerge(input));
+  });
+
+  test("uses a custom handler's deterministic merge rule without coordinator edits", () => {
+    const registry = {
+      ...objectKindRegistry,
+      column: {
+        ...objectKindRegistry.column,
+        merge: (baseColumn, leftColumn, rightColumn) => ({
+          object: {
+            ...baseColumn,
+            nullable: leftColumn.nullable,
+            dataType: rightColumn.dataType,
+          },
+          outcome: "automatic" as const,
+          classification: "custom-safe-combination" as const,
+          rule: {
+            code: "custom-safe-widening",
+            summary: "The extension proves this combination.",
+          },
+          leftOnlyProperties: ["nullable"],
+          rightOnlyProperties: ["dataType"],
+          identicalProperties: [],
+          conflictingProperties: [],
+        }),
+      },
+    } satisfies ObjectKindRegistry;
+    const result = createSemanticEngine(registry).analyzeMerge({
+      base,
+      left: withColumn(base, { nullable: true }),
+      right: withColumn(base, { dataType: "bigint" }),
+      resolutions: [],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [],
+        proofs: [
+          {
+            outcome: "automatic",
+            rule: {
+              code: "custom-safe-widening",
+              summary: "The extension proves this combination.",
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  test("keeps an invalid-proposal conflict when guided resolution creates a dependency cycle", () => {
+    const columnOther = objectId("column_other");
+    const table = base.objects[tableCustomers] as TableObject;
+    const cycleBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...base.objects,
+        [tableCustomers]: { ...table, columnIds: [columnEmail, columnOther] },
+        [columnOther]: {
+          id: columnOther,
+          kind: "column",
+          namespace: "public",
+          name: "other",
+          parentId: tableCustomers,
+          dataType: "text",
+          nullable: false,
+          position: 1,
+        },
+      },
+    };
+    const registry = {
+      ...objectKindRegistry,
+      column: {
+        ...objectKindRegistry.column,
+        referencedIds: (column) =>
+          column.id === columnEmail && column.dataType === "bigint"
+            ? [columnOther]
+            : column.id === columnOther && column.nullable
+              ? [columnEmail]
+              : [],
+      },
+    } satisfies ObjectKindRegistry;
+    const left = withColumn(cycleBase, { dataType: "bigint" });
+    const right: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        ...withColumn(cycleBase, { dataType: "uuid" }).objects,
+        [columnOther]: {
+          ...(cycleBase.objects[columnOther] as ColumnObject),
+          nullable: true,
+        },
+      },
+    };
+    const propertyConflict = mergeConflictId("same-property", [columnEmail]);
+    const result = createSemanticEngine(registry).analyzeMerge({
+      base: cycleBase,
+      left,
+      right,
+      resolutions: [
+        {
+          kind: "guided",
+          conflictId: propertyConflict,
+          operations: [
+            { kind: "change-column", objectId: columnEmail, dataType: "bigint" },
+          ],
+        },
+      ],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [{ rule: { code: "invalid-proposed-snapshot" } }],
+        validation: [{ ok: false, problems: [{ kind: "dependency-cycle" }] }],
+      },
+    });
   });
 });

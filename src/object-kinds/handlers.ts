@@ -49,6 +49,9 @@ export type HandlerOperationResult<ObjectType extends DatabaseObject> =
 
 export interface HandlerMergeResult<ObjectType extends DatabaseObject> {
   readonly object: ObjectType;
+  readonly outcome: "automatic" | "conflict";
+  readonly classification: string;
+  readonly rule: { readonly code: string; readonly summary: string };
   readonly leftOnlyProperties: readonly string[];
   readonly rightOnlyProperties: readonly string[];
   readonly identicalProperties: readonly string[];
@@ -407,6 +410,25 @@ function mergeObjectProperties<ObjectType extends DatabaseObject>(
 
   return {
     object,
+    outcome:
+      conflictingProperties.length > 0 ? "conflict" : "automatic",
+    classification:
+      conflictingProperties.length > 0
+        ? "same-property"
+        : leftOnlyProperties.length > 0 || rightOnlyProperties.length > 0
+          ? "disjoint-properties"
+          : "identical-properties",
+    rule:
+      conflictingProperties.length > 0
+        ? {
+            code: "same-property",
+            summary:
+              "Both branches require different values for one property.",
+          }
+        : {
+            code: "disjoint-property-changes",
+            summary: "The changed properties do not compete.",
+          },
     leftOnlyProperties,
     rightOnlyProperties,
     identicalProperties,

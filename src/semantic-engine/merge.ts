@@ -2,7 +2,6 @@ import {
   handlerFor,
   type ObjectKindRegistry,
 } from "../object-kinds/registry";
-import { validatePostgresInvariants } from "../object-kinds/postgres-invariants";
 import {
   compareSchemaSnapshots,
   type SemanticChange,
@@ -15,11 +14,15 @@ import type {
   SchemaSnapshot,
   ValidatedSchemaSnapshot,
 } from "./model";
-import type { SchemaOperation } from "./operations";
+import { objectOwnerId } from "./model";
+import {
+  validateSchemaOperationData,
+  type SchemaOperation,
+} from "./operations";
 import type { SemanticProblem, SemanticResult } from "./result";
 import { validateSchemaSnapshotWithRegistry } from "./validate";
 
-export type MergeRuleCode =
+export type BuiltInMergeRuleCode =
   | "one-sided-change"
   | "identical-two-sided-change"
   | "disjoint-property-changes"
@@ -30,6 +33,8 @@ export type MergeRuleCode =
   | "drop-versus-new-dependency"
   | "independent-creations-same-address"
   | "invalid-proposed-snapshot";
+
+export type MergeRuleCode = string;
 
 export interface MergeRule {
   readonly code: MergeRuleCode;
@@ -110,9 +115,189 @@ export interface MergeProposalContent {
   readonly validation: readonly ProofValidation[];
 }
 
-const automaticValidation: readonly ProofValidation[] = [
-  { code: "proposed-snapshot-valid", ok: true, problems: [] },
-];
+type ResolutionProblem = Extract<
+  SemanticProblem,
+  { kind: "invalid-conflict-resolution" }
+>;
+
+function isPlainDataRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function isDensePlainDataArray(value: unknown): value is readonly unknown[] {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) {
+    return false;
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    if (key === "length") continue;
+    if (typeof key !== "string" || !/^(0|[1-9]\d*)$/.test(key)) return false;
+    const index = Number(key);
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    if (
+      index >= value.length ||
+      !descriptor.enumerable ||
+      !("value" in descriptor)
+    ) {
+      return false;
+    }
+  }
+  return Object.keys(value).length === value.length;
+}
+
+function ownDataValue(
+  record: Readonly<Record<string, unknown>>,
+  field: string,
+): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(record, field);
+  return descriptor && descriptor.enumerable && "value" in descriptor
+    ? descriptor.value
+    : undefined;
+}
+
+function hasExactDataFields(
+  record: Readonly<Record<string, unknown>>,
+  fields: readonly string[],
+): boolean {
+  const expected = new Set(fields);
+  return (
+    fields.every((field) => Object.prototype.hasOwnProperty.call(record, field)) &&
+    Reflect.ownKeys(record).every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(record, key)!;
+      return (
+        typeof key === "string" &&
+        expected.has(key) &&
+        descriptor.enumerable &&
+        "value" in descriptor
+      );
+    })
+  );
+}
+
+function parseConflictResolutions(
+  registry: ObjectKindRegistry,
+  value: unknown,
+): SemanticResult<readonly ConflictResolution[]> {
+  if (!isDensePlainDataArray(value)) {
+    return {
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-conflict-resolution",
+          path: ["resolutions"],
+          reason: "malformed-resolution-list",
+        },
+      ],
+    };
+  }
+  const resolutions: ConflictResolution[] = [];
+  const problems: ResolutionProblem[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) {
+      problems.push({
+        kind: "invalid-conflict-resolution",
+        path: ["resolutions", index],
+        reason: "malformed-resolution",
+      });
+      continue;
+    }
+    const raw = value[index];
+    if (!isPlainDataRecord(raw)) {
+      problems.push({
+        kind: "invalid-conflict-resolution",
+        path: ["resolutions", index],
+        reason: "malformed-resolution",
+      });
+      continue;
+    }
+    const kind = ownDataValue(raw, "kind");
+    const rawConflictId = ownDataValue(raw, "conflictId");
+    if (
+      kind !== "keep-base" &&
+      kind !== "use-left" &&
+      kind !== "use-right" &&
+      kind !== "guided"
+    ) {
+      problems.push({
+        kind: "invalid-conflict-resolution",
+        path: ["resolutions", index, "kind"],
+        reason: "unknown-resolution-kind",
+      });
+      continue;
+    }
+    if (typeof rawConflictId !== "string" || rawConflictId.trim().length === 0) {
+      problems.push({
+        kind: "invalid-conflict-resolution",
+        path: ["resolutions", index, "conflictId"],
+        reason: "malformed-conflict-id",
+      });
+      continue;
+    }
+    const id = conflictId(rawConflictId);
+    const fields = kind === "guided"
+      ? ["kind", "conflictId", "operations"]
+      : ["kind", "conflictId"];
+    if (!hasExactDataFields(raw, fields)) {
+      problems.push({
+        kind: "invalid-conflict-resolution",
+        conflictId: id,
+        path: ["resolutions", index],
+        reason: "malformed-resolution",
+      });
+      continue;
+    }
+    if (kind !== "guided") {
+      resolutions.push({ kind, conflictId: id });
+      continue;
+    }
+    const operationsValue = ownDataValue(raw, "operations");
+    if (!isDensePlainDataArray(operationsValue)) {
+      problems.push({
+        kind: "invalid-conflict-resolution",
+        conflictId: id,
+        path: ["resolutions", index, "operations"],
+        reason: "invalid-guided-operation",
+      });
+      continue;
+    }
+    const operations: SchemaOperation[] = [];
+    let invalidOperation = false;
+    for (let operationIndex = 0; operationIndex < operationsValue.length; operationIndex += 1) {
+      const operation = Object.prototype.hasOwnProperty.call(
+        operationsValue,
+        operationIndex,
+      )
+        ? validateSchemaOperationData(registry, operationsValue[operationIndex])
+        : { ok: false as const };
+      if (!operation.ok) {
+        problems.push({
+          kind: "invalid-conflict-resolution",
+          conflictId: id,
+          path: ["resolutions", index, "operations", operationIndex],
+          reason: "invalid-guided-operation",
+        });
+        invalidOperation = true;
+      } else {
+        operations.push(operation.value);
+      }
+    }
+    if (!invalidOperation) {
+      resolutions.push({ kind, conflictId: id, operations });
+    }
+  }
+  return problems.length > 0
+    ? { ok: false, problems }
+    : { ok: true, value: resolutions };
+}
+
+function validValidation(): readonly ProofValidation[] {
+  return [{ code: "proposed-snapshot-valid", ok: true, problems: [] }];
+}
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -252,7 +437,7 @@ type OperationApplier = (input: {
   readonly operation: SchemaOperation;
 }) => SemanticResult<{ readonly snapshot: ValidatedSchemaSnapshot }>;
 
-const ruleSummaries: Readonly<Record<MergeRuleCode, string>> = {
+const ruleSummaries: Readonly<Record<BuiltInMergeRuleCode, string>> = {
   "one-sided-change": "Only one branch changes this identity.",
   "identical-two-sided-change": "Both branches make the same change.",
   "disjoint-property-changes": "The changed properties do not compete.",
@@ -268,7 +453,7 @@ const ruleSummaries: Readonly<Record<MergeRuleCode, string>> = {
     "The combined proposal does not pass whole-snapshot validation.",
 };
 
-function mergeRule(code: MergeRuleCode): MergeRule {
+function mergeRule(code: BuiltInMergeRuleCode): MergeRule {
   return { code, summary: ruleSummaries[code] };
 }
 
@@ -329,6 +514,53 @@ function branchChangesRelatedToRemoval(
   return [...related].sort(compareText);
 }
 
+interface RemovalIntention {
+  readonly rootId: ObjectId;
+  readonly closureIds: readonly ObjectId[];
+  readonly affectedIds: readonly ObjectId[];
+}
+
+function removalIntentions(
+  registry: ObjectKindRegistry,
+  diff: SemanticDiff,
+): ReadonlyMap<ObjectId, RemovalIntention> {
+  const removedIds = new Set(
+    diff.changes
+      .filter(
+        (change): change is Extract<SemanticChange, { kind: "removed" }> =>
+          change.kind === "removed",
+      )
+      .map((change) => change.objectId),
+  );
+  const graph = buildDependencyGraph(diff.base, registry);
+  if (!graph.ok) return new Map();
+  const intentions = new Map<ObjectId, RemovalIntention>();
+  for (const removedId of [...removedIds].sort(compareText)) {
+    const object = ownObject(diff.base, removedId);
+    const ownerId = object ? objectOwnerId(object) : undefined;
+    if (ownerId && removedIds.has(ownerId)) continue;
+    const closureIds = graph.value
+      .ownedClosure(removedId)
+      .filter((id) => removedIds.has(id))
+      .sort(compareText);
+    const affected = new Set<ObjectId>(closureIds);
+    for (const closureId of closureIds) {
+      for (const relatedId of branchChangesRelatedToRemoval(
+        diff.changes,
+        closureId,
+      )) {
+        affected.add(relatedId);
+      }
+    }
+    intentions.set(removedId, {
+      rootId: removedId,
+      closureIds,
+      affectedIds: [...affected].sort(compareText),
+    });
+  }
+  return intentions;
+}
+
 function crossBranchDecisions(
   registry: ObjectKindRegistry,
   leftDiff: SemanticDiff,
@@ -357,53 +589,107 @@ function crossBranchDecisions(
     },
   ];
 
-  // A removal opposed by a new reference is a primary cross-object conflict.
-  for (const direction of directions) {
-    const graph = buildDependencyGraph(direction.second.target, registry);
-    const baseGraph = buildDependencyGraph(direction.second.base, registry);
-    if (!graph.ok) continue;
-    const removals = direction.first.changes.filter(
-      (change): change is Extract<SemanticChange, { kind: "removed" }> =>
-        change.kind === "removed",
-    );
-    const dependencyRoots = [...direction.secondGrouped.keys()].sort(compareText);
-    for (const removal of removals) {
-      for (const dependencyRootId of dependencyRoots) {
-        if (
-          reserved.has(removal.objectId) ||
-          reserved.has(dependencyRootId)
-        ) {
-          continue;
+  // Owner removal and all owned descendants form one lifecycle intention.
+  const leftRemovals = removalIntentions(registry, leftDiff);
+  const rightRemovals = removalIntentions(registry, rightDiff);
+  const removalRoots = [...new Set([
+    ...leftRemovals.keys(),
+    ...rightRemovals.keys(),
+  ])].sort(compareText);
+  for (const rootId of removalRoots) {
+    if (reserved.has(rootId)) continue;
+    const leftRemoval = leftRemovals.get(rootId);
+    const rightRemoval = rightRemovals.get(rootId);
+    if (leftRemoval && rightRemoval) {
+      const affectedIds = [...new Set([
+        ...leftRemoval.affectedIds,
+        ...rightRemoval.affectedIds,
+      ])].sort(compareText);
+      for (const id of affectedIds) reserved.add(id);
+      decisions.push({
+        outcome: "automatic",
+        rule: mergeRule("identical-two-sided-change"),
+        objectIds: [...new Set([
+          ...leftRemoval.closureIds,
+          ...rightRemoval.closureIds,
+        ])].sort(compareText),
+        affectedIds,
+        leftChanges: changesForIds(leftGrouped, affectedIds),
+        rightChanges: changesForIds(rightGrouped, affectedIds),
+        automaticChoice: "left",
+      });
+      continue;
+    }
+    const removal = leftRemoval ?? rightRemoval!;
+    const removalSide = leftRemoval ? "left" as const : "right" as const;
+    const oppositeDiff = leftRemoval ? rightDiff : leftDiff;
+    const oppositeGrouped = leftRemoval ? rightGrouped : leftGrouped;
+    const targetGraph = buildDependencyGraph(oppositeDiff.target, registry);
+    const baseGraph = buildDependencyGraph(oppositeDiff.base, registry);
+    const dependencyRoots: {
+      readonly id: ObjectId;
+      readonly path: readonly ObjectId[];
+    }[] = [];
+    if (targetGraph.ok) {
+      for (const candidateId of [...oppositeGrouped.keys()].sort(compareText)) {
+        if (removal.closureIds.includes(candidateId)) continue;
+        for (const removedId of removal.closureIds) {
+          const path = targetGraph.value.shortestDependencyPath(
+            candidateId,
+            removedId,
+          );
+          const basePath = baseGraph.ok
+            ? baseGraph.value.shortestDependencyPath(candidateId, removedId)
+            : undefined;
+          if (path && !basePath) {
+            dependencyRoots.push({ id: candidateId, path });
+            break;
+          }
         }
-        const path = graph.value.shortestDependencyPath(
-          dependencyRootId,
-          removal.objectId,
-        );
-        const existedInBase = ownObject(direction.second.base, dependencyRootId);
-        const basePath = baseGraph.ok
-          ? baseGraph.value.shortestDependencyPath(
-              dependencyRootId,
-              removal.objectId,
-            )
-          : undefined;
-        if (!path || (existedInBase && basePath)) continue;
-        const removalRelated = branchChangesRelatedToRemoval(
-          direction.first.changes,
-          removal.objectId,
-        );
-        const affectedIds = [...new Set([...removalRelated, dependencyRootId])]
-          .sort(compareText);
-        for (const id of affectedIds) reserved.add(id);
-        decisions.push({
-          outcome: "conflict",
-          rule: mergeRule("drop-versus-new-dependency"),
-          objectIds: [removal.objectId, dependencyRootId].sort(compareText),
-          affectedIds,
-          leftChanges: changesForIds(leftGrouped, affectedIds),
-          rightChanges: changesForIds(rightGrouped, affectedIds),
-          dependencyPath: path,
-        });
       }
+    }
+    const modifiedClosureIds = removal.closureIds.filter((id) =>
+      oppositeGrouped.has(id),
+    );
+    const extraIds = dependencyRoots.map(({ id }) => id);
+    const affectedIds = [...new Set([
+      ...removal.affectedIds,
+      ...extraIds,
+      ...modifiedClosureIds,
+    ])].sort(compareText);
+    for (const id of affectedIds) reserved.add(id);
+    if (dependencyRoots.length > 0) {
+      const objectIds = [rootId, ...extraIds].sort(compareText);
+      decisions.push({
+        outcome: "conflict",
+        rule: mergeRule("drop-versus-new-dependency"),
+        objectIds,
+        affectedIds,
+        leftChanges: changesForIds(leftGrouped, affectedIds),
+        rightChanges: changesForIds(rightGrouped, affectedIds),
+        dependencyPath: [...dependencyRoots].sort((left, right) =>
+          compareText(stableValue(left.path), stableValue(right.path)),
+        )[0]!.path,
+      });
+    } else if (modifiedClosureIds.length > 0) {
+      decisions.push({
+        outcome: "conflict",
+        rule: mergeRule("drop-versus-modify"),
+        objectIds: [rootId, ...modifiedClosureIds].sort(compareText),
+        affectedIds,
+        leftChanges: changesForIds(leftGrouped, affectedIds),
+        rightChanges: changesForIds(rightGrouped, affectedIds),
+      });
+    } else {
+      decisions.push({
+        outcome: "automatic",
+        rule: mergeRule("one-sided-change"),
+        objectIds: removal.closureIds,
+        affectedIds,
+        leftChanges: changesForIds(leftGrouped, affectedIds),
+        rightChanges: changesForIds(rightGrouped, affectedIds),
+        automaticChoice: removalSide,
+      });
     }
   }
 
@@ -574,7 +860,7 @@ function objectDecision(
       safeObject,
     };
   }
-  if (merged.conflictingProperties.length > 0) {
+  if (merged.outcome === "conflict") {
     if (leftRenamed || rightRenamed) {
       (safeObject as { name: string }).name = leftRenamed
         ? leftObject.name
@@ -583,7 +869,7 @@ function objectDecision(
     return {
       ...shared,
       outcome: "conflict",
-      rule: mergeRule("same-property"),
+      rule: cloneValue(merged.rule),
       safeObject,
     };
   }
@@ -595,7 +881,7 @@ function objectDecision(
   return {
     ...shared,
     outcome: "automatic",
-    rule: mergeRule("disjoint-property-changes"),
+    rule: cloneValue(merged.rule),
     automaticObject: safeObject,
   };
 }
@@ -613,7 +899,7 @@ function decisionProof(
   return {
     proofKey: key,
     outcome: decision.outcome,
-    objectIds: decision.objectIds,
+    objectIds: [...decision.objectIds],
     baseFacts:
       uniqueBaseFacts.size > 0
         ? [...uniqueBaseFacts.values()].sort((left, right) =>
@@ -629,11 +915,11 @@ function decisionProof(
           ],
     leftIntent: decision.leftChanges.map(factFor),
     rightIntent: decision.rightChanges.map(factFor),
-    rule: decision.rule,
+    rule: cloneValue(decision.rule),
     ...(decision.dependencyPath === undefined
       ? {}
       : { dependencyPath: decision.dependencyPath }),
-    validation,
+    validation: cloneValue(validation),
     conclusion:
       decision.outcome === "automatic"
         ? "The proven intentions are retained automatically."
@@ -646,9 +932,9 @@ function conflictFor(decision: MergeDecision): MergeConflict {
   return {
     id: mergeConflictId(decision.rule.code, decision.objectIds),
     proofKey: key,
-    objectIds: decision.objectIds,
-    rule: decision.rule,
-    summary: ruleSummaries[decision.rule.code],
+    objectIds: [...decision.objectIds],
+    rule: cloneValue(decision.rule),
+    summary: decision.rule.summary,
   };
 }
 
@@ -695,24 +981,16 @@ function validationFor(
   readonly result: SemanticResult<ValidatedSchemaSnapshot>;
   readonly evidence: readonly ProofValidation[];
 } {
-  const result = validateSchemaSnapshotWithRegistry(snapshot, registry);
-  const completeResult: SemanticResult<ValidatedSchemaSnapshot> = result.ok
-    ? (() => {
-        const problems = validatePostgresInvariants([result.value], registry);
-        return problems.length > 0
-          ? { ok: false as const, problems }
-          : result;
-      })()
-    : result;
+  const completeResult = validateMergeInputSnapshot(snapshot, registry);
   return {
     result: completeResult,
     evidence: completeResult.ok
-      ? automaticValidation
+      ? validValidation()
       : [
           {
             code: "proposed-snapshot-invalid",
             ok: false,
-            problems: completeResult.problems,
+            problems: cloneValue(completeResult.problems),
           },
         ],
   };
@@ -724,13 +1002,10 @@ function validateMergeInputSnapshot(
 ): SemanticResult<ValidatedSchemaSnapshot> {
   const validated = validateSchemaSnapshotWithRegistry(snapshot, registry);
   if (!validated.ok) return validated;
-  const invariantProblems = validatePostgresInvariants(
-    [validated.value],
-    registry,
-  );
-  return invariantProblems.length > 0
-    ? { ok: false, problems: invariantProblems }
-    : validated;
+  const graph = buildDependencyGraph(validated.value, registry);
+  if (!graph.ok) return graph;
+  const creationOrder = graph.value.creationOrder();
+  return creationOrder.ok ? validated : creationOrder;
 }
 
 function problemObjectIds(
@@ -753,6 +1028,26 @@ export function analyzeMerge(
   input: AnalyzeMergeInput,
   applyOperation?: OperationApplier,
 ): SemanticResult<MergeProposalContent> {
+  let parsedResolutions: SemanticResult<readonly ConflictResolution[]>;
+  try {
+    parsedResolutions = parseConflictResolutions(
+      registry,
+      input.resolutions as unknown,
+    );
+  } catch {
+    parsedResolutions = {
+      ok: false,
+      problems: [
+        {
+          kind: "invalid-conflict-resolution",
+          path: ["resolutions"],
+          reason: "malformed-resolution-list",
+        },
+      ],
+    };
+  }
+  if (!parsedResolutions.ok) return parsedResolutions;
+  const resolutions = parsedResolutions.value;
   const base = validateMergeInputSnapshot(input.base, registry);
   const left = validateMergeInputSnapshot(input.left, registry);
   const right = validateMergeInputSnapshot(input.right, registry);
@@ -875,7 +1170,7 @@ export function analyzeMerge(
     SemanticProblem,
     { kind: "invalid-conflict-resolution" }
   >[] = [];
-  for (const resolution of input.resolutions) {
+  for (const resolution of resolutions) {
     if (resolutionById.has(resolution.conflictId)) {
       resolutionProblems.push({
         kind: "invalid-conflict-resolution",
@@ -896,7 +1191,10 @@ export function analyzeMerge(
     return {
       ok: false,
       problems: resolutionProblems.sort((first, second) => {
-        const idOrder = compareText(first.conflictId, second.conflictId);
+        const idOrder = compareText(
+          first.conflictId ?? "",
+          second.conflictId ?? "",
+        );
         return idOrder || compareText(first.reason, second.reason);
       }),
     };
@@ -979,31 +1277,15 @@ export function analyzeMerge(
   });
   if (!finalValidation.result.ok) {
     const objectIds = problemObjectIds(finalValidation.result.problems, changedIds);
-    const currentId = mergeConflictId("invalid-proposed-snapshot", objectIds);
-    const resolvedInitialValidation =
-      validationDecision &&
-      resolutionById.has(
-        mergeConflictId(
-          validationDecision.rule.code,
-          validationDecision.objectIds,
-        ),
-      ) &&
-      currentId ===
-        mergeConflictId(
-          validationDecision.rule.code,
-          validationDecision.objectIds,
-        );
-    if (!resolvedInitialValidation) {
-      unresolvedDecisions.push({
-        outcome: "conflict",
-        rule: mergeRule("invalid-proposed-snapshot"),
-        objectIds,
-        affectedIds: objectIds,
-        leftChanges: changesForIds(leftChanges, objectIds),
-        rightChanges: changesForIds(rightChanges, objectIds),
-        wholeSnapshot: true,
-      });
-    }
+    unresolvedDecisions.push({
+      outcome: "conflict",
+      rule: mergeRule("invalid-proposed-snapshot"),
+      objectIds,
+      affectedIds: objectIds,
+      leftChanges: changesForIds(leftChanges, objectIds),
+      rightChanges: changesForIds(rightChanges, objectIds),
+      wholeSnapshot: true,
+    });
   }
   const proofDecisions = [
     ...decisions,
@@ -1031,7 +1313,7 @@ export function analyzeMerge(
     key: `card|${proof.proofKey}`,
     proofKey: proof.proofKey,
     outcome: proof.outcome,
-    objectIds: proof.objectIds,
+    objectIds: [...proof.objectIds],
     summary: proof.conclusion,
   }));
 
@@ -1047,12 +1329,12 @@ export function analyzeMerge(
         finalValidation.result.ok ? finalValidation.result.value : proposedSnapshot,
       ),
       conflicts,
-      resolutions: [...cloneValue(input.resolutions)].sort((first, second) =>
+      resolutions: [...cloneValue(resolutions)].sort((first, second) =>
         compareText(first.conflictId, second.conflictId),
       ),
       proofs,
       changeCards,
-      validation,
+      validation: cloneValue(validation),
     },
   };
 }

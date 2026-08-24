@@ -62,14 +62,18 @@ export {
 } from "./compare";
 export {
   createSemanticEngine,
+  validateSchemaOperationData,
   type AppliedOperation,
   type ApplyOperationInput,
+  type InvalidSchemaOperationData,
   type SchemaOperation,
+  type SchemaOperationDataResult,
   type SemanticEngine,
 } from "./operations";
 export {
   mergeConflictId,
   type AnalyzeMergeInput,
+  type BuiltInMergeRuleCode,
   type ConflictResolution,
   type MergeConflict,
   type MergeProof,

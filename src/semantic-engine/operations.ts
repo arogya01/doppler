@@ -14,6 +14,7 @@ import {
 } from "./merge";
 import type { ObjectId } from "./ids";
 import {
+  supportedDataTypes,
   type ColumnObject,
   type DatabaseObject,
   type IndexObject,
@@ -61,6 +62,185 @@ export interface ApplyOperationInput {
 export interface AppliedOperation {
   readonly operation: SchemaOperation;
   readonly snapshot: ValidatedSchemaSnapshot;
+}
+
+export interface InvalidSchemaOperationData {
+  readonly path: readonly (string | number)[];
+  readonly reason:
+    | "wrong-type"
+    | "unknown-kind"
+    | "unknown-field"
+    | "missing-field"
+    | "invalid-field";
+}
+
+export type SchemaOperationDataResult =
+  | { readonly ok: true; readonly value: SchemaOperation }
+  | { readonly ok: false; readonly problem: InvalidSchemaOperationData };
+
+function isPlainDataRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function dataValue(
+  record: Readonly<Record<string, unknown>>,
+  field: string,
+): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(record, field);
+  return descriptor && descriptor.enumerable && "value" in descriptor
+    ? descriptor.value
+    : undefined;
+}
+
+function exactDataFields(
+  record: Readonly<Record<string, unknown>>,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): InvalidSchemaOperationData | undefined {
+  for (const field of required) {
+    if (!Object.prototype.hasOwnProperty.call(record, field)) {
+      return { path: [field], reason: "missing-field" };
+    }
+  }
+  const allowed = new Set([...required, ...optional]);
+  for (const key of Reflect.ownKeys(record)) {
+    if (
+      typeof key !== "string" ||
+      !allowed.has(key) ||
+      !Object.getOwnPropertyDescriptor(record, key)?.enumerable ||
+      !("value" in Object.getOwnPropertyDescriptor(record, key)!)
+    ) {
+      return { path: [String(key)], reason: "unknown-field" };
+    }
+  }
+  return undefined;
+}
+
+function validRuntimeId(value: unknown): value is ObjectId {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+export function validateSchemaOperationData(
+  registry: ObjectKindRegistry,
+  value: unknown,
+): SchemaOperationDataResult {
+  if (!isPlainDataRecord(value)) {
+    return { ok: false, problem: { path: [], reason: "wrong-type" } };
+  }
+  const kind = dataValue(value, "kind");
+  if (typeof kind !== "string") {
+    return {
+      ok: false,
+      problem: {
+        path: ["kind"],
+        reason: Object.prototype.hasOwnProperty.call(value, "kind")
+          ? "invalid-field"
+          : "missing-field",
+      },
+    };
+  }
+  const fail = (
+    path: readonly (string | number)[],
+    reason: InvalidSchemaOperationData["reason"] = "invalid-field",
+  ): SchemaOperationDataResult => ({ ok: false, problem: { path, reason } });
+
+  if (kind === "add-table") {
+    const fields = exactDataFields(value, ["kind", "table"]);
+    if (fields) return { ok: false, problem: fields };
+    const tableValue = dataValue(value, "table");
+    const tableIdValue = isPlainDataRecord(tableValue)
+      ? dataValue(tableValue, "id")
+      : undefined;
+    const table = registry.table.validateShape(
+      validRuntimeId(tableIdValue)
+        ? tableIdValue
+        : ("invalid-table" as ObjectId),
+      tableValue,
+    );
+    return table.ok
+      ? { ok: true, value: { kind, table: table.value } }
+      : fail(["table"]);
+  }
+  if (kind === "add-column" || kind === "add-index") {
+    const objectField = kind === "add-column" ? "column" : "index";
+    const fields = exactDataFields(value, ["kind", "tableId", objectField]);
+    if (fields) return { ok: false, problem: fields };
+    const tableId = dataValue(value, "tableId");
+    const objectValue = dataValue(value, objectField);
+    if (!validRuntimeId(tableId)) return fail(["tableId"]);
+    const objectIdValue = isPlainDataRecord(objectValue)
+      ? dataValue(objectValue, "id")
+      : undefined;
+    if (!validRuntimeId(objectIdValue)) return fail([objectField, "id"]);
+    if (kind === "add-column") {
+      const shaped = registry.column.validateShape(objectIdValue, objectValue);
+      return shaped.ok
+        ? { ok: true, value: { kind, tableId, column: shaped.value } }
+        : fail([objectField]);
+    }
+    const shaped = registry.index.validateShape(objectIdValue, objectValue);
+    return shaped.ok
+      ? { ok: true, value: { kind, tableId, index: shaped.value } }
+      : fail([objectField]);
+  }
+  if (kind === "rename-object") {
+    const fields = exactDataFields(value, ["kind", "objectId", "name"]);
+    if (fields) return { ok: false, problem: fields };
+    const objectId = dataValue(value, "objectId");
+    const name = dataValue(value, "name");
+    return validRuntimeId(objectId) && typeof name === "string"
+      ? { ok: true, value: { kind, objectId, name } }
+      : fail([validRuntimeId(objectId) ? "name" : "objectId"]);
+  }
+  if (kind === "change-column") {
+    const fields = exactDataFields(
+      value,
+      ["kind", "objectId"],
+      ["dataType", "nullable"],
+    );
+    if (fields) return { ok: false, problem: fields };
+    const objectId = dataValue(value, "objectId");
+    const dataType = dataValue(value, "dataType");
+    const nullable = dataValue(value, "nullable");
+    const hasDataType = Object.prototype.hasOwnProperty.call(value, "dataType");
+    const hasNullable = Object.prototype.hasOwnProperty.call(value, "nullable");
+    if (!validRuntimeId(objectId)) return fail(["objectId"]);
+    if (
+      hasDataType &&
+      !(supportedDataTypes as readonly unknown[]).includes(dataType)
+    ) {
+      return fail(["dataType"]);
+    }
+    if (hasNullable && typeof nullable !== "boolean") {
+      return fail(["nullable"]);
+    }
+    return {
+      ok: true,
+      value: {
+        kind,
+        objectId,
+        ...(!hasDataType
+          ? {}
+          : { dataType: dataType as SupportedDataType }),
+        ...(!hasNullable ? {} : { nullable: nullable as boolean }),
+      },
+    };
+  }
+  if (kind === "remove-object") {
+    const fields = exactDataFields(value, ["kind", "objectId"]);
+    if (fields) return { ok: false, problem: fields };
+    const objectId = dataValue(value, "objectId");
+    return validRuntimeId(objectId)
+      ? { ok: true, value: { kind, objectId } }
+      : fail(["objectId"]);
+  }
+  return { ok: false, problem: { path: ["kind"], reason: "unknown-kind" } };
 }
 
 export interface SemanticEngine {

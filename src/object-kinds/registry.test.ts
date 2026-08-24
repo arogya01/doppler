@@ -266,6 +266,12 @@ describe("object-kind registry", () => {
       ),
     ).toEqual({
       object: { ...column, nullable: true, dataType: "text", position: 1 },
+      outcome: "automatic",
+      classification: "disjoint-properties",
+      rule: {
+        code: "disjoint-property-changes",
+        summary: "The changed properties do not compete.",
+      },
       leftOnlyProperties: ["nullable"],
       rightOnlyProperties: ["position"],
       identicalProperties: ["dataType"],

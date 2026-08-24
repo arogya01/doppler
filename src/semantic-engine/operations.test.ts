@@ -7,6 +7,7 @@ import {
 import {
   createSemanticEngine,
   objectId,
+  validateSchemaOperationData,
   validateSchemaSnapshot,
   type SchemaSnapshot,
   type ValidatedSchemaSnapshot,
@@ -108,6 +109,38 @@ const referencingSnapshot = mustValidate({
 });
 
 describe("schema operations", () => {
+  test("runtime-validates exact plain Schema Operation data", () => {
+    expect(
+      validateSchemaOperationData(objectKindRegistry, {
+        kind: "rename-object",
+        objectId: columnEmail,
+        name: "email_address",
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        kind: "rename-object",
+        objectId: columnEmail,
+        name: "email_address",
+      },
+    });
+
+    for (const value of [
+      null,
+      { kind: "unknown", objectId: columnEmail },
+      { kind: "remove-object" },
+      { kind: "remove-object", objectId: columnEmail, extra: true },
+      { kind: "change-column", objectId: columnEmail, dataType: "jsonb" },
+      {
+        kind: "add-index",
+        tableId: tableCustomers,
+        index: { id: indexEmail, kind: "index" },
+      },
+    ]) {
+      expect(() => validateSchemaOperationData(objectKindRegistry, value)).not.toThrow();
+      expect(validateSchemaOperationData(objectKindRegistry, value).ok).toBe(false);
+    }
+  });
   test("renames one identity without changing the input snapshot", () => {
     const engine = createSemanticEngine(objectKindRegistry);
     const before = structuredClone(customersSnapshot);

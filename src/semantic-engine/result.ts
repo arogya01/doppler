@@ -120,8 +120,16 @@ export interface InvalidObjectShapeProblem {
 
 export interface InvalidConflictResolutionProblem {
   readonly kind: "invalid-conflict-resolution";
-  readonly conflictId: ConflictId;
-  readonly reason: "stale-conflict" | "duplicate-resolution";
+  readonly conflictId?: ConflictId;
+  readonly path?: readonly (string | number)[];
+  readonly reason:
+    | "stale-conflict"
+    | "duplicate-resolution"
+    | "malformed-resolution-list"
+    | "malformed-resolution"
+    | "unknown-resolution-kind"
+    | "malformed-conflict-id"
+    | "invalid-guided-operation";
 }
 
 export type SemanticProblem =
