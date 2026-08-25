@@ -26,6 +26,7 @@ import {
 } from "../semantic-engine";
 import { InMemoryProjectRepository } from "../persistence/in-memory";
 import type { ProjectDocumentV1 } from "./project-document";
+import { validateProjectDocumentIntegrity } from "./project-integrity";
 import { createProjectWorkspace } from "./workspace";
 
 class CountingRepository implements ProjectRepository {
@@ -221,6 +222,35 @@ test("project branches expose isolated head snapshots for guided operations", as
   )?.headSnapshot.objects[commerceIds.customerEmail]).toMatchObject({
     name: "email_address",
   });
+});
+
+test("reset demo views cannot corrupt the reusable canonical demo snapshot", async () => {
+  const demoProject = structuredClone(commerceProjectDocument);
+  const repository = new InMemoryProjectRepository();
+  const workspace = createProjectWorkspace({ repository, demoProject });
+  const first = await workspace.execute({ kind: "reset-demo" });
+  if (!first.ok || first.view.kind !== "project") {
+    throw new Error("Expected first demo reset");
+  }
+  const left = first.view.branches.find(
+    ({ id }) => id === commerceProjectIds.leftBranch,
+  );
+  (left as any).headSnapshot.objects[commerceIds.customerEmail].name =
+    "corrupted_returned_view";
+
+  const second = await workspace.execute({ kind: "reset-demo" });
+  expect(second).toMatchObject({ ok: true, view: { kind: "project" } });
+  if (!second.ok || second.view.kind !== "project") {
+    throw new Error("Expected second demo reset");
+  }
+  expect(second.view.branches.find(
+    ({ id }) => id === commerceProjectIds.leftBranch,
+  )?.headSnapshot.objects[commerceIds.customerEmail]).toMatchObject({
+    name: "email_address",
+  });
+  const stored = await repository.load(commerceProjectIds.project);
+  expect(stored).toEqual(commerceProjectDocument);
+  expect(validateProjectDocumentIntegrity(stored)).toMatchObject({ ok: true });
 });
 
 test("compares branch intent from the exact merge base after a branch head moves without saving", async () => {

@@ -231,7 +231,7 @@ function finalizedProposalForRevision(
 async function validatedSave(
   repository: ProjectRepository,
   candidate: ProjectDocumentV1,
-  view: WorkspaceView,
+  viewForDocument: (savedDocument: ProjectDocumentV1) => WorkspaceView,
 ): Promise<WorkspaceResult> {
   const parsed = validateProjectDocumentIntegrity(candidate);
   if (!parsed.ok) {
@@ -240,6 +240,7 @@ async function validatedSave(
       problems: parsed.problems,
     });
   }
+  const view = viewForDocument(parsed.value);
   try {
     await repository.save(parsed.value);
     return { ok: true, view };
@@ -410,7 +411,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         demoProject,
-        reviewerProjectView(semanticEngine, demoProject),
+        (saved) => reviewerProjectView(semanticEngine, saved),
       );
     }
 
@@ -425,7 +426,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         parsed.value,
-        reviewerProjectView(semanticEngine, parsed.value),
+        (saved) => reviewerProjectView(semanticEngine, saved),
       );
     }
 
@@ -450,7 +451,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         imported.document,
-        reviewerProjectView(semanticEngine, imported.document),
+        (saved) => reviewerProjectView(semanticEngine, saved),
       );
     }
 
@@ -526,7 +527,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         next,
-        reviewerProjectView(semanticEngine, next),
+        (saved) => reviewerProjectView(semanticEngine, saved),
       );
     }
 
@@ -558,7 +559,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         next,
-        reviewerProjectView(semanticEngine, next),
+        (saved) => reviewerProjectView(semanticEngine, saved),
       );
     }
 
@@ -715,7 +716,11 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         next,
-        reviewView(next, proposal, analysis.value),
+        (saved) => reviewView(
+          saved,
+          saved.proposals[proposal.id]!,
+          analysis.value,
+        ),
       );
     }
 
@@ -815,7 +820,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         next,
-        reviewerProjectView(semanticEngine, next),
+        (saved) => reviewerProjectView(semanticEngine, saved),
       );
     }
 
@@ -874,7 +879,11 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         next,
-        reviewView(next, nextProposal, analysis.value),
+        (saved) => reviewView(
+          saved,
+          saved.proposals[nextProposal.id]!,
+          analysis.value,
+        ),
       );
     }
 
@@ -1001,14 +1010,14 @@ export function createProjectWorkspace(
           [proposal.id]: finalizedProposal,
         },
       };
-      return validatedSave(repository, next, {
+      return validatedSave(repository, next, (saved) => ({
         kind: "export",
-        projectId: next.id,
+        projectId: saved.id,
         format: "schema-sql",
         value: rendered.value,
         revisionId: revision.id,
-        branchName: resultBranch.name,
-      });
+        branchName: saved.branches[resultBranch.id]!.name,
+      }));
     }
 
     if (command.kind === "prepare-schema-export") {
