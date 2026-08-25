@@ -765,7 +765,7 @@ Commit: `feat: persist projects in IndexedDB`
 - Create: `src/app/export/ExportView.tsx`
 - Create: `src/app/ErrorBoundary.tsx`
 
-- [ ] **Step 1: Write the failing reviewer-journey component test**
+- [x] **Step 1: Write the failing reviewer-journey component test**
 
 ```tsx
 test("reveals proof evidence and enables finalization only after resolution", async () => {
@@ -783,27 +783,27 @@ test("reveals proof evidence and enables finalization only after resolution", as
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/app/App.test.tsx`
 
 Expected: FAIL because the workflow views are missing.
 
-- [ ] **Step 3: Implement the short linear journey**
+- [x] **Step 3: Implement the short linear journey**
 
 Render Start, Branches, Compare, Merge Review, Resolve, Finalize, and Export views from `WorkspaceView`. Keep actual branch names prominent. The review workspace contains a proposal outline, filtered change-card queue, selected proof detail, automatic/conflict counts, validation readiness, and one primary finalization action.
 
 Proof details progressively reveal Base fact, each branch intention, rule, dependency path, validation, and conclusion from the same `MergeProof`; do not recreate explanation text from UI conditionals.
 
-- [ ] **Step 4: Implement recovery states and accessible interaction**
+- [x] **Step 4: Implement recovery states and accessible interaction**
 
 Show syntax positions, unsupported paths, semantic problems, persistence retry/export choices, and a redacted diagnostic download from an error boundary. Use semantic landmarks, labels, native controls, visible focus, logical tab order, `aria-live` for command results, and no color-only status.
 
-- [ ] **Step 5: Add responsive and state tests**
+- [x] **Step 5: Add responsive and state tests**
 
 Cover unsupported import recovery, automatic-only readiness, conflict resolution, stale proposal state, progressive proof disclosure, project export warning, and error-boundary diagnostic action.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run: `pnpm test src/app && pnpm test && pnpm build`
 
