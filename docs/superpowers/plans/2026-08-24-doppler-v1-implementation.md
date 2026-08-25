@@ -617,7 +617,7 @@ Commit: `feat: analyze proof-based three-way merges`
 - Create: `src/fixtures/proof-scenarios.test.ts`
 - Create: `src/fixtures/__snapshots__/`
 
-- [ ] **Step 1: Write a failing six-scenario acceptance test**
+- [x] **Step 1: Write a failing six-scenario acceptance test**
 
 ```ts
 for (const scenario of proofScenarios) {
@@ -632,19 +632,19 @@ for (const scenario of proofScenarios) {
 }
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/fixtures/proof-scenarios.test.ts`
 
 Expected: FAIL because the fixtures are missing.
 
-- [ ] **Step 3: Add fixed commerce identities and histories**
+- [x] **Step 3: Add fixed commerce identities and histories**
 
 Create `customers`, `orders`, and `payments` with fixed IDs, key constraints, foreign keys, and indexes. Add the six accepted Proof Scenarios: rename plus index; drop versus dependency; incompatible same-address additions; competing property edits; ambiguous identity after lineage loss; and unsupported construct at import.
 
 Each expected proposal fixes the Base/branch revision IDs, rule codes, conflict IDs, shortest dependency paths, validation results, and SQL bytes after supplied resolutions.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run: `pnpm test src/fixtures/proof-scenarios.test.ts && pnpm test`
 
