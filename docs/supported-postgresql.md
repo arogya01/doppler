@@ -22,10 +22,10 @@ Imports normalize aliases to the following canonical types:
 | --- | --- |
 | `integer` | `integer`, `int4`, `pg_catalog.int4` |
 | `bigint` | `bigint`, `int8`, `pg_catalog.int8` |
-| `text` | `text` |
-| `boolean` | `boolean`, `bool` |
-| `uuid` | `uuid` |
-| `date` | `date` |
+| `text` | `text`, `pg_catalog.text` |
+| `boolean` | `boolean`, `bool`, `pg_catalog.bool` |
+| `uuid` | `uuid`, `pg_catalog.uuid` |
+| `date` | `date`, `pg_catalog.date` |
 | `timestamp` | `timestamp`, `timestamp without time zone`, `pg_catalog.timestamp` |
 | `timestamptz` | `timestamptz`, `timestamp with time zone`, `pg_catalog.timestamptz` |
 
@@ -49,11 +49,11 @@ The following constraint forms are excluded: `CHECK`, exclusion constraints, def
 
 ## Indexes
 
-V1 supports ordinary unique and non-unique btree indexes with simple named columns in a deterministic single- or multi-column order. Expression indexes, partial indexes, `INCLUDE`, sort order, collations, operator classes, storage parameters, tablespaces, `CONCURRENTLY`, and hash/GiST/GIN methods are rejected.
+V1 supports ordinary unique and non-unique btree indexes with simple named columns in a deterministic single- or multi-column order. Expression indexes, partial indexes, `INCLUDE`, sort order, collations, operator classes, storage parameters, tablespaces, `CONCURRENTLY`, `IF NOT EXISTS`, index-level `NULLS NOT DISTINCT`, and hash/GiST/GIN methods are rejected.
 
 ## Table forms outside V1
 
-The importer rejects temporary and unlogged tables, `IF NOT EXISTS`, catalog-qualified creation, `ONLY`, inheritance, partitions, typed tables, storage parameters, tablespaces, and `ON COMMIT` behavior. This explicit boundary keeps the canonical model smaller than PostgreSQL itself and prevents a successful import from implying semantics that Doppler cannot preserve.
+The importer rejects temporary and unlogged tables, `IF NOT EXISTS`, catalog-qualified creation, `ONLY`, inheritance, partitions, typed tables, access-method/`USING` forms, storage parameters, tablespaces, and `ON COMMIT` behavior. This explicit boundary keeps the canonical model smaller than PostgreSQL itself and prevents a successful import from implying semantics that Doppler cannot preserve.
 
 ## Canonical output
 
