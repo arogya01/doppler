@@ -12,12 +12,15 @@ import type {
 import {
   branchId,
   createSemanticEngine,
+  objectId,
   projectId,
   proposalId,
   type MergeProposalContent,
 } from "../semantic-engine";
 import { App } from "./App";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { safeDiagnosticFromError } from "./diagnostic";
+import { createBrowserRuntime } from "./runtime";
 
 const engine = createSemanticEngine(objectKindRegistry);
 function conflictFixture(): MergeProofScenario {
@@ -39,6 +42,7 @@ function analyze(resolved: boolean): MergeProposalContent {
   if (!result.ok) throw new Error("Invalid merge fixture");
   return result.value;
 }
+const unresolvedConflictProposal = analyze(false);
 
 const projectView: Extract<WorkspaceView, { kind: "project" }> = {
   kind: "project",
@@ -49,16 +53,19 @@ const projectView: Extract<WorkspaceView, { kind: "project" }> = {
       id: branchId("branch_main"),
       name: "main",
       headRevisionId: conflictScenario.pins.baseRevisionId,
+      headSnapshot: unresolvedConflictProposal.base,
     },
     {
       id: conflictScenario.pins.left.branchId,
       name: "checkout",
       headRevisionId: conflictScenario.pins.left.revisionId,
+      headSnapshot: unresolvedConflictProposal.left,
     },
     {
       id: conflictScenario.pins.right.branchId,
       name: "reporting",
       headRevisionId: conflictScenario.pins.right.revisionId,
+      headSnapshot: unresolvedConflictProposal.right,
     },
   ],
   proposals: [],
@@ -83,6 +90,26 @@ function reviewView(resolved: boolean): Extract<WorkspaceView, { kind: "review" 
   };
 }
 
+function branchComparisonView(
+  leftBranchName = "checkout",
+  rightBranchName = "reporting",
+): Extract<WorkspaceView, { kind: "branch-comparison" }> {
+  const proposal = analyze(false);
+  return {
+    kind: "branch-comparison",
+    projectId: projectView.projectId,
+    baseRevisionId: conflictScenario.pins.baseRevisionId,
+    leftBranchId: conflictScenario.pins.left.branchId,
+    leftBranchName,
+    leftRevisionId: conflictScenario.pins.left.revisionId,
+    rightBranchId: conflictScenario.pins.right.branchId,
+    rightBranchName,
+    rightRevisionId: conflictScenario.pins.right.revisionId,
+    baseToLeftDiff: proposal.leftDiff,
+    baseToRightDiff: proposal.rightDiff,
+  };
+}
+
 function reviewerWorkspace() {
   const commands: WorkspaceCommand[] = [];
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
@@ -92,6 +119,8 @@ function reviewerWorkspace() {
         return { ok: true, view: projectView };
       case "analyze-merge":
         return { ok: true, view: reviewView(false) };
+      case "compare-branches":
+        return { ok: true, view: branchComparisonView() };
       case "resolve-conflict":
         return { ok: true, view: reviewView(true) };
       case "finalize-merge":
@@ -119,6 +148,7 @@ test("reveals proof evidence and enables finalization only after resolution", as
   render(<App workspace={workspace} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
   await user.click(screen.getByRole("button", { name: "Review merge" }));
 
   expect(screen.getByText("1 decision needs you")).toBeVisible();
@@ -130,6 +160,7 @@ test("reveals proof evidence and enables finalization only after resolution", as
 
   expect(commands.map(({ kind }) => kind)).toEqual([
     "reset-demo",
+    "compare-branches",
     "analyze-merge",
     "resolve-conflict",
   ]);
@@ -189,12 +220,15 @@ test("shows an automatic-only proposal as immediately ready", async () => {
     conflicts: [],
     ready: true,
   };
-  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> =>
-    command.kind === "reset-demo" ? { ok: true, view: projectView } : { ok: true, view: automaticReview },
-  );
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "compare-branches") return { ok: true, view: branchComparisonView(automaticReview.leftBranchName, automaticReview.rightBranchName) };
+    return { ok: true, view: automaticReview };
+  });
   const user = userEvent.setup();
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
   await user.click(screen.getByRole("button", { name: "Review merge" }));
 
   expect(screen.getByText("Ready to finalize")).toBeVisible();
@@ -206,6 +240,7 @@ test("recovers a stale resolution by reopening the pinned proposal", async () =>
   const user = userEvent.setup();
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
     if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "compare-branches") return { ok: true, view: branchComparisonView() };
     if (command.kind === "analyze-merge" || command.kind === "open-proposal") return { ok: true, view: reviewView(false) };
     if (command.kind === "resolve-conflict") {
       return {
@@ -217,6 +252,7 @@ test("recovers a stale resolution by reopening the pinned proposal", async () =>
   });
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
   await user.click(screen.getByRole("button", { name: "Review merge" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
 
@@ -230,6 +266,7 @@ test("progressively discloses the structured proof without replacing its conclus
   const { workspace } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
   await user.click(screen.getByRole("button", { name: "Review merge" }));
   const proof = reviewView(false).proposal.proofs.find(({ status }) => status === "unresolved")!;
 
@@ -279,7 +316,6 @@ test("uses semantic landmarks and native controls at the narrow layout boundary"
   expect(screen.getByRole("main")).toHaveClass("min-h-dvh");
   expect(container.querySelector("[class*='overflow-x']")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  expect(screen.getAllByRole("combobox")).toHaveLength(2);
   expect(screen.getByLabelText("Left branch")).toBeInstanceOf(HTMLSelectElement);
   expect(screen.getByLabelText("Right branch")).toBeInstanceOf(HTMLSelectElement);
 });
@@ -288,27 +324,16 @@ test("previews a semantic comparison before opening a proof review", async () =>
   const user = userEvent.setup();
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
     if (command.kind === "reset-demo") return { ok: true, view: projectView };
-    if (command.kind === "compare") {
-      return {
-        ok: true,
-        view: {
-          kind: "compare",
-          projectId: projectView.projectId,
-          baseRevisionId: command.baseRevisionId,
-          targetRevisionId: command.targetRevisionId,
-          diff: analyze(false).rightDiff,
-        },
-      };
-    }
+    if (command.kind === "compare-branches") return { ok: true, view: branchComparisonView() };
     return { ok: true, view: reviewView(false) };
   });
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Compare branches" }));
 
-  expect(screen.getByRole("heading", { name: "checkout → reporting" })).toBeVisible();
-  expect(screen.getByText("Added")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Continue to merge review" }));
+  expect(screen.getByRole("heading", { name: "Base → checkout" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Base → reporting" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Review merge" }));
   expect(screen.getByRole("heading", { name: "checkout + reporting" })).toBeVisible();
 });
 
@@ -317,6 +342,7 @@ test("creates one named result branch and shows its canonical SQL", async () => 
   const { workspace, commands } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
   await user.click(screen.getByRole("button", { name: "Review merge" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
   await user.click(screen.getByRole("button", { name: "Finalize merge" }));
@@ -374,4 +400,321 @@ test("submits supported SQL without duplicating the engine's identity allocation
   expect(execute).toHaveBeenCalledOnce();
   expect(execute.mock.calls[0]?.[0]).toMatchObject({ kind: "import-sql" });
   expect(execute.mock.calls[0]?.[0]).not.toHaveProperty("objectIds");
+});
+
+test("creates collision-free identities for repeated browser actions", () => {
+  let sequence = 0;
+  const runtime = createBrowserRuntime(() => `uuid-${sequence++}`);
+  const ids = [
+    runtime.proposalId(),
+    runtime.proposalId(),
+    runtime.resultBranchId(),
+    runtime.resultBranchId(),
+    runtime.resultRevisionId(),
+    runtime.resultRevisionId(),
+    runtime.importProjectId(),
+    runtime.importProjectId(),
+    runtime.importRevisionId(),
+    runtime.importRevisionId(),
+    runtime.importBranchId(),
+    runtime.importBranchId(),
+  ];
+
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+test("builds fatal diagnostics from stable metadata without raw errors", () => {
+  const raw = "password=secret CREATE TABLE private_customer_names stack at /Users/alice";
+  const diagnostic = safeDiagnosticFromError(new Error(raw), "import-sql");
+  const serialized = JSON.stringify(diagnostic);
+
+  expect(diagnostic).toMatchObject({
+    appVersion: "0.1.0",
+    projectFormatVersion: 1,
+    stage: "import-sql",
+    codes: ["workspace-execution-threw"],
+    proofFacts: [],
+  });
+  expect(serialized).not.toContain("secret");
+  expect(serialized).not.toContain("CREATE TABLE");
+  expect(serialized).not.toContain("private_customer_names");
+  expect(serialized).not.toContain("/Users/alice");
+});
+
+test("turns an unexpected async workspace throw into safe fatal recovery", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (): Promise<WorkspaceResult> => {
+    throw new Error("password=secret CREATE TABLE private_customer_names");
+  });
+  render(<App workspace={{ execute }} />);
+
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+
+  expect(
+    await screen.findByRole("heading", { name: "The review workspace stopped" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Download redacted diagnostic" }),
+  ).toBeEnabled();
+  expect(document.body.textContent).not.toContain("secret");
+  expect(document.body.textContent).not.toContain("private_customer_names");
+});
+
+test("lists and reopens a saved local project", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "list-projects") {
+      return {
+        ok: true,
+        view: {
+          kind: "project-list",
+          projects: [
+            {
+              id: projectView.projectId,
+              name: projectView.name,
+              updatedAt: "2026-08-25T01:00:00.000Z",
+            },
+          ],
+        },
+      };
+    }
+    return { ok: true, view: projectView };
+  });
+  render(<App workspace={{ execute }} />);
+
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  expect(screen.getByRole("heading", { name: "Saved projects" })).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Open Checkout schema" }),
+  );
+  expect(screen.getByRole("heading", { name: "Checkout schema" })).toBeVisible();
+  expect(execute.mock.calls.map(([command]) => command.kind)).toEqual([
+    "list-projects",
+    "open-project",
+  ]);
+});
+
+test("gives an empty local workspace one clear way to import", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (): Promise<WorkspaceResult> => ({
+    ok: true,
+    view: { kind: "project-list", projects: [] },
+  }));
+  render(<App workspace={{ execute }} />);
+
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  expect(screen.getByText("No projects are saved in this browser yet.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Import your first schema" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Import your first schema" }));
+  expect(screen.getByRole("heading", { name: "Start from SQL" })).toBeVisible();
+});
+
+test("imports SQL, creates two branches, applies guided changes, and compares both intentions from base", async () => {
+  const user = userEvent.setup();
+  const base = unresolvedConflictProposal.base;
+  let branches: Extract<WorkspaceView, { kind: "project" }>["branches"] = [
+    {
+      id: branchId("branch_import_main"),
+      name: "main",
+      headRevisionId: conflictScenario.pins.baseRevisionId,
+      headSnapshot: base,
+    },
+  ];
+  const project = (): Extract<WorkspaceView, { kind: "project" }> => ({
+    kind: "project",
+    projectId: projectId("project_import_journey"),
+    name: "Imported checkout",
+    branches,
+    proposals: [],
+  });
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "import-sql") return { ok: true, view: project() };
+    if (command.kind === "create-branch") {
+      branches = [
+        ...branches,
+        {
+          id: command.branchId,
+          name: command.branchName,
+          headRevisionId: command.fromRevisionId,
+          headSnapshot: base,
+        },
+      ];
+      return { ok: true, view: project() };
+    }
+    if (command.kind === "apply-operation") return { ok: true, view: project() };
+    if (command.kind === "compare-branches") {
+      const left = branches.find(({ id }) => id === command.leftBranchId)!;
+      const right = branches.find(({ id }) => id === command.rightBranchId)!;
+      return {
+        ok: true,
+        view: {
+          ...branchComparisonView(left.name, right.name),
+          projectId: project().projectId,
+          leftBranchId: left.id,
+          leftRevisionId: left.headRevisionId,
+          rightBranchId: right.id,
+          rightRevisionId: right.headRevisionId,
+        },
+      };
+    }
+    if (command.kind === "analyze-merge") return { ok: true, view: reviewView(false) };
+    return { ok: true, view: project() };
+  });
+  render(<App workspace={{ execute }} />);
+
+  await user.type(
+    screen.getByLabelText("PostgreSQL schema SQL"),
+    "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+  );
+  await user.click(screen.getByRole("button", { name: "Import schema" }));
+  expect(screen.getByText("Create your first branch")).toBeVisible();
+
+  await user.clear(screen.getByLabelText("New branch name"));
+  await user.type(screen.getByLabelText("New branch name"), "checkout");
+  await user.click(screen.getByRole("button", { name: "Create branch" }));
+  await user.clear(screen.getByLabelText("New branch name"));
+  await user.type(screen.getByLabelText("New branch name"), "reporting");
+  await user.click(screen.getByRole("button", { name: "Create branch" }));
+
+  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
+  await user.selectOptions(screen.getByLabelText("Object to change"), "column_order_status");
+  await user.clear(screen.getByLabelText("New object name"));
+  await user.type(screen.getByLabelText("New object name"), "checkout_status");
+  await user.click(screen.getByRole("button", { name: "Apply change" }));
+  await user.selectOptions(screen.getByLabelText("Change branch"), "reporting");
+  await user.clear(screen.getByLabelText("New object name"));
+  await user.type(screen.getByLabelText("New object name"), "reporting_status");
+  await user.click(screen.getByRole("button", { name: "Apply change" }));
+
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+  expect(screen.getByRole("heading", { name: "Base → checkout" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Base → reporting" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  expect(screen.getByRole("heading", { name: /checkout \+ reporting/i })).toBeVisible();
+  expect(execute.mock.calls.filter(([command]) => command.kind === "create-branch")).toHaveLength(2);
+  expect(execute.mock.calls.filter(([command]) => command.kind === "apply-operation")).toHaveLength(2);
+  expect(execute.mock.calls.at(-2)?.[0]).toMatchObject({ kind: "compare-branches" });
+});
+
+test("renders the proposed snapshot from the merge result", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+  await user.click(screen.getByRole("button", { name: "Review merge" }));
+
+  expect(screen.getByRole("heading", { name: "Proposed snapshot" })).toBeVisible();
+  expect(screen.getByText("public.customers")).toBeVisible();
+  expect(screen.getByText(/column · email/)).toBeVisible();
+});
+
+test("exports a finalized schema and a migration from the selected pinned parent", async () => {
+  const user = userEvent.setup();
+  const finalizedRevisionId = conflictScenario.pins.baseRevisionId;
+  const finalizedProject: Extract<WorkspaceView, { kind: "project" }> = {
+    ...projectView,
+    proposals: [
+      {
+        id: proposalId("proposal_finalized_ui"),
+        status: "finalized",
+        unresolvedConflictCount: 0,
+        ready: true,
+        leftBranchId: conflictScenario.pins.left.branchId,
+        leftBranchName: "checkout",
+        rightBranchId: conflictScenario.pins.right.branchId,
+        rightBranchName: "reporting",
+        leftRevisionId: conflictScenario.pins.left.revisionId,
+        rightRevisionId: conflictScenario.pins.right.revisionId,
+        finalizedRevisionId,
+        resultBranchId: branchId("branch_result_ui"),
+        resultBranchName: "checkout-merged",
+      },
+    ],
+  };
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: finalizedProject };
+    if (command.kind === "open-project") return { ok: true, view: finalizedProject };
+    if (command.kind === "prepare-schema-export") {
+      return {
+        ok: true,
+        view: {
+          kind: "export",
+          projectId: finalizedProject.projectId,
+          format: "schema-sql",
+          value: "CREATE TABLE public.orders ();",
+          revisionId: command.revisionId,
+          branchName: "checkout-merged",
+        },
+      };
+    }
+    if (command.kind === "prepare-migration-export") {
+      return {
+        ok: true,
+        view: {
+          kind: "export",
+          projectId: finalizedProject.projectId,
+          format: "migration-sql",
+          value: "ALTER TABLE public.orders;",
+          fromRevisionId: command.fromRevisionId,
+          revisionId: command.toRevisionId,
+          branchName: "checkout-merged",
+        },
+      };
+    }
+    return { ok: true, view: finalizedProject };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(
+    screen.getByRole("button", { name: "Export checkout-merged schema" }),
+  );
+  expect(screen.getByRole("textbox", { name: "Canonical schema SQL" })).toHaveValue(
+    "CREATE TABLE public.orders ();",
+  );
+  expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({
+    kind: "prepare-schema-export",
+    revisionId: finalizedRevisionId,
+  });
+  await user.click(screen.getByRole("button", { name: "Back to project" }));
+  await user.selectOptions(
+    screen.getByLabelText("Migration starting branch"),
+    "reporting",
+  );
+  await user.click(screen.getByRole("button", { name: "Export migration" }));
+
+  expect(screen.getByRole("textbox", { name: "Migration SQL" })).toHaveValue("ALTER TABLE public.orders;");
+  expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({
+    kind: "prepare-migration-export",
+    fromRevisionId: conflictScenario.pins.right.revisionId,
+    toRevisionId: finalizedRevisionId,
+  });
+});
+
+test("shows structured semantic problem codes and object identities", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    return {
+      ok: false,
+      problems: [
+        {
+          kind: "semantic-calculation-failed",
+          problems: [
+            {
+              kind: "dependency-cycle",
+              objectIds: [objectId("column_order_status"), objectId("index_orders_status")],
+            },
+          ],
+        },
+      ],
+    };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+
+  expect(screen.getByText("dependency-cycle")).toBeVisible();
+  expect(screen.getByText(/column_order_status/)).toBeVisible();
+  expect(screen.getByText(/index_orders_status/)).toBeVisible();
 });

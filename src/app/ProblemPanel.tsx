@@ -1,5 +1,54 @@
 import type { WorkspaceProblem, WorkspaceView } from "../project-workspace/commands";
 
+interface StructuredDetail {
+  readonly code: string;
+  readonly facts: readonly string[];
+}
+
+interface KeyedStructuredDetail extends StructuredDetail {
+  readonly key: string;
+}
+
+function ownValue(record: Readonly<Record<string, unknown>>, key: string) {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function structuredDetail(value: unknown): StructuredDetail | null {
+  if (value === null || typeof value !== "object") return null;
+  const record = value as Readonly<Record<string, unknown>>;
+  const kind = ownValue(record, "kind");
+  if (typeof kind !== "string") return null;
+  const facts: string[] = [];
+  for (const field of ["reason", "rule", "objectId", "dependencyId", "referencedId", "conflictId", "proposalId", "revisionId", "branchId"] as const) {
+    const fieldValue = ownValue(record, field);
+    if (typeof fieldValue === "string") facts.push(`${field}: ${fieldValue}`);
+  }
+  for (const field of ["objectIds", "conflictIds", "path"] as const) {
+    const fieldValue = ownValue(record, field);
+    if (Array.isArray(fieldValue)) {
+      facts.push(`${field}: ${fieldValue.map(String).join(" → ")}`);
+    }
+  }
+  return { code: kind, facts };
+}
+
+function structuredDetails(problem: WorkspaceProblem): readonly StructuredDetail[] {
+  const top = structuredDetail(problem);
+  const record = problem as unknown as Readonly<Record<string, unknown>>;
+  const nested = ownValue(record, "problems");
+  return [
+    ...(top ? [top] : []),
+    ...(Array.isArray(nested)
+      ? nested.flatMap((entry) => {
+          const detail = structuredDetail(entry);
+          return detail ? [detail] : [];
+        })
+      : []),
+  ];
+}
+
 function problemMessage(problem: WorkspaceProblem): string[] {
   if (problem.kind === "sql-import-failed") {
     return problem.problems.flatMap((detail) => {
@@ -22,10 +71,34 @@ export function ProblemPanel({ problems, view, pending, onRetry, onReloadProposa
   if (problems.length === 0) return null;
   const isPersistence = problems.some(({ kind }) => kind === "persistence-problem");
   const isStale = problems.some(({ kind }) => kind === "stale-or-duplicate-resolution");
+  const messages: string[] = [];
+  const details: KeyedStructuredDetail[] = [];
+  const detailOccurrences = new Map<string, number>();
+  for (const problem of problems) {
+    messages.push(...problemMessage(problem));
+    for (const detail of structuredDetails(problem)) {
+      const contentKey = `${problem.kind}:${detail.code}:${detail.facts.join("|")}`;
+      const occurrence = detailOccurrences.get(contentKey) ?? 0;
+      detailOccurrences.set(contentKey, occurrence + 1);
+      details.push({ ...detail, key: `${contentKey}:${occurrence}` });
+    }
+  }
   return (
     <aside role="alert" aria-labelledby="problem-heading" className="mx-auto mb-8 w-full max-w-5xl rounded-xl border border-red-200 bg-red-50 p-5 text-red-950">
       <h2 id="problem-heading" className="text-balance text-lg font-semibold">This action needs attention</h2>
-      <ul className="mt-3 list-disc space-y-1 pl-5 text-pretty text-sm">{problems.flatMap(problemMessage).map((message) => <li key={message}>{message}</li>)}</ul>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-pretty text-sm">{messages.map((message) => <li key={message}>{message}</li>)}</ul>
+      <ul className="mt-4 space-y-3 border-t border-red-200 pt-4 text-sm">
+        {details.map((detail) => (
+          <li key={detail.key}>
+            <code className="font-semibold">{detail.code}</code>
+            {detail.facts.length > 0 ? (
+              <ul className="mt-1 space-y-1 text-pretty text-red-900">
+                {detail.facts.map((fact) => <li key={fact}>{fact}</li>)}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ul>
       <div className="mt-4 flex flex-wrap gap-3">
         {isStale && onReloadProposal ? <button type="button" className="secondary-button" onClick={onReloadProposal} disabled={pending}>Reload pinned review</button> : null}
         {isPersistence && onRetry ? <button type="button" className="secondary-button" onClick={onRetry} disabled={pending}>Retry action</button> : null}

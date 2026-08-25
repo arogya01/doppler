@@ -3,6 +3,7 @@ import type { WorkspaceView } from "../../project-workspace/commands";
 import type { ConflictResolution } from "../../semantic-engine";
 import { ChangeCard } from "./ChangeCard";
 import { ProofDetails } from "./ProofDetails";
+import { SnapshotOutline } from "./SnapshotOutline";
 
 interface MergeReviewViewProps {
   readonly view: Extract<WorkspaceView, { kind: "review" }>;
@@ -55,6 +56,8 @@ export function MergeReviewView({ view, pending, onResolve, onFinalize }: MergeR
         <div className="bg-white p-4 sm:p-5"><p className="text-xs font-medium text-slate-500">Needs review</p><p className="mt-2 text-2xl font-semibold tabular-nums">{unresolvedCount}</p></div>
         <div className="col-span-2 bg-white p-4 sm:col-span-1 sm:p-5"><p className="text-xs font-medium text-slate-500">Readiness</p><p className="mt-2 font-semibold">{view.ready ? "Ready to finalize" : decisionLabel}</p></div>
       </section>
+
+      <SnapshotOutline snapshot={view.proposal.proposedSnapshot} />
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
         <aside aria-label="Change queue" className="overflow-hidden rounded-xl border border-slate-200 bg-white">

@@ -3,11 +3,12 @@ import { useState } from "react";
 interface ImportViewProps {
   readonly pending: boolean;
   readonly onLoadDemo: () => void;
+  readonly onListProjects: () => void;
   readonly onImportSql: (input: { readonly projectName: string; readonly branchName: string; readonly sql: string }) => void;
   readonly onImportProject: (json: string) => void;
 }
 
-export function ImportView({ pending, onLoadDemo, onImportSql, onImportProject }: ImportViewProps) {
+export function ImportView({ pending, onLoadDemo, onListProjects, onImportSql, onImportProject }: ImportViewProps) {
   const [sql, setSql] = useState("");
   const [projectName, setProjectName] = useState("My schema");
   const [branchName, setBranchName] = useState("main");
@@ -17,7 +18,10 @@ export function ImportView({ pending, onLoadDemo, onImportSql, onImportProject }
       <p className="text-pretty text-sm font-semibold text-blue-700">Doppler</p>
       <h1 id="doppler-heading" className="mt-4 max-w-3xl text-balance text-4xl leading-tight font-semibold sm:text-6xl">Review schema changes with proof</h1>
       <p className="mt-6 max-w-2xl text-pretty text-lg leading-8 text-slate-600">Import a PostgreSQL schema, compare two branches, and resolve only what needs a human.</p>
-      <button type="button" className="primary-button mt-8" onClick={onLoadDemo} disabled={pending}>Load demo project</button>
+      <div className="mt-8 flex flex-wrap gap-3">
+        <button type="button" className="primary-button" onClick={onLoadDemo} disabled={pending}>Load demo project</button>
+        <button type="button" className="secondary-button" onClick={onListProjects} disabled={pending}>Open saved projects</button>
+      </div>
 
       <div className="mt-14 grid gap-8 border-t border-slate-200 pt-10 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.65fr)]">
         <form onSubmit={(event) => { event.preventDefault(); onImportSql({ projectName, branchName, sql }); }}>

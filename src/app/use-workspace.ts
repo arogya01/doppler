@@ -5,6 +5,10 @@ import type {
   WorkspaceProblem,
   WorkspaceView,
 } from "../project-workspace/commands";
+import {
+  safeDiagnosticFromError,
+  type SafeDiagnostic,
+} from "./diagnostic";
 
 export function useWorkspace(workspace: ProjectWorkspace | undefined) {
   const [view, setView] = useState<WorkspaceView | null>(null);
@@ -12,6 +16,7 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
   const [pending, setPending] = useState(false);
   const [lastCommand, setLastCommand] = useState<WorkspaceCommand | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [fatal, setFatal] = useState<SafeDiagnostic | null>(null);
 
   async function run(command: WorkspaceCommand) {
     setPending(true);
@@ -29,7 +34,15 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
       setAnnouncement("The local workspace is not available.");
       return;
     }
-    const result = await workspace.execute(command);
+    let result;
+    try {
+      result = await workspace.execute(command);
+    } catch (error) {
+      setPending(false);
+      setFatal(safeDiagnosticFromError(error, command.kind));
+      setAnnouncement("The workspace stopped unexpectedly.");
+      return;
+    }
     setPending(false);
     if (result.ok) {
       setView(result.view);
@@ -46,7 +59,13 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
     problems,
     pending,
     announcement,
+    fatal,
     run,
+    resetView() {
+      setView(null);
+      setProblems([]);
+      setAnnouncement("Choose how to start a project.");
+    },
     retry: lastCommand ? () => run(lastCommand) : null,
   };
 }

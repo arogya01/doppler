@@ -1,6 +1,6 @@
 import type { WorkspaceView } from "../../project-workspace/commands";
 
-export function ExportView({ view }: { readonly view: Extract<WorkspaceView, { kind: "export" }> }) {
+export function ExportView({ view, onBack }: { readonly view: Extract<WorkspaceView, { kind: "export" }>; readonly onBack: () => void }) {
   return (
     <section aria-labelledby="export-heading" className="mx-auto w-full max-w-4xl">
       <p className="text-pretty text-sm font-semibold text-blue-700">Export</p>
@@ -10,6 +10,9 @@ export function ExportView({ view }: { readonly view: Extract<WorkspaceView, { k
         {view.format === "project-json" ? "Project JSON" : view.format === "schema-sql" ? "Canonical schema SQL" : "Migration SQL"}
         <textarea className="field min-h-80 resize-y font-mono text-xs leading-6" readOnly value={view.value} />
       </label>
+      <button type="button" className="secondary-button mt-5" onClick={onBack}>
+        Back to project
+      </button>
     </section>
   );
 }
