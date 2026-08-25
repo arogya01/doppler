@@ -165,6 +165,133 @@ test("pins proposal revisions even when an input branch later moves and saves ea
   expect(stored?.branches[commerceProjectIds.leftBranch]?.headRevisionId).toBe(
     revisionId("revision_left_moved"),
   );
+  expect(await workspace.execute({
+    kind: "open-project",
+    projectId: commerceProjectIds.project,
+  })).toMatchObject({
+    ok: true,
+    view: {
+      proposals: [{
+        id: proposalId("proposal_pinned"),
+        status: "finalized",
+        leftRevisionId: commerceProjectIds.leftRevision,
+        rightRevisionId: commerceProjectIds.rightRevision,
+        finalizedRevisionId: revisionId("revision_pinned_result"),
+        resultBranchId: branchId("branch_pinned_result"),
+        resultBranchName: "pinned-result",
+      }],
+    },
+  });
+});
+
+test("project branches expose isolated head snapshots for guided operations", async () => {
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  const opened = await workspace.execute({
+    kind: "open-project",
+    projectId: commerceProjectIds.project,
+  });
+  if (!opened.ok || opened.view.kind !== "project") {
+    throw new Error("Expected project view");
+  }
+  const left = opened.view.branches.find(
+    ({ id }) => id === commerceProjectIds.leftBranch,
+  );
+  expect(left).toMatchObject({
+    id: commerceProjectIds.leftBranch,
+    headRevisionId: commerceProjectIds.leftRevision,
+    headSnapshot:
+      commerceProjectDocument.revisions[commerceProjectIds.leftRevision]!
+        .snapshot,
+  });
+  (left as any).headSnapshot.objects[commerceIds.customerEmail].name =
+    "mutated_view_only";
+
+  const reopened = await workspace.execute({
+    kind: "open-project",
+    projectId: commerceProjectIds.project,
+  });
+  if (!reopened.ok || reopened.view.kind !== "project") {
+    throw new Error("Expected reopened project view");
+  }
+  expect(reopened.view.branches.find(
+    ({ id }) => id === commerceProjectIds.leftBranch,
+  )?.headSnapshot.objects[commerceIds.customerEmail]).toMatchObject({
+    name: "email_address",
+  });
+});
+
+test("compares branch intent from the exact merge base after a branch head moves without saving", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const movedRevisionId = revisionId("revision_compare_left_moved");
+  await workspace.execute({
+    kind: "apply-operation",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    operation: {
+      kind: "rename-object",
+      objectId: commerceIds.customerName,
+      name: "full_name",
+    },
+    revisionId: movedRevisionId,
+    createdAt: "2026-08-25T00:04:00.000Z",
+    updatedAt: "2026-08-25T00:04:00.000Z",
+  });
+  expect(repository.saveCount).toBe(1);
+
+  expect(await workspace.execute({
+    kind: "compare-branches",
+    projectId: commerceProjectIds.project,
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "branch-comparison",
+      baseRevisionId: commerceProjectIds.baseRevision,
+      leftBranchId: commerceProjectIds.leftBranch,
+      leftBranchName: "customer-experience",
+      leftRevisionId: movedRevisionId,
+      rightBranchId: commerceProjectIds.rightBranch,
+      rightBranchName: "query-performance",
+      rightRevisionId: commerceProjectIds.rightRevision,
+      baseToLeftDiff: {
+        changes: expect.arrayContaining([
+          expect.objectContaining({ kind: "renamed", objectId: commerceIds.customerEmail }),
+          expect.objectContaining({ kind: "renamed", objectId: commerceIds.customerName }),
+        ]),
+      },
+      baseToRightDiff: {
+        changes: [expect.objectContaining({ kind: "added" })],
+      },
+    },
+  });
+  expect(repository.saveCount).toBe(1);
+});
+
+test("returns structured no-write failures for invalid branch comparison inputs", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  expect(await workspace.execute({
+    kind: "compare-branches",
+    projectId: commerceProjectIds.project,
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.leftBranch,
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "same-merge-input",
+      branchId: commerceProjectIds.leftBranch,
+    }],
+  });
+  expect(repository.saveCount).toBe(0);
 });
 
 test("a failed save leaves the durable project untouched", async () => {

@@ -11,6 +11,7 @@ import type {
   SchemaOperation,
   SemanticDiff,
   SemanticProblem,
+  ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import type {
   ImportSqlProblem,
@@ -66,6 +67,11 @@ export type WorkspaceCommand =
       readonly targetRevisionId: RevisionId;
     })
   | (ProjectCommand & {
+      readonly kind: "compare-branches";
+      readonly leftBranchId: BranchId;
+      readonly rightBranchId: BranchId;
+    })
+  | (ProjectCommand & {
       readonly kind: "analyze-merge";
       readonly proposalId: ProposalId;
       readonly leftBranchId: BranchId;
@@ -115,7 +121,7 @@ export type WorkspaceView =
       readonly kind: "project";
       readonly projectId: ProjectId;
       readonly name: string;
-      readonly branches: readonly Branch[];
+      readonly branches: readonly ProjectBranchView[];
       readonly proposals: readonly ProposalSummary[];
     }
   | {
@@ -124,6 +130,19 @@ export type WorkspaceView =
       readonly baseRevisionId: RevisionId;
       readonly targetRevisionId: RevisionId;
       readonly diff: SemanticDiff;
+    }
+  | {
+      readonly kind: "branch-comparison";
+      readonly projectId: ProjectId;
+      readonly baseRevisionId: RevisionId;
+      readonly leftBranchId: BranchId;
+      readonly leftBranchName: string;
+      readonly leftRevisionId: RevisionId;
+      readonly rightBranchId: BranchId;
+      readonly rightBranchName: string;
+      readonly rightRevisionId: RevisionId;
+      readonly baseToLeftDiff: SemanticDiff;
+      readonly baseToRightDiff: SemanticDiff;
     }
   | {
       readonly kind: "review";
@@ -150,9 +169,12 @@ export type WorkspaceView =
       readonly branchName?: string;
     };
 
-export interface ProposalSummary {
+export interface ProjectBranchView extends Branch {
+  readonly headSnapshot: ValidatedSchemaSnapshot;
+}
+
+interface ProposalSummaryFields {
   readonly id: ProposalId;
-  readonly status: "draft" | "finalized";
   readonly unresolvedConflictCount: number | null;
   readonly ready: boolean | null;
   readonly leftBranchId: BranchId;
@@ -160,6 +182,26 @@ export interface ProposalSummary {
   readonly rightBranchId: BranchId;
   readonly rightBranchName: string;
 }
+
+export type ProposalSummary = ProposalSummaryFields &
+  (
+    | {
+        readonly status: "draft";
+        readonly finalizedRevisionId?: never;
+        readonly resultBranchId?: never;
+        readonly resultBranchName?: never;
+        readonly leftRevisionId?: never;
+        readonly rightRevisionId?: never;
+      }
+    | {
+        readonly status: "finalized";
+        readonly finalizedRevisionId: RevisionId;
+        readonly resultBranchId: BranchId;
+        readonly resultBranchName: string;
+        readonly leftRevisionId: RevisionId;
+        readonly rightRevisionId: RevisionId;
+      }
+  );
 
 export type WorkspaceProblem =
   | {
@@ -264,7 +306,10 @@ export function projectView(
     projectId: document.id,
     name: document.name,
     branches: Object.values(document.branches)
-      .map((branch) => ({ ...branch }))
+      .map((branch) => ({
+        ...branch,
+        headSnapshot: document.revisions[branch.headRevisionId]!.snapshot,
+      }))
       .sort((left, right) =>
         compareCodeUnits(left.name, right.name) ||
         compareCodeUnits(left.id, right.id),
@@ -272,16 +317,34 @@ export function projectView(
     proposals: Object.values(document.proposals)
       .sort((left, right) => compareCodeUnits(left.id, right.id))
       .map((proposal) =>
-        summarizeProposal?.(proposal) ?? {
-          id: proposal.id,
-          status: proposal.status,
-          unresolvedConflictCount: null,
-          ready: null,
-          leftBranchId: proposal.leftBranchId,
-          leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
-          rightBranchId: proposal.rightBranchId,
-          rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
-        },
+        summarizeProposal?.(proposal) ?? (
+          proposal.status === "finalized"
+            ? {
+                id: proposal.id,
+                status: proposal.status,
+                unresolvedConflictCount: null,
+                ready: null,
+                leftBranchId: proposal.leftBranchId,
+                leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
+                rightBranchId: proposal.rightBranchId,
+                rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
+                leftRevisionId: proposal.leftRevisionId,
+                rightRevisionId: proposal.rightRevisionId,
+                finalizedRevisionId: proposal.finalizedRevisionId,
+                resultBranchId: proposal.resultBranchId,
+                resultBranchName: document.branches[proposal.resultBranchId]?.name ?? "",
+              }
+            : {
+                id: proposal.id,
+                status: proposal.status,
+                unresolvedConflictCount: null,
+                ready: null,
+                leftBranchId: proposal.leftBranchId,
+                leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
+                rightBranchId: proposal.rightBranchId,
+                rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
+              }
+        ),
       ),
   };
 }

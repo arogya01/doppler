@@ -26,6 +26,7 @@ export {
 } from "./workspace";
 export {
   type ProjectWorkspace,
+  type ProjectBranchView,
   type ProposalSummary,
   type WorkspaceCommand,
   type WorkspaceProblem,

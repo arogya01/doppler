@@ -34,6 +34,7 @@ import { validateProjectDocumentIntegrity } from "./project-integrity";
 import {
   projectView,
   type ProjectWorkspace,
+  type ProposalSummary,
   type WorkspaceCommand,
   type WorkspaceProblem,
   type WorkspaceResult,
@@ -166,30 +167,49 @@ function reviewerProjectView(
   return projectView(document, (proposal) => {
     const analysis = analyzeStoredProposal(semanticEngine, document, proposal);
     if (!analysis.ok) {
-      return {
-        id: proposal.id,
-        status: proposal.status,
-        unresolvedConflictCount: null,
-        ready: null,
-        leftBranchId: proposal.leftBranchId,
-        leftBranchName: document.branches[proposal.leftBranchId]!.name,
-        rightBranchId: proposal.rightBranchId,
-        rightBranchName: document.branches[proposal.rightBranchId]!.name,
-      };
+      return proposalSummary(document, proposal, null, null);
     }
-    return {
-      id: proposal.id,
-      status: proposal.status,
-      unresolvedConflictCount: analysis.value.conflicts.length,
-      ready:
+    return proposalSummary(
+      document,
+      proposal,
+      analysis.value.conflicts.length,
+      (
         analysis.value.conflicts.length === 0 &&
-        analysis.value.validation.every((entry) => entry.ok),
-      leftBranchId: proposal.leftBranchId,
-      leftBranchName: document.branches[proposal.leftBranchId]!.name,
-      rightBranchId: proposal.rightBranchId,
-      rightBranchName: document.branches[proposal.rightBranchId]!.name,
-    };
+        analysis.value.validation.every((entry) => entry.ok)
+      ),
+    );
   });
+}
+
+function proposalSummary(
+  document: ProjectDocumentV1,
+  proposal: StoredMergeProposalV1,
+  unresolvedConflictCount: number | null,
+  ready: boolean | null,
+): ProposalSummary {
+  const common = {
+    id: proposal.id,
+    unresolvedConflictCount,
+    ready,
+    leftBranchId: proposal.leftBranchId,
+    leftBranchName: document.branches[proposal.leftBranchId]!.name,
+    rightBranchId: proposal.rightBranchId,
+    rightBranchName: document.branches[proposal.rightBranchId]!.name,
+  };
+  return proposal.status === "finalized"
+    ? {
+        ...common,
+        status: proposal.status,
+        leftRevisionId: proposal.leftRevisionId,
+        rightRevisionId: proposal.rightRevisionId,
+        finalizedRevisionId: proposal.finalizedRevisionId,
+        resultBranchId: proposal.resultBranchId,
+        resultBranchName: document.branches[proposal.resultBranchId]!.name,
+      }
+    : {
+        ...common,
+        status: proposal.status,
+      };
 }
 
 function finalizedProposalForRevision(
@@ -566,6 +586,75 @@ export function createProjectWorkspace(
             kind: "semantic-calculation-failed",
             problems: compared.problems,
           });
+    }
+
+    if (command.kind === "compare-branches") {
+      if (command.leftBranchId === command.rightBranchId) {
+        return failure({
+          kind: "same-merge-input",
+          branchId: command.leftBranchId,
+        });
+      }
+      const leftBranch = branchById(document, command.leftBranchId);
+      const rightBranch = branchById(document, command.rightBranchId);
+      if (isFailure(leftBranch)) return leftBranch;
+      if (isFailure(rightBranch)) return rightBranch;
+      const history = analyzeHistory(document.revisions, document.branches);
+      if (!history.ok) {
+        return failure({
+          kind: "history-calculation-failed",
+          problems: history.problems,
+        });
+      }
+      const baseId = history.value.findMergeBase(
+        leftBranch.headRevisionId,
+        rightBranch.headRevisionId,
+      );
+      if (!baseId.ok) {
+        return failure({
+          kind: "history-calculation-failed",
+          problems: baseId.problems,
+        });
+      }
+      const base = document.revisions[baseId.value]!;
+      const left = document.revisions[leftBranch.headRevisionId]!;
+      const right = document.revisions[rightBranch.headRevisionId]!;
+      const baseToLeft = semanticEngine.compareSnapshots({
+        base: base.snapshot,
+        target: left.snapshot,
+      });
+      if (!baseToLeft.ok) {
+        return failure({
+          kind: "semantic-calculation-failed",
+          problems: baseToLeft.problems,
+        });
+      }
+      const baseToRight = semanticEngine.compareSnapshots({
+        base: base.snapshot,
+        target: right.snapshot,
+      });
+      if (!baseToRight.ok) {
+        return failure({
+          kind: "semantic-calculation-failed",
+          problems: baseToRight.problems,
+        });
+      }
+      return {
+        ok: true,
+        view: {
+          kind: "branch-comparison",
+          projectId: document.id,
+          baseRevisionId: base.id,
+          leftBranchId: leftBranch.id,
+          leftBranchName: leftBranch.name,
+          leftRevisionId: left.id,
+          rightBranchId: rightBranch.id,
+          rightBranchName: rightBranch.name,
+          rightRevisionId: right.id,
+          baseToLeftDiff: baseToLeft.value,
+          baseToRightDiff: baseToRight.value,
+        },
+      };
     }
 
     if (command.kind === "analyze-merge") {
