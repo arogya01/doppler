@@ -1,4 +1,4 @@
-import Dexie, { type Table } from "dexie";
+import Dexie, { type DexieOptions, type Table } from "dexie";
 import {
   parseProjectDocument,
   type ProjectDocumentV1,
@@ -14,6 +14,7 @@ import {
 export interface IndexedDbDependencies {
   readonly indexedDB: IDBFactory;
   readonly IDBKeyRange: typeof IDBKeyRange;
+  readonly addons?: DexieOptions["addons"];
 }
 
 interface StoredProjectRow {
@@ -36,23 +37,38 @@ function compareSummaries(left: ProjectSummary, right: ProjectSummary): number {
   );
 }
 
-function failureReason(error: unknown): string {
-  const name =
-    error !== null && typeof error === "object" && "name" in error
-      ? String(error.name)
-      : "";
+function errorNames(error: unknown): readonly string[] {
+  const names: string[] = [];
+  const seen = new Set<object>();
+  let candidate = error;
 
-  if (name === "QuotaExceededError") {
+  while (candidate !== null && typeof candidate === "object") {
+    if (seen.has(candidate)) {
+      break;
+    }
+    seen.add(candidate);
+    if ("name" in candidate) {
+      names.push(String(candidate.name));
+    }
+    candidate = "inner" in candidate ? candidate.inner : undefined;
+  }
+  return names;
+}
+
+function failureReason(error: unknown): string {
+  const names = errorNames(error);
+
+  if (names.includes("QuotaExceededError")) {
     return "quota-exceeded";
   }
   if (
-    name === "AbortError" ||
-    name === "TransactionInactiveError" ||
-    name === "InvalidStateError"
+    names.includes("AbortError") ||
+    names.includes("TransactionInactiveError") ||
+    names.includes("InvalidStateError")
   ) {
     return "transaction-failed";
   }
-  return "indexeddb-operation-failed";
+  return "indexeddb-failure";
 }
 
 function validatedRow(

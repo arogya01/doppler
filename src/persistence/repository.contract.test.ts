@@ -1,4 +1,4 @@
-import Dexie from "dexie";
+import Dexie, { type Dexie as DexieDatabase } from "dexie";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, describe, expect, test } from "vitest";
 import {
@@ -264,4 +264,108 @@ describe("indexeddb corruption boundary", () => {
       reason: "stored-row-mismatch",
     });
   });
+});
+
+function faultingDependencies(error: Error): IndexedDbDependencies {
+  let openCount = 0;
+  return {
+    indexedDB: new IDBFactory(),
+    IDBKeyRange,
+    addons: [
+      (database: DexieDatabase) => {
+        database.on("ready", () => {
+          openCount += 1;
+          if (openCount === 2) {
+            throw error;
+          }
+        });
+      },
+    ],
+  };
+}
+
+describe("indexeddb runtime failures", () => {
+  test.each([
+    [
+      "quota exhaustion",
+      new DOMException("Storage quota exhausted", "QuotaExceededError"),
+      "quota-exceeded",
+    ],
+    [
+      "transaction abort",
+      new DOMException("Transaction aborted", "AbortError"),
+      "transaction-failed",
+    ],
+    [
+      "inactive transaction",
+      new DOMException("Transaction inactive", "TransactionInactiveError"),
+      "transaction-failed",
+    ],
+    [
+      "generic storage failure",
+      new Error("storage unavailable"),
+      "indexeddb-failure",
+    ],
+  ])(
+    "maps %s and preserves the previous project",
+    async (_case, error, reason) => {
+      const name = uniqueDatabaseName();
+      const dependencies = faultingDependencies(error);
+      const harness = {
+        repository: new IndexedDbProjectRepository(name, dependencies),
+        cleanup: () => deleteDatabase(name, dependencies),
+      };
+      const repository = track(harness);
+      await repository.save(commerceProjectDocument);
+
+      await expect(
+        repository.save({ ...commerceProjectDocument, name: "Replacement" }),
+      ).rejects.toMatchObject({
+        name: "RepositoryFailure",
+        operation: "save",
+        reason,
+      });
+      await expect(
+        repository.load(commerceProjectIds.project),
+      ).resolves.toEqual(commerceProjectDocument);
+    },
+  );
+});
+
+test("isolates database names and deletes both databases exactly", async () => {
+  const dependencies = {
+    indexedDB: new IDBFactory(),
+    IDBKeyRange,
+  } satisfies IndexedDbDependencies;
+  const firstName = uniqueDatabaseName();
+  const secondName = uniqueDatabaseName();
+  const first = new IndexedDbProjectRepository(firstName, dependencies);
+  const second = new IndexedDbProjectRepository(secondName, dependencies);
+
+  try {
+    await first.save({ ...commerceProjectDocument, name: "First database" });
+    await second.save({ ...commerceProjectDocument, name: "Second database" });
+
+    await expect(first.load(commerceProjectIds.project)).resolves.toMatchObject({
+      name: "First database",
+    });
+    await expect(second.load(commerceProjectIds.project)).resolves.toMatchObject({
+      name: "Second database",
+    });
+    await expect(dependencies.indexedDB.databases()).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: firstName }),
+        expect.objectContaining({ name: secondName }),
+      ]),
+    );
+  } finally {
+    await deleteDatabase(firstName, dependencies);
+    await deleteDatabase(secondName, dependencies);
+  }
+
+  const remainingNames = (await dependencies.indexedDB.databases()).map(
+    ({ name }) => name,
+  );
+  expect(remainingNames).not.toContain(firstName);
+  expect(remainingNames).not.toContain(secondName);
 });
