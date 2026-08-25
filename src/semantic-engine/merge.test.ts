@@ -437,6 +437,265 @@ describe("proof-based three-way merge", () => {
     });
   });
 
+  test("collects a two-hop replacement lifecycle to a deterministic fixed point", () => {
+    const legacyTable = objectId("table_legacy_accounts_two_hop");
+    const legacyId = objectId("column_legacy_accounts_two_hop_id");
+    const legacyPk = objectId("pk_legacy_accounts_two_hop");
+    const twoHopBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [legacyTable]: {
+          id: legacyTable,
+          kind: "table",
+          namespace: "public",
+          name: "legacy_accounts",
+          columnIds: [legacyId],
+        },
+        [legacyId]: {
+          id: legacyId,
+          kind: "column",
+          namespace: "public",
+          name: "id",
+          parentId: legacyTable,
+          dataType: "uuid",
+          nullable: false,
+          position: 0,
+        },
+        [legacyPk]: {
+          id: legacyPk,
+          kind: "primary-key",
+          namespace: "public",
+          name: "legacy_accounts_pkey",
+          parentId: legacyTable,
+          columnIds: [legacyId],
+        },
+      },
+    };
+    const replacement = (side: "left" | "right") => {
+      const accountTable = objectId(`table_accounts_two_hop_${side}`);
+      const accountId = objectId(`column_accounts_two_hop_${side}_id`);
+      const accountPk = objectId(`pk_accounts_two_hop_${side}`);
+      const projectTable = objectId(`table_projects_two_hop_${side}`);
+      const projectId = objectId(`column_projects_two_hop_${side}_id`);
+      const projectAccountId = objectId(
+        `column_projects_two_hop_${side}_account_id`,
+      );
+      const projectPk = objectId(`pk_projects_two_hop_${side}`);
+      const projectAccountFk = objectId(
+        `fk_z_projects_accounts_two_hop_${side}`,
+      );
+      const taskTable = objectId(`table_tasks_two_hop_${side}`);
+      const taskId = objectId(`column_tasks_two_hop_${side}_id`);
+      const taskProjectId = objectId(
+        `column_tasks_two_hop_${side}_project_id`,
+      );
+      const taskPk = objectId(`pk_tasks_two_hop_${side}`);
+      const taskProjectFk = objectId(
+        `fk_a_tasks_projects_two_hop_${side}`,
+      );
+      const snapshot: SchemaSnapshot = {
+        formatVersion: 1,
+        objects: {
+          [accountTable]: {
+            id: accountTable,
+            kind: "table",
+            namespace: "public",
+            name: "accounts",
+            columnIds: [accountId],
+          },
+          [accountId]: {
+            id: accountId,
+            kind: "column",
+            namespace: "public",
+            name: side === "left" ? "account_id" : "id",
+            parentId: accountTable,
+            dataType: "uuid",
+            nullable: false,
+            position: 0,
+          },
+          [accountPk]: {
+            id: accountPk,
+            kind: "primary-key",
+            namespace: "public",
+            name: `accounts_${side}_pkey`,
+            parentId: accountTable,
+            columnIds: [accountId],
+          },
+          [projectTable]: {
+            id: projectTable,
+            kind: "table",
+            namespace: "public",
+            name: "projects",
+            columnIds: [projectId, projectAccountId],
+          },
+          [projectId]: {
+            id: projectId,
+            kind: "column",
+            namespace: "public",
+            name: "id",
+            parentId: projectTable,
+            dataType: "uuid",
+            nullable: false,
+            position: 0,
+          },
+          [projectAccountId]: {
+            id: projectAccountId,
+            kind: "column",
+            namespace: "public",
+            name: "account_id",
+            parentId: projectTable,
+            dataType: "uuid",
+            nullable: false,
+            position: 1,
+          },
+          [projectPk]: {
+            id: projectPk,
+            kind: "primary-key",
+            namespace: "public",
+            name: `projects_${side}_pkey`,
+            parentId: projectTable,
+            columnIds: [projectId],
+          },
+          [projectAccountFk]: {
+            id: projectAccountFk,
+            kind: "foreign-key",
+            namespace: "public",
+            name: `projects_account_${side}_fkey`,
+            parentId: projectTable,
+            columnIds: [projectAccountId],
+            referencedTableId: accountTable,
+            referencedColumnIds: [accountId],
+          },
+          [taskTable]: {
+            id: taskTable,
+            kind: "table",
+            namespace: "public",
+            name: "tasks",
+            columnIds: [taskId, taskProjectId],
+          },
+          [taskId]: {
+            id: taskId,
+            kind: "column",
+            namespace: "public",
+            name: "id",
+            parentId: taskTable,
+            dataType: "uuid",
+            nullable: false,
+            position: 0,
+          },
+          [taskProjectId]: {
+            id: taskProjectId,
+            kind: "column",
+            namespace: "public",
+            name: "project_id",
+            parentId: taskTable,
+            dataType: "uuid",
+            nullable: false,
+            position: 1,
+          },
+          [taskPk]: {
+            id: taskPk,
+            kind: "primary-key",
+            namespace: "public",
+            name: `tasks_${side}_pkey`,
+            parentId: taskTable,
+            columnIds: [taskId],
+          },
+          [taskProjectFk]: {
+            id: taskProjectFk,
+            kind: "foreign-key",
+            namespace: "public",
+            name: `tasks_project_${side}_fkey`,
+            parentId: taskTable,
+            columnIds: [taskProjectId],
+            referencedTableId: projectTable,
+            referencedColumnIds: [projectId],
+          },
+        },
+      };
+      return { accountTable, snapshot };
+    };
+    const left = replacement("left");
+    const right = replacement("right");
+    const engine = createSemanticEngine(objectKindRegistry);
+    const unresolved = engine.analyzeMerge({
+      base: twoHopBase,
+      left: left.snapshot,
+      right: right.snapshot,
+      resolutions: [],
+    });
+
+    expect(unresolved.ok).toBe(true);
+    if (!unresolved.ok) return;
+    expect(unresolved.value.conflicts).toHaveLength(1);
+    expect(unresolved.value.proofs).toHaveLength(1);
+    expect(unresolved.value.conflicts[0]).toMatchObject({
+      objectIds: [legacyTable, left.accountTable, right.accountTable].sort(),
+      rule: { code: "ambiguous-identity-after-lineage-loss" },
+    });
+    expect(unresolved.value.validation).toEqual([
+      { code: "proposed-snapshot-valid", ok: true, problems: [] },
+    ]);
+
+    const resolve = (kind: "use-left" | "use-right") =>
+      engine.analyzeMerge({
+        base: twoHopBase,
+        left: left.snapshot,
+        right: right.snapshot,
+        resolutions: [
+          {
+            kind,
+            conflictId: unresolved.value.conflicts[0]!.id,
+          },
+        ],
+      });
+    const useLeft = resolve("use-left");
+    const useRight = resolve("use-right");
+    expect(useLeft.ok).toBe(true);
+    expect(useRight.ok).toBe(true);
+    if (useLeft.ok) {
+      expect(useLeft.value.conflicts).toEqual([]);
+      expect(useLeft.value.proposedSnapshot).toEqual(left.snapshot);
+    }
+    if (useRight.ok) {
+      expect(useRight.value.conflicts).toEqual([]);
+      expect(useRight.value.proposedSnapshot).toEqual(right.snapshot);
+    }
+
+    const swapped = engine.analyzeMerge({
+      base: twoHopBase,
+      left: right.snapshot,
+      right: left.snapshot,
+      resolutions: [],
+    });
+    expect(swapped).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [{ id: unresolved.value.conflicts[0]!.id }],
+        proofs: [{ rule: { code: "ambiguous-identity-after-lineage-loss" } }],
+        validation: [{ code: "proposed-snapshot-valid", ok: true }],
+      },
+    });
+    if (swapped.ok) {
+      const swappedUseLeft = engine.analyzeMerge({
+        base: twoHopBase,
+        left: right.snapshot,
+        right: left.snapshot,
+        resolutions: [
+          {
+            kind: "use-left",
+            conflictId: swapped.value.conflicts[0]!.id,
+          },
+        ],
+      });
+      expect(swappedUseLeft.ok).toBe(true);
+      if (swappedUseLeft.ok) {
+        expect(swappedUseLeft.value.conflicts).toEqual([]);
+        expect(swappedUseLeft.value.proposedSnapshot).toEqual(right.snapshot);
+      }
+    }
+  });
+
   test("keeps lineage-loss successors as distinct identities behind an explicit conflict", () => {
     const leftSuccessorId = objectId("column_contact_left");
     const rightSuccessorId = objectId("column_contact_right");

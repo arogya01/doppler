@@ -645,41 +645,61 @@ function lineageSuccessorLifecycle(
 
   const successorClosure = graph.value.ownedClosure(successorId);
   const lifecycle = new Set(successorClosure);
-  for (const candidateId of [...addedIds].sort(compareText)) {
-    if (lifecycle.has(candidateId)) continue;
-    if (
-      !successorClosure.some((successorOwnedId) =>
-        graph.value.shortestDependencyPath(candidateId, successorOwnedId) !==
-          undefined
-      )
-    ) {
-      continue;
+  const dependentsByDependency = new Map<ObjectId, ObjectId[]>();
+  for (const objectId of objectIdsOf(target)) {
+    for (const dependencyId of graph.value.directDependencyIds(objectId)) {
+      const dependents = dependentsByDependency.get(dependencyId) ?? [];
+      dependents.push(objectId);
+      dependentsByDependency.set(dependencyId, dependents);
     }
+  }
+  for (const dependents of dependentsByDependency.values()) {
+    dependents.sort(compareText);
+  }
 
-    const candidate = ownObject(target, candidateId);
-    const directOwnerId = candidate && objectOwnerId(candidate);
-    if (directOwnerId === undefined) {
-      for (const ownedId of graph.value.ownedClosure(candidateId)) {
+  const pending = [...successorClosure].sort(compareText);
+  const queued = new Set(pending);
+  const reached = new Set<ObjectId>();
+  const enqueue = (objectIds: readonly ObjectId[]): void => {
+    for (const objectId of [...objectIds].sort(compareText)) {
+      if (reached.has(objectId) || queued.has(objectId)) continue;
+      queued.add(objectId);
+      pending.push(objectId);
+    }
+  };
+  for (let cursor = 0; cursor < pending.length; cursor += 1) {
+    const candidateId = pending[cursor]!;
+    queued.delete(candidateId);
+    if (reached.has(candidateId)) continue;
+    reached.add(candidateId);
+
+    if (addedIds.has(candidateId) && !lifecycle.has(candidateId)) {
+      const candidate = ownObject(target, candidateId);
+      const directOwnerId = candidate && objectOwnerId(candidate);
+      let expansion: readonly ObjectId[];
+      if (directOwnerId === undefined) {
+        expansion = graph.value.ownedClosure(candidateId);
+      } else if (!addedIds.has(directOwnerId)) {
+        expansion = [candidateId];
+      } else {
+        let addedOwnerRootId = directOwnerId;
+        let owner = ownObject(target, addedOwnerRootId);
+        while (owner) {
+          const ownerId = objectOwnerId(owner);
+          if (ownerId === undefined || !addedIds.has(ownerId)) break;
+          addedOwnerRootId = ownerId;
+          owner = ownObject(target, ownerId);
+        }
+        expansion = graph.value.ownedClosure(addedOwnerRootId);
+      }
+
+      for (const ownedId of expansion) {
         lifecycle.add(ownedId);
       }
-      continue;
-    }
-    if (!addedIds.has(directOwnerId)) {
-      lifecycle.add(candidateId);
-      continue;
+      enqueue(expansion);
     }
 
-    let addedOwnerRootId = directOwnerId;
-    let owner = ownObject(target, addedOwnerRootId);
-    while (owner) {
-      const ownerId = objectOwnerId(owner);
-      if (ownerId === undefined || !addedIds.has(ownerId)) break;
-      addedOwnerRootId = ownerId;
-      owner = ownObject(target, ownerId);
-    }
-    for (const ownedId of graph.value.ownedClosure(addedOwnerRootId)) {
-      lifecycle.add(ownedId);
-    }
+    enqueue(dependentsByDependency.get(candidateId) ?? []);
   }
   return [...lifecycle].sort(compareText);
 }
