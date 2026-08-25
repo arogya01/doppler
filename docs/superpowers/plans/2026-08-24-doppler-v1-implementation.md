@@ -819,7 +819,7 @@ Commit: `feat: build the merge review workspace`
 - Modify: `README.md`
 - Create: `docs/supported-postgresql.md`
 
-- [ ] **Step 1: Write the failing Playwright journey**
+- [x] **Step 1: Write the failing Playwright journey**
 
 ```ts
 test("imports, branches, reviews, finalizes, and exports", async ({ page }) => {
@@ -837,19 +837,19 @@ test("imports, branches, reviews, finalizes, and exports", async ({ page }) => {
 
 Add a second Chromium smoke test that imports a minimal supported `CREATE TABLE` through the production browser bundle. This specifically proves the PostgreSQL 17 WASM loader path; jsdom/Node importer tests and a tree-shaken app build are not sufficient evidence for browser viability.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test:e2e`
 
 Expected: FAIL at the first missing or mismatched journey state.
 
-- [ ] **Step 3: Finish the browser wiring and documentation**
+- [x] **Step 3: Finish the browser wiring and documentation**
 
 Use `IndexedDbProjectRepository` in production and deterministic injected IDs/timestamps for the demo. Configure Playwright to start `pnpm dev --host 127.0.0.1` and test Chromium at desktop and narrow mobile widths.
 
 Document exact setup commands, the supported PostgreSQL statement/type/constraint matrix, deliberate exclusions, local-storage risk, portable project recovery, and the evaluator journey in `README.md` and `docs/supported-postgresql.md`.
 
-- [ ] **Step 4: Run the complete acceptance gate**
+- [x] **Step 4: Run the complete acceptance gate**
 
 Run:
 
@@ -862,11 +862,11 @@ git diff --check
 
 Expected: zero unit/component failures, successful static build, passing desktop and narrow browser journeys, and no whitespace errors.
 
-- [ ] **Step 5: Audit the architecture completion gates**
+- [x] **Step 5: Audit the architecture completion gates**
 
 For each item in `docs/design/system-design.md` section 16, record the proving test file and test name in the README. If any gate lacks evidence, add the smallest failing test and implementation before declaring v1 complete.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 Commit: `docs: complete Doppler v1 delivery`
 
