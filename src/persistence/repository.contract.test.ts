@@ -6,7 +6,8 @@ import {
   commerceProjectIds,
 } from "../fixtures/commerce-project";
 import type { ProjectDocumentV1 } from "../project-workspace/project-document";
-import { projectId } from "../semantic-engine";
+import { createProjectWorkspace } from "../project-workspace/workspace";
+import { branchId, projectId, proposalId, revisionId } from "../semantic-engine";
 import { InMemoryProjectRepository } from "./in-memory";
 import {
   IndexedDbProjectRepository,
@@ -85,6 +86,44 @@ function project(
   };
 }
 
+async function finalizedProject(
+  repository: ProjectRepository,
+): Promise<ProjectDocumentV1> {
+  const workspace = createProjectWorkspace({
+    repository,
+    demoProject: commerceProjectDocument,
+  });
+  await workspace.execute({ kind: "reset-demo" });
+  await workspace.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_repository_integrity"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-25T05:00:00.000Z",
+  });
+  await workspace.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_repository_integrity"),
+    resultBranchId: branchId("branch_repository_integrity"),
+    resultBranchName: "repository-integrity",
+    revisionId: revisionId("revision_repository_integrity"),
+    createdAt: "2026-08-25T05:01:00.000Z",
+    updatedAt: "2026-08-25T05:01:00.000Z",
+  });
+  const document = await repository.load(commerceProjectIds.project);
+  if (!document) throw new Error("Expected finalized project");
+  return document;
+}
+
+function forgeFinalizedSnapshot(document: ProjectDocumentV1): ProjectDocumentV1 {
+  const forged = structuredClone(document);
+  (forged.revisions[revisionId("revision_repository_integrity")] as any).snapshot =
+    structuredClone(forged.revisions[commerceProjectIds.leftRevision]!.snapshot);
+  return forged;
+}
+
 describe.each([
   ["memory", memoryHarness],
   ["indexeddb", indexedDbHarness],
@@ -142,6 +181,18 @@ describe.each([
     );
   });
 
+  test("rejects forged finalized provenance and preserves the valid document", async () => {
+    const repository = track(createHarness());
+    const valid = await finalizedProject(repository);
+
+    await expect(repository.save(forgeFinalizedSnapshot(valid))).rejects.toMatchObject({
+      name: "RepositoryFailure",
+      operation: "save",
+      reason: "invalid-project-document",
+    });
+    expect(await repository.load(commerceProjectIds.project)).toEqual(valid);
+  });
+
   test("returns null for a missing project", async () => {
     const repository = track(createHarness());
 
@@ -192,7 +243,10 @@ async function writeRawRow(
   dependencies: IndexedDbDependencies,
   row: RawProjectRow,
 ): Promise<void> {
-  const database = new Dexie(name, dependencies);
+  const database = new Dexie(name, {
+    indexedDB: dependencies.indexedDB,
+    IDBKeyRange: dependencies.IDBKeyRange,
+  });
   database.version(1).stores({ projects: "&id,name,updatedAt" });
   try {
     await database.table<RawProjectRow>("projects").put(row);
@@ -235,6 +289,27 @@ describe("indexeddb corruption boundary", () => {
     await expect(
       harness.repository.load(commerceProjectIds.project),
     ).rejects.toMatchObject({
+      operation: "load",
+      reason: "invalid-stored-project-document",
+    });
+    await expect(harness.repository.list()).rejects.toMatchObject({
+      operation: "list",
+      reason: "invalid-stored-project-document",
+    });
+  });
+
+  test("rejects forged finalized provenance loaded from raw storage", async () => {
+    const source = new InMemoryProjectRepository();
+    const forged = forgeFinalizedSnapshot(await finalizedProject(source));
+    const harness = corruptIndexedDbHarness();
+    await writeRawRow(harness.name, harness.dependencies, {
+      id: forged.id,
+      name: forged.name,
+      updatedAt: forged.updatedAt,
+      document: forged,
+    });
+
+    await expect(harness.repository.load(forged.id)).rejects.toMatchObject({
       operation: "load",
       reason: "invalid-stored-project-document",
     });

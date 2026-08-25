@@ -1,8 +1,6 @@
 import Dexie, { type DexieOptions, type Table } from "dexie";
-import {
-  parseProjectDocument,
-  type ProjectDocumentV1,
-} from "../project-workspace/project-document";
+import type { ProjectDocumentV1 } from "../project-workspace/project-document";
+import { validateProjectDocumentIntegrity } from "../project-workspace/project-integrity";
 import type { ProjectId } from "../semantic-engine";
 import {
   RepositoryFailure,
@@ -71,6 +69,18 @@ function failureReason(error: unknown): string {
   return "indexeddb-failure";
 }
 
+function dexieOptions(
+  dependencies: IndexedDbDependencies,
+): DexieOptions {
+  const options: DexieOptions = {
+    indexedDB: dependencies.indexedDB,
+    IDBKeyRange: dependencies.IDBKeyRange,
+  };
+  return dependencies.addons === undefined
+    ? options
+    : { ...options, addons: dependencies.addons };
+}
+
 function validatedRow(
   row: unknown,
   operation: "list" | "load",
@@ -79,7 +89,7 @@ function validatedRow(
     row !== null && typeof row === "object"
       ? (row as Partial<StoredProjectRow>)
       : undefined;
-  const parsed = parseProjectDocument(candidate?.document);
+  const parsed = validateProjectDocumentIntegrity(candidate?.document);
   if (!parsed.ok) {
     throw new RepositoryFailure(operation, "invalid-stored-project-document");
   }
@@ -116,7 +126,10 @@ export class IndexedDbProjectRepository implements ProjectRepository {
       projects: Table<StoredProjectRow, ProjectId>,
     ) => Promise<T>,
   ): Promise<T> {
-    const database = new Dexie(this.databaseName, this.dependencies);
+    const database = new Dexie(
+      this.databaseName,
+      dexieOptions(this.dependencies),
+    );
     database.version(1).stores({ [projectStore]: "&id,name,updatedAt" });
 
     try {
@@ -162,7 +175,7 @@ export class IndexedDbProjectRepository implements ProjectRepository {
   }
 
   async save(document: ProjectDocumentV1): Promise<void> {
-    const parsed = parseProjectDocument(document);
+    const parsed = validateProjectDocumentIntegrity(document);
     if (!parsed.ok) {
       throw new RepositoryFailure("save", "invalid-project-document");
     }

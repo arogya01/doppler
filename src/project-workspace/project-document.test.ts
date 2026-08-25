@@ -22,6 +22,16 @@ function validProjectInput(): unknown {
     },
     branches: {
       main: { id: "main", name: "Main", headRevisionId: "root" },
+      left_source: {
+        id: "left_source",
+        name: "Left source",
+        headRevisionId: "root",
+      },
+      right_source: {
+        id: "right_source",
+        name: "Right source",
+        headRevisionId: "root",
+      },
     },
     proposals: {
       proposal_one: {
@@ -29,6 +39,8 @@ function validProjectInput(): unknown {
         baseRevisionId: "root",
         leftRevisionId: "root",
         rightRevisionId: "root",
+        leftBranchId: "left_source",
+        rightBranchId: "right_source",
         status: "draft",
       },
     },
@@ -93,13 +105,18 @@ function validFinalizedProjectInput(): any {
     createdAt: "2026-08-25T00:00:02.000Z",
   };
   input.branches.main.headRevisionId = "merge";
+  input.branches.left_source.headRevisionId = "left";
+  input.branches.right_source.headRevisionId = "right";
   input.proposals.proposal_one = {
     id: "proposal_one",
     baseRevisionId: "root",
     leftRevisionId: "left",
     rightRevisionId: "right",
+    leftBranchId: "left_source",
+    rightBranchId: "right_source",
     status: "finalized",
     finalizedRevisionId: "merge",
+    resultBranchId: "main",
   };
   return input;
 }
@@ -162,6 +179,20 @@ test("normalizes omitted proposal resolutions and preserves accepted choices", (
         },
       },
     },
+  });
+});
+
+test("rejects legacy V1 proposals that predate durable source branch links", () => {
+  const input = validProjectInput() as any;
+  delete input.proposals.proposal_one.leftBranchId;
+  delete input.proposals.proposal_one.rightBranchId;
+
+  expect(parseProjectDocument(input)).toMatchObject({
+    ok: false,
+    problems: [
+      { kind: "invalid-project-document", path: ["proposals", "proposal_one", "leftBranchId"] },
+      { kind: "invalid-project-document", path: ["proposals", "proposal_one", "rightBranchId"] },
+    ],
   });
 });
 
@@ -361,6 +392,8 @@ test("serialization is stable across registry insertion order", () => {
     baseRevisionId: "root",
     leftRevisionId: "root",
     rightRevisionId: "root",
+    leftBranchId: "left_source",
+    rightBranchId: "right_source",
     status: "draft",
   };
   const second = structuredClone(first);
@@ -442,6 +475,7 @@ test("preserves a structured no-base failure for draft proposal pins", () => {
     id: "right_root",
   };
   input.proposals.proposal_one.rightRevisionId = "right_root";
+  input.branches.right_source.headRevisionId = "right_root";
 
   expect(parseProjectDocument(input)).toEqual({
     ok: false,
@@ -507,11 +541,17 @@ test("preserves matching prototype-sensitive IDs in every registry", () => {
       "constructor",
       { id: "constructor", name: "Main", headRevisionId: "__proto__" },
     ],
+    [
+      "toString",
+      { id: "toString", name: "Right", headRevisionId: "__proto__" },
+    ],
   ]);
   input.proposals.proposal_one.id = "__proto__";
   input.proposals.proposal_one.baseRevisionId = "__proto__";
   input.proposals.proposal_one.leftRevisionId = "__proto__";
   input.proposals.proposal_one.rightRevisionId = "__proto__";
+  input.proposals.proposal_one.leftBranchId = "constructor";
+  input.proposals.proposal_one.rightBranchId = "toString";
   input.proposals = ownRecord([
     ["__proto__", input.proposals.proposal_one],
   ]);
@@ -520,7 +560,10 @@ test("preserves matching prototype-sensitive IDs in every registry", () => {
   expect(parsed.ok).toBe(true);
   if (parsed.ok) {
     expect(Object.keys(parsed.value.revisions)).toEqual(["__proto__"]);
-    expect(Object.keys(parsed.value.branches)).toEqual(["constructor"]);
+    expect(Object.keys(parsed.value.branches)).toEqual([
+      "constructor",
+      "toString",
+    ]);
     expect(Object.keys(parsed.value.proposals)).toEqual(["__proto__"]);
     expect(
       Object.keys(Object.values(parsed.value.revisions)[0]!.snapshot.objects),

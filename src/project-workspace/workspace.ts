@@ -25,11 +25,11 @@ import {
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import {
-  parseProjectDocument,
   serializeProjectDocument,
   type ProjectDocumentV1,
   type StoredMergeProposalV1,
 } from "./project-document";
+import { validateProjectDocumentIntegrity } from "./project-integrity";
 import {
   projectView,
   type ProjectWorkspace,
@@ -109,6 +109,8 @@ function reviewView(
   proposal: StoredMergeProposalV1,
   analysis: MergeProposalContent,
 ): Extract<WorkspaceView, { kind: "review" }> {
+  const leftBranch = document.branches[proposal.leftBranchId]!;
+  const rightBranch = document.branches[proposal.rightBranchId]!;
   return {
     kind: "review",
     projectId: document.id,
@@ -116,6 +118,10 @@ function reviewView(
     baseRevisionId: proposal.baseRevisionId,
     leftRevisionId: proposal.leftRevisionId,
     rightRevisionId: proposal.rightRevisionId,
+    leftBranchId: leftBranch.id,
+    leftBranchName: leftBranch.name,
+    rightBranchId: rightBranch.id,
+    rightBranchName: rightBranch.name,
     proposal: analysis,
     conflicts: analysis.conflicts,
     ready:
@@ -163,6 +169,10 @@ function reviewerProjectView(
         status: proposal.status,
         unresolvedConflictCount: null,
         ready: null,
+        leftBranchId: proposal.leftBranchId,
+        leftBranchName: document.branches[proposal.leftBranchId]!.name,
+        rightBranchId: proposal.rightBranchId,
+        rightBranchName: document.branches[proposal.rightBranchId]!.name,
       };
     }
     return {
@@ -172,6 +182,10 @@ function reviewerProjectView(
       ready:
         analysis.value.conflicts.length === 0 &&
         analysis.value.validation.every((entry) => entry.ok),
+      leftBranchId: proposal.leftBranchId,
+      leftBranchName: document.branches[proposal.leftBranchId]!.name,
+      rightBranchId: proposal.rightBranchId,
+      rightBranchName: document.branches[proposal.rightBranchId]!.name,
     };
   });
 }
@@ -197,7 +211,7 @@ async function validatedSave(
   candidate: ProjectDocumentV1,
   view: WorkspaceView,
 ): Promise<WorkspaceResult> {
-  const parsed = parseProjectDocument(candidate);
+  const parsed = validateProjectDocumentIntegrity(candidate);
   if (!parsed.ok) {
     return failure({
       kind: "invalid-project-transition",
@@ -275,6 +289,13 @@ async function importSqlProject(
   if (!imported.ok) {
     return failure({ kind: "sql-import-failed", problems: imported.problems });
   }
+  if (cursor !== command.objectIds.length) {
+    return failure({
+      kind: "unused-object-ids",
+      supplied: command.objectIds.length,
+      used: cursor,
+    });
+  }
   const revision: SchemaRevision = {
     id: command.revisionId,
     parentIds: [],
@@ -317,7 +338,14 @@ export function createProjectWorkspace(
   ): Promise<ProjectDocumentV1 | WorkspaceFailure> {
     try {
       const document = await repository.load(projectId);
-      return document ?? failure({ kind: "project-not-found", projectId });
+      if (!document) return failure({ kind: "project-not-found", projectId });
+      const validated = validateProjectDocumentIntegrity(document);
+      return validated.ok
+        ? validated.value
+        : failure({
+            kind: "invalid-project-transition",
+            problems: validated.problems,
+          });
     } catch (error) {
       return persistenceFailure(error, "load");
     }
@@ -345,7 +373,7 @@ export function createProjectWorkspace(
     }
 
     if (command.kind === "import-project-json") {
-      const parsed = parseProjectDocument(command.json);
+      const parsed = validateProjectDocumentIntegrity(command.json);
       if (!parsed.ok) {
         return failure({
           kind: "project-import-failed",
@@ -553,6 +581,8 @@ export function createProjectWorkspace(
         baseRevisionId: base.value,
         leftRevisionId: leftBranch.headRevisionId,
         rightRevisionId: rightBranch.headRevisionId,
+        leftBranchId: leftBranch.id,
+        rightBranchId: rightBranch.id,
         resolutions: [],
         status: "draft",
       };
@@ -844,6 +874,7 @@ export function createProjectWorkspace(
         ...proposal,
         status: "finalized",
         finalizedRevisionId: revision.id,
+        resultBranchId: resultBranch.id,
       };
       const next: ProjectDocumentV1 = {
         ...document,
@@ -868,7 +899,11 @@ export function createProjectWorkspace(
     if (command.kind === "prepare-schema-export") {
       const revision = revisionById(document, command.revisionId);
       if (isFailure(revision)) return revision;
-      if (!finalizedProposalForRevision(document, revision.id)) {
+      const finalizedProposal = finalizedProposalForRevision(
+        document,
+        revision.id,
+      );
+      if (!finalizedProposal) {
         return failure({
           kind: "export-requires-finalized-revision",
           revisionId: revision.id,
@@ -881,9 +916,7 @@ export function createProjectWorkspace(
           problems: rendered.problems,
         });
       }
-      const branch = Object.values(document.branches).find(
-        (candidate) => candidate.headRevisionId === revision.id,
-      );
+      const branch = document.branches[finalizedProposal.resultBranchId]!;
       return {
         ok: true,
         view: {
@@ -892,7 +925,7 @@ export function createProjectWorkspace(
           format: "schema-sql",
           value: rendered.value,
           revisionId: revision.id,
-          ...(branch ? { branchName: branch.name } : {}),
+          branchName: branch.name,
         },
       };
     }

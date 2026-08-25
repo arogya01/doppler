@@ -18,7 +18,8 @@ import type {
   RenderSnapshotProblem,
 } from "../postgres-schema";
 import type { ProjectSummary, RepositoryOperation } from "../persistence/project-repository";
-import type { ProjectDocumentV1, ProjectFormatProblem } from "./project-document";
+import type { ProjectDocumentV1 } from "./project-document";
+import type { ProjectIntegrityProblem } from "./project-integrity";
 
 interface ProjectCommand {
   readonly projectId: ProjectId;
@@ -131,6 +132,10 @@ export type WorkspaceView =
       readonly baseRevisionId: RevisionId;
       readonly leftRevisionId: RevisionId;
       readonly rightRevisionId: RevisionId;
+      readonly leftBranchId: BranchId;
+      readonly leftBranchName: string;
+      readonly rightBranchId: BranchId;
+      readonly rightBranchName: string;
       readonly proposal: MergeProposalContent;
       readonly conflicts: MergeProposalContent["conflicts"];
       readonly ready: boolean;
@@ -150,6 +155,10 @@ export interface ProposalSummary {
   readonly status: "draft" | "finalized";
   readonly unresolvedConflictCount: number | null;
   readonly ready: boolean | null;
+  readonly leftBranchId: BranchId;
+  readonly leftBranchName: string;
+  readonly rightBranchId: BranchId;
+  readonly rightBranchName: string;
 }
 
 export type WorkspaceProblem =
@@ -173,7 +182,7 @@ export type WorkspaceProblem =
   | { readonly kind: "object-id-input-exhausted"; readonly supplied: number }
   | { readonly kind: "unused-object-ids"; readonly supplied: number; readonly used: number }
   | { readonly kind: "sql-import-failed"; readonly problems: readonly ImportSqlProblem[] }
-  | { readonly kind: "project-import-failed"; readonly problems: readonly ProjectFormatProblem[] }
+  | { readonly kind: "project-import-failed"; readonly problems: readonly ProjectIntegrityProblem[] }
   | { readonly kind: "semantic-calculation-failed"; readonly problems: readonly SemanticProblem[] }
   | {
       readonly kind: "history-calculation-failed";
@@ -189,7 +198,7 @@ export type WorkspaceProblem =
     }
   | {
       readonly kind: "invalid-project-transition";
-      readonly problems: readonly ProjectFormatProblem[];
+      readonly problems: readonly ProjectIntegrityProblem[];
     }
   | {
       readonly kind: "invalid-identity-pairing";
@@ -266,6 +275,10 @@ export function projectView(
           status: proposal.status,
           unresolvedConflictCount: null,
           ready: null,
+          leftBranchId: proposal.leftBranchId,
+          leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
+          rightBranchId: proposal.rightBranchId,
+          rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
         },
       ),
   };

@@ -126,6 +126,22 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     createdAt: "2026-08-25T00:04:00.000Z",
     updatedAt: "2026-08-25T00:04:00.000Z",
   });
+  expect(await workspace.execute({
+    kind: "open-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_pinned"),
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      leftBranchId: commerceProjectIds.leftBranch,
+      leftBranchName: "customer-experience",
+      rightBranchId: commerceProjectIds.rightBranch,
+      rightBranchName: "query-performance",
+      leftRevisionId: commerceProjectIds.leftRevision,
+      rightRevisionId: commerceProjectIds.rightRevision,
+    },
+  });
   const finalized = await workspace.execute({
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
@@ -520,6 +536,85 @@ test("rejects malformed portable JSON without writing", async () => {
   expect(repository.saveCount).toBe(0);
 });
 
+test("rejects forged finalized provenance during project import without writing", async () => {
+  const sourceRepository = new InMemoryProjectRepository();
+  const source = createProjectWorkspace({
+    repository: sourceRepository,
+    demoProject: commerceProjectDocument,
+  });
+  await source.execute({ kind: "reset-demo" });
+  await source.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_forged"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-25T02:10:00.000Z",
+  });
+  const finalizedRevisionId = revisionId("revision_forged");
+  await source.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_forged"),
+    resultBranchId: branchId("branch_forged"),
+    resultBranchName: "forged-result",
+    revisionId: finalizedRevisionId,
+    createdAt: "2026-08-25T02:11:00.000Z",
+    updatedAt: "2026-08-25T02:11:00.000Z",
+  });
+  const forged = await sourceRepository.load(commerceProjectIds.project);
+  if (!forged) throw new Error("Expected finalized source project");
+  (forged.revisions[finalizedRevisionId] as any).snapshot = structuredClone(
+    forged.revisions[commerceProjectIds.leftRevision]!.snapshot,
+  );
+
+  const targetRepository = new CountingRepository();
+  const target = createProjectWorkspace({ repository: targetRepository });
+  expect(await target.execute({
+    kind: "import-project-json",
+    json: JSON.stringify(forged),
+  })).toMatchObject({
+    ok: false,
+    problems: [{
+      kind: "project-import-failed",
+      problems: [{
+        kind: "invalid-stored-proposal",
+        proposalId: proposalId("proposal_forged"),
+        reason: "finalized-snapshot-mismatch",
+      }],
+    }],
+  });
+  expect(targetRepository.saveCount).toBe(0);
+  expect(await targetRepository.list()).toEqual([]);
+});
+
+test("rejects unused object IDs during SQL import without writing", async () => {
+  const repository = new CountingRepository();
+  const workspace = createProjectWorkspace({ repository });
+  expect(await workspace.execute({
+    kind: "import-sql",
+    projectId: commerceProjectIds.project,
+    projectName: "Unused IDs",
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    objectIds: [
+      objectId("unused_ids_table"),
+      objectId("unused_ids_column"),
+      objectId("unused_ids_primary_key"),
+      objectId("unused_ids_extra"),
+    ],
+    revisionId: revisionId("unused_ids_revision"),
+    branchId: branchId("unused_ids_branch"),
+    branchName: "main",
+    createdAt: "2026-08-25T02:12:00.000Z",
+    updatedAt: "2026-08-25T02:12:00.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{ kind: "unused-object-ids", supplied: 4, used: 3 }],
+  });
+  expect(repository.saveCount).toBe(0);
+  expect(await repository.list()).toEqual([]);
+});
+
 test("resumes a persisted draft from exact pins and stored resolutions after reload", async () => {
   const repository = new CountingRepository();
   const first = createProjectWorkspace({ repository, demoProject: commerceProjectDocument });
@@ -545,6 +640,10 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
       baseRevisionId: commerceProjectIds.baseRevision,
       leftRevisionId: commerceProjectIds.leftRevision,
       rightRevisionId: commerceProjectIds.rightRevision,
+      leftBranchId: commerceProjectIds.leftBranch,
+      leftBranchName: "customer-experience",
+      rightBranchId: commerceProjectIds.rightBranch,
+      rightBranchName: "query-performance",
       conflicts: [],
       ready: true,
     },
@@ -561,7 +660,37 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
         status: "draft",
         unresolvedConflictCount: 0,
         ready: true,
+        leftBranchId: commerceProjectIds.leftBranch,
+        leftBranchName: "customer-experience",
+        rightBranchId: commerceProjectIds.rightBranch,
+        rightBranchName: "query-performance",
       }],
+    },
+  });
+  const exported = await first.execute({
+    kind: "export-project-json",
+    projectId: commerceProjectIds.project,
+  });
+  if (!exported.ok || exported.view.kind !== "export") {
+    throw new Error("Expected portable project export");
+  }
+  const importedRepository = new InMemoryProjectRepository();
+  const imported = createProjectWorkspace({ repository: importedRepository });
+  expect(await imported.execute({
+    kind: "import-project-json",
+    json: exported.view.value,
+  })).toMatchObject({ ok: true });
+  expect(await imported.execute({
+    kind: "open-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_resumable"),
+  })).toMatchObject({
+    ok: true,
+    view: {
+      leftBranchId: commerceProjectIds.leftBranch,
+      leftBranchName: "customer-experience",
+      rightBranchId: commerceProjectIds.rightBranch,
+      rightBranchName: "query-performance",
     },
   });
   expect(repository.saveCount).toBe(2);
@@ -601,11 +730,26 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
     createdAt: "2026-08-25T03:01:00.000Z",
     updatedAt: "2026-08-25T03:01:00.000Z",
   });
+  await workspace.execute({
+    kind: "create-branch",
+    projectId: commerceProjectIds.project,
+    branchId: branchId("branch_export_alias"),
+    branchName: "ambiguous-alias",
+    fromRevisionId: resultRevisionId,
+    updatedAt: "2026-08-25T03:02:00.000Z",
+  });
   expect(await workspace.execute({
     kind: "prepare-schema-export",
     projectId: commerceProjectIds.project,
     revisionId: resultRevisionId,
-  })).toMatchObject({ ok: true, view: { kind: "export", format: "schema-sql" } });
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "export",
+      format: "schema-sql",
+      branchName: "export-provenance",
+    },
+  });
   expect(await workspace.execute({
     kind: "prepare-migration-export",
     projectId: commerceProjectIds.project,
@@ -623,7 +767,7 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
       ],
     }],
   });
-  expect(repository.saveCount).toBe(3);
+  expect(repository.saveCount).toBe(4);
 });
 
 test("duplicate result branch names and genuinely stale resolutions never save", async () => {

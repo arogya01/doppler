@@ -1,7 +1,5 @@
-import {
-  parseProjectDocument,
-  type ProjectDocumentV1,
-} from "../project-workspace/project-document";
+import type { ProjectDocumentV1 } from "../project-workspace/project-document";
+import { validateProjectDocumentIntegrity } from "../project-workspace/project-integrity";
 import type { ProjectId } from "../semantic-engine";
 import {
   RepositoryFailure,
@@ -48,7 +46,7 @@ export class InMemoryProjectRepository implements ProjectRepository {
   constructor(options: InMemoryProjectRepositoryOptions = {}) {
     this.#failures = [...(options.failures ?? [])];
     for (const document of options.documents ?? []) {
-      const parsed = parseProjectDocument(document);
+      const parsed = validateProjectDocumentIntegrity(document);
       if (!parsed.ok) {
         throw new RepositoryFailure("save", "invalid-initial-document");
       }
@@ -82,7 +80,7 @@ export class InMemoryProjectRepository implements ProjectRepository {
 
   async save(document: ProjectDocumentV1): Promise<void> {
     this.#before("save");
-    const parsed = parseProjectDocument(document);
+    const parsed = validateProjectDocumentIntegrity(document);
     if (!parsed.ok) {
       throw new RepositoryFailure("save", "invalid-project-document");
     }

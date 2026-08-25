@@ -7,6 +7,8 @@ export {
   type InvalidFinalizedRevisionProblem,
   type InvalidRevisionSnapshotProblem,
   type MissingProposalRevisionProblem,
+  type MissingProposalBranchProblem,
+  type InvalidProposalBranchLinkProblem,
   type MissingMergeProposalProblem,
   type MergeProposalFinalizationMismatchProblem,
   type MergeProposalPinsMismatchProblem,
@@ -30,3 +32,9 @@ export {
   type WorkspaceResult,
   type WorkspaceView,
 } from "./commands";
+export {
+  validateProjectDocumentIntegrity,
+  type InvalidStoredProposalProblem,
+  type ProjectIntegrityProblem,
+  type ProjectIntegrityResult,
+} from "./project-integrity";
