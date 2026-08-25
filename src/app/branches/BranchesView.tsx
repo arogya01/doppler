@@ -4,13 +4,14 @@ import type {
   WorkspaceView,
 } from "../../project-workspace/commands";
 import {
+  objectAddress,
+  supportedDataTypes,
   type DatabaseObject,
-  type ObjectId,
-  type SchemaOperation,
   type SupportedDataType,
-} from "../../semantic-engine";
-import { supportedDataTypes } from "../../semantic-engine/model";
-import type { BranchId, RevisionId } from "../../semantic-engine/ids";
+  type ValidatedSchemaSnapshot,
+} from "../../semantic-engine/model";
+import type { BranchId, ObjectId, RevisionId } from "../../semantic-engine/ids";
+import type { SchemaOperation } from "../../semantic-engine/operations";
 
 type ProjectView = Extract<WorkspaceView, { kind: "project" }>;
 type ProjectBranch = ProjectView["branches"][number];
@@ -41,8 +42,12 @@ interface BranchesViewProps {
   ) => void;
 }
 
-function objectLabel(object: DatabaseObject): string {
-  return `${object.namespace}.${object.name} · ${object.kind}`;
+function objectLabel(
+  snapshot: ValidatedSchemaSnapshot,
+  object: DatabaseObject,
+): string {
+  const address = objectAddress(snapshot, object.id);
+  return `${address.ok ? address.value.join(".") : object.id} · ${object.kind}`;
 }
 
 function objectsFor(branch: ProjectBranch): readonly DatabaseObject[] {
@@ -293,7 +298,7 @@ export function BranchesView({
             <label className="grid gap-2 text-sm font-medium text-slate-700 sm:col-span-2">
               Object to change
               <select className="field" value={selectedObject?.id ?? ""} onChange={(event) => setObjectId(event.target.value as ObjectId)}>
-                {availableObjects.map((object) => <option key={object.id} value={object.id}>{objectLabel(object)}</option>)}
+                {availableObjects.map((object) => <option key={object.id} value={object.id}>{objectLabel(operationBranch.headSnapshot, object)}</option>)}
               </select>
             </label>
             {operationKind === "rename-object" ? (

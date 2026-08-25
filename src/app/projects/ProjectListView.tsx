@@ -32,7 +32,7 @@ export function ProjectListView({
           <p className="text-pretty text-slate-600">
             No projects are saved in this browser yet.
           </p>
-          <button type="button" className="primary-button mt-5" onClick={onImport}>
+          <button type="button" className="primary-button mt-5" onClick={onImport} disabled={pending}>
             Import your first schema
           </button>
         </div>
@@ -63,7 +63,7 @@ export function ProjectListView({
               </li>
             ))}
           </ul>
-          <button type="button" className="secondary-button mt-6" onClick={onImport}>
+          <button type="button" className="secondary-button mt-6" onClick={onImport} disabled={pending}>
             Import another schema
           </button>
         </>

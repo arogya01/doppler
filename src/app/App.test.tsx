@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { proofScenarios, type MergeProofScenario } from "../fixtures/proof-scenarios";
@@ -508,6 +508,39 @@ test("changing column nullability preserves its current data type", async () => 
   ).not.toHaveProperty("operation.dataType");
 });
 
+test("uses canonical addresses to distinguish duplicate object names", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (_command: WorkspaceCommand): Promise<WorkspaceResult> => ({
+    ok: true,
+    view: projectView,
+  }));
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
+
+  const objectSelect = screen.getByLabelText("Object to change");
+  const labels = within(objectSelect)
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+  expect(labels).toContain("public.customers.id · column");
+  expect(labels).toContain("public.orders.id · column");
+  expect(labels).not.toContain("public.id · column");
+
+  await user.selectOptions(objectSelect, "column_order_id");
+  await user.type(screen.getByLabelText("New object name"), "order_key");
+  await user.click(screen.getByRole("button", { name: "Apply change" }));
+  expect(
+    execute.mock.calls.find(([command]) => command.kind === "apply-operation")?.[0],
+  ).toMatchObject({
+    kind: "apply-operation",
+    operation: {
+      kind: "rename-object",
+      objectId: objectId("column_order_id"),
+      name: "order_key",
+    },
+  });
+});
+
 test("creates collision-free identities for repeated browser actions", () => {
   let sequence = 0;
   const runtime = createBrowserRuntime(() => `uuid-${sequence++}`);
@@ -598,6 +631,48 @@ test("lists and reopens a saved local project", async () => {
     "list-projects",
     "open-project",
   ]);
+});
+
+test("keeps import navigation disabled while a saved project is opening", async () => {
+  const user = userEvent.setup();
+  let resolveOpen!: (result: WorkspaceResult) => void;
+  const delayedOpen = new Promise<WorkspaceResult>((resolve) => {
+    resolveOpen = resolve;
+  });
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "list-projects") {
+      return {
+        ok: true,
+        view: {
+          kind: "project-list",
+          projects: [
+            {
+              id: projectView.projectId,
+              name: projectView.name,
+              updatedAt: "2026-08-25T01:00:00.000Z",
+            },
+          ],
+        },
+      };
+    }
+    if (command.kind === "open-project") return delayedOpen;
+    return { ok: true, view: projectView };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  await user.click(screen.getByRole("button", { name: "Open Checkout schema" }));
+
+  const importButton = screen.getByRole("button", {
+    name: "Import another schema",
+  });
+  expect(importButton).toBeDisabled();
+  importButton.click();
+  expect(screen.getByRole("heading", { name: "Saved projects" })).toBeVisible();
+  await act(async () => {
+    resolveOpen({ ok: true, view: projectView });
+    await delayedOpen;
+  });
+  expect(screen.getByRole("heading", { name: "Checkout schema" })).toBeVisible();
 });
 
 test("gives an empty local workspace one clear way to import", async () => {
