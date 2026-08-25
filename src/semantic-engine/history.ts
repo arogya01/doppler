@@ -1,4 +1,4 @@
-import type { BranchId, ProposalId, RevisionId } from "./ids";
+import type { BranchId, ObjectId, ProposalId, RevisionId } from "./ids";
 import type { ValidatedSchemaSnapshot } from "./model";
 import type { SchemaOperation } from "./operations";
 
@@ -19,9 +19,17 @@ export interface MergeRevisionEvidence {
   readonly rightRevisionId: RevisionId;
 }
 
+export interface IdentityPairingRevisionEvidence {
+  readonly kind: "identity-pairing";
+  readonly candidateObjectId: ObjectId;
+  readonly establishedObjectId: ObjectId;
+  readonly baseRevisionId: RevisionId;
+}
+
 export type RevisionEvidence =
   | ImportRevisionEvidence
   | OperationRevisionEvidence
+  | IdentityPairingRevisionEvidence
   | MergeRevisionEvidence;
 
 interface RevisionFields {
@@ -37,7 +45,9 @@ export type SchemaRevision =
     })
   | (RevisionFields & {
       readonly parentIds: readonly [RevisionId];
-      readonly evidence: OperationRevisionEvidence;
+      readonly evidence:
+        | OperationRevisionEvidence
+        | IdentityPairingRevisionEvidence;
     })
   | (RevisionFields & {
       readonly parentIds: readonly [RevisionId, RevisionId];
@@ -393,7 +403,8 @@ function validateHistoryStructure(
     const expectedParentCount =
       revision.evidence.kind === "import"
         ? 0
-        : revision.evidence.kind === "operation"
+        : revision.evidence.kind === "operation" ||
+            revision.evidence.kind === "identity-pairing"
           ? 1
           : 2;
     if (revision.parentIds.length !== expectedParentCount) {
@@ -467,7 +478,8 @@ function validateHistoryStructure(
     }
 
     if (
-      revision.evidence.kind === "operation" &&
+      (revision.evidence.kind === "operation" ||
+        revision.evidence.kind === "identity-pairing") &&
       revision.parentIds.length === 1
     ) {
       const parent = ownRevision(revisions, revision.parentIds[0]!);

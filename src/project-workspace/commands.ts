@@ -1,0 +1,247 @@
+import type {
+  Branch,
+  BranchId,
+  ConflictResolution,
+  MergeProposalContent,
+  ObjectId,
+  ProjectId,
+  ProposalId,
+  RevisionId,
+  SchemaOperation,
+  SemanticDiff,
+  SemanticProblem,
+} from "../semantic-engine";
+import type {
+  ImportSqlProblem,
+  MigrationRenderingProblem,
+  RenderSnapshotProblem,
+} from "../postgres-schema";
+import type { ProjectSummary, RepositoryOperation } from "../persistence/project-repository";
+import type { ProjectDocumentV1, ProjectFormatProblem } from "./project-document";
+
+interface ProjectCommand {
+  readonly projectId: ProjectId;
+}
+
+export type WorkspaceCommand =
+  | { readonly kind: "list-projects" }
+  | (ProjectCommand & { readonly kind: "open-project" })
+  | {
+      readonly kind: "import-sql";
+      readonly projectId: ProjectId;
+      readonly projectName: string;
+      readonly sql: string;
+      readonly objectIds: readonly ObjectId[];
+      readonly revisionId: RevisionId;
+      readonly branchId: BranchId;
+      readonly branchName: string;
+      readonly createdAt: string;
+      readonly updatedAt: string;
+    }
+  | { readonly kind: "reset-demo" }
+  | (ProjectCommand & {
+      readonly kind: "create-branch";
+      readonly branchId: BranchId;
+      readonly branchName: string;
+      readonly fromRevisionId: RevisionId;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "apply-operation";
+      readonly branchId: BranchId;
+      readonly operation: SchemaOperation;
+      readonly revisionId: RevisionId;
+      readonly createdAt: string;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "compare";
+      readonly baseRevisionId: RevisionId;
+      readonly targetRevisionId: RevisionId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "analyze-merge";
+      readonly proposalId: ProposalId;
+      readonly leftBranchId: BranchId;
+      readonly rightBranchId: BranchId;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "pair-identity";
+      readonly branchId: BranchId;
+      readonly baseRevisionId: RevisionId;
+      readonly candidateObjectId: ObjectId;
+      readonly establishedObjectId: ObjectId;
+      readonly revisionId: RevisionId;
+      readonly createdAt: string;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "resolve-conflict";
+      readonly proposalId: ProposalId;
+      readonly resolution: ConflictResolution;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "finalize-merge";
+      readonly proposalId: ProposalId;
+      readonly resultBranchId: BranchId;
+      readonly resultBranchName: string;
+      readonly revisionId: RevisionId;
+      readonly createdAt: string;
+      readonly updatedAt: string;
+    })
+  | { readonly kind: "import-project-json"; readonly json: string }
+  | (ProjectCommand & { readonly kind: "export-project-json" })
+  | (ProjectCommand & {
+      readonly kind: "prepare-schema-export";
+      readonly revisionId: RevisionId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "prepare-migration-export";
+      readonly fromRevisionId: RevisionId;
+      readonly toRevisionId: RevisionId;
+    });
+
+export type WorkspaceView =
+  | { readonly kind: "project-list"; readonly projects: readonly ProjectSummary[] }
+  | {
+      readonly kind: "project";
+      readonly projectId: ProjectId;
+      readonly name: string;
+      readonly branches: readonly Branch[];
+      readonly proposals: readonly ProposalSummary[];
+    }
+  | {
+      readonly kind: "compare";
+      readonly projectId: ProjectId;
+      readonly baseRevisionId: RevisionId;
+      readonly targetRevisionId: RevisionId;
+      readonly diff: SemanticDiff;
+    }
+  | {
+      readonly kind: "review";
+      readonly projectId: ProjectId;
+      readonly proposalId: ProposalId;
+      readonly baseRevisionId: RevisionId;
+      readonly leftRevisionId: RevisionId;
+      readonly rightRevisionId: RevisionId;
+      readonly proposal: MergeProposalContent;
+      readonly conflicts: MergeProposalContent["conflicts"];
+      readonly ready: boolean;
+    }
+  | {
+      readonly kind: "export";
+      readonly projectId: ProjectId;
+      readonly format: "project-json" | "schema-sql" | "migration-sql";
+      readonly value: string;
+      readonly revisionId?: RevisionId;
+      readonly fromRevisionId?: RevisionId;
+      readonly branchName?: string;
+    };
+
+export interface ProposalSummary {
+  readonly id: ProposalId;
+  readonly status: "draft" | "finalized";
+  readonly unresolvedConflictCount: number | null;
+}
+
+export type WorkspaceProblem =
+  | {
+      readonly kind: "persistence-problem";
+      readonly operation: RepositoryOperation;
+      readonly reason: string;
+    }
+  | { readonly kind: "project-not-found"; readonly projectId: ProjectId }
+  | { readonly kind: "branch-not-found"; readonly branchId: BranchId }
+  | { readonly kind: "revision-not-found"; readonly revisionId: RevisionId }
+  | { readonly kind: "proposal-not-found"; readonly proposalId: ProposalId }
+  | { readonly kind: "demo-project-unavailable" }
+  | { readonly kind: "duplicate-project"; readonly projectId: ProjectId }
+  | { readonly kind: "duplicate-branch-id"; readonly branchId: BranchId }
+  | { readonly kind: "duplicate-branch-name"; readonly name: string }
+  | { readonly kind: "duplicate-revision-id"; readonly revisionId: RevisionId }
+  | { readonly kind: "duplicate-proposal-id"; readonly proposalId: ProposalId }
+  | { readonly kind: "same-merge-input"; readonly branchId: BranchId }
+  | { readonly kind: "blank-name"; readonly field: "project" | "branch" }
+  | { readonly kind: "object-id-input-exhausted"; readonly supplied: number }
+  | { readonly kind: "unused-object-ids"; readonly supplied: number; readonly used: number }
+  | { readonly kind: "sql-import-failed"; readonly problems: readonly ImportSqlProblem[] }
+  | { readonly kind: "project-import-failed"; readonly problems: readonly ProjectFormatProblem[] }
+  | { readonly kind: "semantic-calculation-failed"; readonly problems: readonly SemanticProblem[] }
+  | {
+      readonly kind: "history-calculation-failed";
+      readonly problems: readonly unknown[];
+    }
+  | {
+      readonly kind: "schema-rendering-failed";
+      readonly problems: readonly RenderSnapshotProblem[];
+    }
+  | {
+      readonly kind: "migration-rendering-failed";
+      readonly problems: readonly MigrationRenderingProblem[];
+    }
+  | {
+      readonly kind: "invalid-project-transition";
+      readonly problems: readonly ProjectFormatProblem[];
+    }
+  | {
+      readonly kind: "invalid-identity-pairing";
+      readonly reason:
+        | "candidate-missing"
+        | "established-missing"
+        | "established-already-present"
+        | "kind-mismatch"
+        | "not-an-eligible-candidate"
+        | "base-not-ancestor";
+      readonly candidateObjectId: ObjectId;
+      readonly establishedObjectId: ObjectId;
+    }
+  | {
+      readonly kind: "proposal-not-draft";
+      readonly proposalId: ProposalId;
+    }
+  | {
+      readonly kind: "unresolved-merge-conflicts";
+      readonly proposalId: ProposalId;
+      readonly conflictIds: readonly string[];
+    }
+  | {
+      readonly kind: "invalid-merge-result";
+      readonly proposalId: ProposalId;
+      readonly problems: readonly SemanticProblem[];
+    }
+  | {
+      readonly kind: "stale-or-duplicate-resolution";
+      readonly proposalId: ProposalId;
+      readonly problems: readonly SemanticProblem[];
+    }
+  | { readonly kind: "export-requires-finalized-revision"; readonly revisionId: RevisionId };
+
+export type WorkspaceResult<View extends WorkspaceView = WorkspaceView> =
+  | { readonly ok: true; readonly view: View }
+  | { readonly ok: false; readonly problems: readonly WorkspaceProblem[] };
+
+export interface ProjectWorkspace {
+  execute(command: WorkspaceCommand): Promise<WorkspaceResult>;
+}
+
+export function projectView(document: ProjectDocumentV1): Extract<WorkspaceView, { kind: "project" }> {
+  return {
+    kind: "project",
+    projectId: document.id,
+    name: document.name,
+    branches: Object.values(document.branches)
+      .map((branch) => ({ ...branch }))
+      .sort((left, right) =>
+        left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
+      ),
+    proposals: Object.values(document.proposals)
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map((proposal) => ({
+        id: proposal.id,
+        status: proposal.status,
+        unresolvedConflictCount: null,
+      })),
+  };
+}

@@ -2,26 +2,34 @@ import { z } from "zod";
 import {
   analyzeHistory,
   branchId,
+  conflictId,
   objectId,
   projectId,
   proposalId,
+  pairObjectIdentity,
   revisionId,
   validateSchemaSnapshot,
   type Branch,
   type BranchId,
   type HistoryProblem,
+  type ConflictResolution,
   type ProjectId,
   type ProposalId,
   type RevisionId,
   type SchemaRevision,
   type SemanticProblem,
 } from "../semantic-engine";
+import {
+  identityCandidateEvidence,
+  objectKindRegistry,
+} from "../object-kinds/registry";
 
 interface StoredMergeProposalFields {
   readonly id: ProposalId;
   readonly baseRevisionId: RevisionId;
   readonly leftRevisionId: RevisionId;
   readonly rightRevisionId: RevisionId;
+  readonly resolutions: readonly ConflictResolution[];
 }
 
 export type StoredMergeProposalV1 = StoredMergeProposalFields &
@@ -131,6 +139,18 @@ export interface ProposalBaseMismatchProblem {
   readonly actualBaseRevisionId: RevisionId;
 }
 
+export interface InvalidIdentityPairingEvidenceProblem {
+  readonly kind: "invalid-identity-pairing-evidence";
+  readonly revisionId: RevisionId;
+  readonly reason:
+    | "missing-parent"
+    | "missing-base-revision"
+    | "base-not-ancestor"
+    | "not-an-eligible-candidate"
+    | "pairing-rejected"
+    | "snapshot-mismatch";
+}
+
 export type ProjectFormatProblem =
   | UnsupportedVersionProblem
   | InvalidProjectDocumentProblem
@@ -143,6 +163,7 @@ export type ProjectFormatProblem =
   | InvalidFinalizedRevisionProblem
   | MergeProposalFinalizationMismatchProblem
   | ProposalBaseMismatchProblem
+  | InvalidIdentityPairingEvidenceProblem
   | HistoryProblem;
 
 export type ProjectDocumentResult =
@@ -158,6 +179,7 @@ const revisionIdSchema = nonblankString.transform(revisionId);
 const branchIdSchema = nonblankString.transform(branchId);
 const projectIdSchema = nonblankString.transform(projectId);
 const proposalIdSchema = nonblankString.transform(proposalId);
+const conflictIdSchema = nonblankString.transform(conflictId);
 
 function strictRecord<Key extends string, Value>(
   keySchema: z.ZodType<Key>,
@@ -324,6 +346,14 @@ const evidenceSchema = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
+      kind: z.literal("identity-pairing"),
+      candidateObjectId: objectIdSchema,
+      establishedObjectId: objectIdSchema,
+      baseRevisionId: revisionIdSchema,
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal("merge"),
       proposalId: proposalIdSchema,
       baseRevisionId: revisionIdSchema,
@@ -353,6 +383,37 @@ const proposalFields = {
   baseRevisionId: revisionIdSchema,
   leftRevisionId: revisionIdSchema,
   rightRevisionId: revisionIdSchema,
+  resolutions: z
+    .array(
+      z.discriminatedUnion("kind", [
+        z
+          .object({
+            kind: z.literal("keep-base"),
+            conflictId: conflictIdSchema,
+          })
+          .strict(),
+        z
+          .object({
+            kind: z.literal("use-left"),
+            conflictId: conflictIdSchema,
+          })
+          .strict(),
+        z
+          .object({
+            kind: z.literal("use-right"),
+            conflictId: conflictIdSchema,
+          })
+          .strict(),
+        z
+          .object({
+            kind: z.literal("guided"),
+            conflictId: conflictIdSchema,
+            operations: z.array(operationSchema),
+          })
+          .strict(),
+      ]),
+    )
+    .default([]),
 };
 const proposalSchema = z.discriminatedUnion("status", [
   z.object({ ...proposalFields, status: z.literal("draft") }).strict(),
@@ -727,6 +788,97 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
   );
   if (!historyAnalysis.ok) {
     return historyAnalysis;
+  }
+
+  const pairingProblems: InvalidIdentityPairingEvidenceProblem[] = [];
+  for (const key of Object.keys(document.revisions).sort(compareCodeUnits)) {
+    const revision = ownValue(document.revisions, key)!;
+    if (revision.evidence.kind !== "identity-pairing") continue;
+    const parentId = revision.parentIds[0];
+    const parent = parentId
+      ? ownValue(document.revisions, parentId)
+      : undefined;
+    if (!parent) {
+      pairingProblems.push({
+        kind: "invalid-identity-pairing-evidence",
+        revisionId: revision.id,
+        reason: "missing-parent",
+      });
+      continue;
+    }
+    const baseRevision = ownValue(
+      document.revisions,
+      revision.evidence.baseRevisionId,
+    );
+    if (!baseRevision) {
+      pairingProblems.push({
+        kind: "invalid-identity-pairing-evidence",
+        revisionId: revision.id,
+        reason: "missing-base-revision",
+      });
+      continue;
+    }
+    const ancestry = historyAnalysis.value.findMergeBase(
+      revision.evidence.baseRevisionId,
+      parent.id,
+    );
+    if (!ancestry.ok || ancestry.value !== revision.evidence.baseRevisionId) {
+      pairingProblems.push({
+        kind: "invalid-identity-pairing-evidence",
+        revisionId: revision.id,
+        reason: "base-not-ancestor",
+      });
+      continue;
+    }
+    const candidate = ownValue(
+      parent.snapshot.objects,
+      revision.evidence.candidateObjectId,
+    );
+    const established = ownValue(
+      baseRevision.snapshot.objects,
+      revision.evidence.establishedObjectId,
+    );
+    const identityEvidence =
+      candidate && established
+        ? identityCandidateEvidence(
+            objectKindRegistry,
+            established,
+            candidate,
+            baseRevision.snapshot,
+            parent.snapshot,
+          )
+        : undefined;
+    if (!identityEvidence?.eligible) {
+      pairingProblems.push({
+        kind: "invalid-identity-pairing-evidence",
+        revisionId: revision.id,
+        reason: "not-an-eligible-candidate",
+      });
+      continue;
+    }
+    const replayed = pairObjectIdentity(objectKindRegistry, {
+      snapshot: parent.snapshot,
+      candidateObjectId: revision.evidence.candidateObjectId,
+      establishedObjectId: revision.evidence.establishedObjectId,
+    });
+    if (!replayed.ok) {
+      pairingProblems.push({
+        kind: "invalid-identity-pairing-evidence",
+        revisionId: revision.id,
+        reason: "pairing-rejected",
+      });
+    } else if (
+      canonicalJson(replayed.value) !== canonicalJson(revision.snapshot)
+    ) {
+      pairingProblems.push({
+        kind: "invalid-identity-pairing-evidence",
+        revisionId: revision.id,
+        reason: "snapshot-mismatch",
+      });
+    }
+  }
+  if (pairingProblems.length > 0) {
+    return { ok: false, problems: pairingProblems };
   }
 
   const proposalProblems: ProjectFormatProblem[] = [];

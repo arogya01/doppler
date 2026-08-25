@@ -2,6 +2,7 @@ export {
   parseProjectDocument,
   serializeProjectDocument,
   type InvalidProjectDocumentProblem,
+  type InvalidIdentityPairingEvidenceProblem,
   type InvalidProposalFinalizationProblem,
   type InvalidFinalizedRevisionProblem,
   type InvalidRevisionSnapshotProblem,
@@ -17,3 +18,15 @@ export {
   type StoredMergeProposalV1,
   type UnsupportedVersionProblem,
 } from "./project-document";
+export {
+  createProjectWorkspace,
+  type CreateProjectWorkspaceInput,
+} from "./workspace";
+export {
+  type ProjectWorkspace,
+  type ProposalSummary,
+  type WorkspaceCommand,
+  type WorkspaceProblem,
+  type WorkspaceResult,
+  type WorkspaceView,
+} from "./commands";

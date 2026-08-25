@@ -1,0 +1,831 @@
+import {
+  identityCandidateEvidence,
+  objectKindRegistry,
+} from "../object-kinds/registry";
+import {
+  postgresSchema,
+  type ImportSqlResult,
+} from "../postgres-schema";
+import {
+  RepositoryFailure,
+  type ProjectRepository,
+} from "../persistence/project-repository";
+import {
+  analyzeHistory,
+  createSemanticEngine,
+  findMergeBase,
+  pairObjectIdentity,
+  type Branch,
+  type BranchId,
+  type MergeProposalContent,
+  type ProjectId,
+  type RevisionId,
+  type SchemaRevision,
+  type ValidatedSchemaSnapshot,
+} from "../semantic-engine";
+import {
+  parseProjectDocument,
+  serializeProjectDocument,
+  type ProjectDocumentV1,
+  type StoredMergeProposalV1,
+} from "./project-document";
+import {
+  projectView,
+  type ProjectWorkspace,
+  type WorkspaceCommand,
+  type WorkspaceProblem,
+  type WorkspaceResult,
+  type WorkspaceView,
+} from "./commands";
+
+export interface CreateProjectWorkspaceInput {
+  readonly repository: ProjectRepository;
+  readonly demoProject?: ProjectDocumentV1;
+}
+
+const engine = createSemanticEngine(objectKindRegistry);
+type WorkspaceFailure = Extract<WorkspaceResult, { readonly ok: false }>;
+
+function ownValue<Value>(
+  record: Readonly<Record<string, Value>>,
+  key: string,
+): Value | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function failure(...problems: readonly WorkspaceProblem[]): WorkspaceFailure {
+  return { ok: false, problems };
+}
+
+function persistenceFailure(
+  error: unknown,
+  fallbackOperation: "list" | "load" | "save",
+): WorkspaceFailure {
+  return error instanceof RepositoryFailure
+    ? failure({
+        kind: "persistence-problem",
+        operation: error.operation,
+        reason: error.reason,
+      })
+    : failure({
+        kind: "persistence-problem",
+        operation: fallbackOperation,
+        reason: "unexpected-repository-failure",
+      });
+}
+
+function branchById(
+  document: ProjectDocumentV1,
+  id: BranchId,
+): Branch | WorkspaceFailure {
+  return ownValue(document.branches, id) ??
+    failure({ kind: "branch-not-found", branchId: id });
+}
+
+function revisionById(
+  document: ProjectDocumentV1,
+  id: RevisionId,
+): SchemaRevision | WorkspaceFailure {
+  return ownValue(document.revisions, id) ??
+    failure({ kind: "revision-not-found", revisionId: id });
+}
+
+function isFailure(value: unknown): value is WorkspaceFailure {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "ok" in value &&
+    (value as { readonly ok: unknown }).ok === false
+  );
+}
+
+function reviewView(
+  document: ProjectDocumentV1,
+  proposal: StoredMergeProposalV1,
+  analysis: MergeProposalContent,
+): Extract<WorkspaceView, { kind: "review" }> {
+  return {
+    kind: "review",
+    projectId: document.id,
+    proposalId: proposal.id,
+    baseRevisionId: proposal.baseRevisionId,
+    leftRevisionId: proposal.leftRevisionId,
+    rightRevisionId: proposal.rightRevisionId,
+    proposal: analysis,
+    conflicts: analysis.conflicts,
+    ready:
+      analysis.conflicts.length === 0 &&
+      analysis.validation.every((entry) => entry.ok),
+  };
+}
+
+function analyzeStoredProposal(
+  document: ProjectDocumentV1,
+  proposal: StoredMergeProposalV1,
+):
+  | { readonly ok: true; readonly value: MergeProposalContent }
+  | WorkspaceFailure {
+  const base = revisionById(document, proposal.baseRevisionId);
+  const left = revisionById(document, proposal.leftRevisionId);
+  const right = revisionById(document, proposal.rightRevisionId);
+  if (isFailure(base)) return base;
+  if (isFailure(left)) return left;
+  if (isFailure(right)) return right;
+  const analyzed = engine.analyzeMerge({
+    base: base.snapshot,
+    left: left.snapshot,
+    right: right.snapshot,
+    resolutions: proposal.resolutions,
+  });
+  return analyzed.ok
+    ? analyzed
+    : failure({
+        kind: "semantic-calculation-failed",
+        problems: analyzed.problems,
+      });
+}
+
+async function validatedSave(
+  repository: ProjectRepository,
+  candidate: ProjectDocumentV1,
+  view: WorkspaceView,
+): Promise<WorkspaceResult> {
+  const parsed = parseProjectDocument(candidate);
+  if (!parsed.ok) {
+    return failure({
+      kind: "invalid-project-transition",
+      problems: parsed.problems,
+    });
+  }
+  try {
+    await repository.save(parsed.value);
+    return { ok: true, view };
+  } catch (error) {
+    return persistenceFailure(error, "save");
+  }
+}
+
+function withRevision(
+  document: ProjectDocumentV1,
+  branch: Branch,
+  revision: SchemaRevision,
+  updatedAt: string,
+): ProjectDocumentV1 {
+  return {
+    ...document,
+    updatedAt,
+    revisions: { ...document.revisions, [revision.id]: revision },
+    branches: {
+      ...document.branches,
+      [branch.id]: { ...branch, headRevisionId: revision.id },
+    },
+  };
+}
+
+function duplicateRevision(
+  document: ProjectDocumentV1,
+  id: RevisionId,
+): WorkspaceResult | undefined {
+  return ownValue(document.revisions, id)
+    ? failure({ kind: "duplicate-revision-id", revisionId: id })
+    : undefined;
+}
+
+async function importSqlProject(
+  command: Extract<WorkspaceCommand, { kind: "import-sql" }>,
+): Promise<
+  | { readonly ok: true; readonly document: ProjectDocumentV1 }
+  | WorkspaceFailure
+> {
+  if (command.projectName.trim().length === 0) {
+    return failure({ kind: "blank-name", field: "project" });
+  }
+  if (command.branchName.trim().length === 0) {
+    return failure({ kind: "blank-name", field: "branch" });
+  }
+  let cursor = 0;
+  const exhausted = Symbol("object-id-input-exhausted");
+  let imported: ImportSqlResult;
+  try {
+    imported = await postgresSchema.importSql({
+      sql: command.sql,
+      nextId: () => {
+        const id = command.objectIds[cursor++];
+        if (id === undefined) throw exhausted;
+        return id;
+      },
+    });
+  } catch (error) {
+    if (error === exhausted) {
+      return failure({
+        kind: "object-id-input-exhausted",
+        supplied: command.objectIds.length,
+      });
+    }
+    throw error;
+  }
+  if (!imported.ok) {
+    return failure({ kind: "sql-import-failed", problems: imported.problems });
+  }
+  const revision: SchemaRevision = {
+    id: command.revisionId,
+    parentIds: [],
+    snapshot: imported.value.snapshot,
+    evidence: { kind: "import" },
+    createdAt: command.createdAt,
+  };
+  const branch: Branch = {
+    id: command.branchId,
+    name: command.branchName,
+    headRevisionId: command.revisionId,
+  };
+  return {
+    ok: true,
+    document: {
+      formatVersion: 1,
+      id: command.projectId,
+      name: command.projectName,
+      createdAt: command.createdAt,
+      updatedAt: command.updatedAt,
+      revisions: { [revision.id]: revision },
+      branches: { [branch.id]: branch },
+      proposals: {},
+    },
+  };
+}
+
+export function createProjectWorkspace(
+  input: CreateProjectWorkspaceInput,
+): ProjectWorkspace {
+  const { repository, demoProject } = input;
+
+  async function loadProject(
+    projectId: ProjectId,
+  ): Promise<ProjectDocumentV1 | WorkspaceFailure> {
+    try {
+      const document = await repository.load(projectId);
+      return document ?? failure({ kind: "project-not-found", projectId });
+    } catch (error) {
+      return persistenceFailure(error, "load");
+    }
+  }
+
+  async function execute(command: WorkspaceCommand): Promise<WorkspaceResult> {
+    if (command.kind === "list-projects") {
+      try {
+        return {
+          ok: true,
+          view: { kind: "project-list", projects: await repository.list() },
+        };
+      } catch (error) {
+        return persistenceFailure(error, "list");
+      }
+    }
+
+    if (command.kind === "reset-demo") {
+      if (!demoProject) return failure({ kind: "demo-project-unavailable" });
+      return validatedSave(repository, demoProject, projectView(demoProject));
+    }
+
+    if (command.kind === "import-project-json") {
+      const parsed = parseProjectDocument(command.json);
+      if (!parsed.ok) {
+        return failure({
+          kind: "project-import-failed",
+          problems: parsed.problems,
+        });
+      }
+      return validatedSave(repository, parsed.value, projectView(parsed.value));
+    }
+
+    if (command.kind === "import-sql") {
+      try {
+        const existing = await repository.load(command.projectId);
+        if (existing) {
+          return failure({
+            kind: "duplicate-project",
+            projectId: command.projectId,
+          });
+        }
+      } catch (error) {
+        return persistenceFailure(error, "load");
+      }
+      const imported = await importSqlProject(command);
+      if (!imported.ok) return imported;
+      return validatedSave(
+        repository,
+        imported.document,
+        projectView(imported.document),
+      );
+    }
+
+    const document = await loadProject(command.projectId);
+    if (isFailure(document)) return document;
+
+    if (command.kind === "open-project") {
+      return { ok: true, view: projectView(document) };
+    }
+
+    if (command.kind === "export-project-json") {
+      return {
+        ok: true,
+        view: {
+          kind: "export",
+          projectId: document.id,
+          format: "project-json",
+          value: serializeProjectDocument(document),
+        },
+      };
+    }
+
+    if (command.kind === "create-branch") {
+      if (command.branchName.trim().length === 0) {
+        return failure({ kind: "blank-name", field: "branch" });
+      }
+      if (ownValue(document.branches, command.branchId)) {
+        return failure({
+          kind: "duplicate-branch-id",
+          branchId: command.branchId,
+        });
+      }
+      if (
+        Object.values(document.branches).some(
+          (branch) => branch.name === command.branchName,
+        )
+      ) {
+        return failure({
+          kind: "duplicate-branch-name",
+          name: command.branchName,
+        });
+      }
+      const revision = revisionById(document, command.fromRevisionId);
+      if (isFailure(revision)) return revision;
+      const branch: Branch = {
+        id: command.branchId,
+        name: command.branchName,
+        headRevisionId: revision.id,
+      };
+      const next = {
+        ...document,
+        updatedAt: command.updatedAt,
+        branches: { ...document.branches, [branch.id]: branch },
+      };
+      return validatedSave(repository, next, projectView(next));
+    }
+
+    if (command.kind === "apply-operation") {
+      const duplicate = duplicateRevision(document, command.revisionId);
+      if (duplicate) return duplicate;
+      const branch = branchById(document, command.branchId);
+      if (isFailure(branch)) return branch;
+      const parent = revisionById(document, branch.headRevisionId);
+      if (isFailure(parent)) return parent;
+      const applied = engine.applyOperation({
+        snapshot: parent.snapshot,
+        operation: command.operation,
+      });
+      if (!applied.ok) {
+        return failure({
+          kind: "semantic-calculation-failed",
+          problems: applied.problems,
+        });
+      }
+      const revision: SchemaRevision = {
+        id: command.revisionId,
+        parentIds: [parent.id],
+        snapshot: applied.value.snapshot,
+        evidence: { kind: "operation", operation: applied.value.operation },
+        createdAt: command.createdAt,
+      };
+      const next = withRevision(document, branch, revision, command.updatedAt);
+      return validatedSave(repository, next, projectView(next));
+    }
+
+    if (command.kind === "compare") {
+      const base = revisionById(document, command.baseRevisionId);
+      const target = revisionById(document, command.targetRevisionId);
+      if (isFailure(base)) return base;
+      if (isFailure(target)) return target;
+      const compared = engine.compareSnapshots({
+        base: base.snapshot,
+        target: target.snapshot,
+      });
+      return compared.ok
+        ? {
+            ok: true,
+            view: {
+              kind: "compare",
+              projectId: document.id,
+              baseRevisionId: base.id,
+              targetRevisionId: target.id,
+              diff: compared.value,
+            },
+          }
+        : failure({
+            kind: "semantic-calculation-failed",
+            problems: compared.problems,
+          });
+    }
+
+    if (command.kind === "analyze-merge") {
+      if (ownValue(document.proposals, command.proposalId)) {
+        return failure({
+          kind: "duplicate-proposal-id",
+          proposalId: command.proposalId,
+        });
+      }
+      if (command.leftBranchId === command.rightBranchId) {
+        return failure({
+          kind: "same-merge-input",
+          branchId: command.leftBranchId,
+        });
+      }
+      const leftBranch = branchById(document, command.leftBranchId);
+      const rightBranch = branchById(document, command.rightBranchId);
+      if (isFailure(leftBranch)) return leftBranch;
+      if (isFailure(rightBranch)) return rightBranch;
+      const history = analyzeHistory(document.revisions, document.branches);
+      if (!history.ok) {
+        return failure({
+          kind: "history-calculation-failed",
+          problems: history.problems,
+        });
+      }
+      const base = history.value.findMergeBase(
+        leftBranch.headRevisionId,
+        rightBranch.headRevisionId,
+      );
+      if (!base.ok) {
+        return failure({
+          kind: "history-calculation-failed",
+          problems: base.problems,
+        });
+      }
+      const proposal: StoredMergeProposalV1 = {
+        id: command.proposalId,
+        baseRevisionId: base.value,
+        leftRevisionId: leftBranch.headRevisionId,
+        rightRevisionId: rightBranch.headRevisionId,
+        resolutions: [],
+        status: "draft",
+      };
+      const analysis = analyzeStoredProposal(document, proposal);
+      if (!analysis.ok) return analysis;
+      const next = {
+        ...document,
+        updatedAt: command.updatedAt,
+        proposals: { ...document.proposals, [proposal.id]: proposal },
+      };
+      return validatedSave(
+        repository,
+        next,
+        reviewView(next, proposal, analysis.value),
+      );
+    }
+
+    if (command.kind === "pair-identity") {
+      const duplicate = duplicateRevision(document, command.revisionId);
+      if (duplicate) return duplicate;
+      const branch = branchById(document, command.branchId);
+      const baseRevision = revisionById(document, command.baseRevisionId);
+      if (isFailure(branch)) return branch;
+      if (isFailure(baseRevision)) return baseRevision;
+      const parent = revisionById(document, branch.headRevisionId);
+      if (isFailure(parent)) return parent;
+      const ancestry = findMergeBase(
+        document.revisions,
+        command.baseRevisionId,
+        parent.id,
+      );
+      if (!ancestry.ok || ancestry.value !== command.baseRevisionId) {
+        return failure({
+          kind: "invalid-identity-pairing",
+          reason: "base-not-ancestor",
+          candidateObjectId: command.candidateObjectId,
+          establishedObjectId: command.establishedObjectId,
+        });
+      }
+      const candidate = ownValue(
+        parent.snapshot.objects,
+        command.candidateObjectId,
+      );
+      const established = ownValue(
+        baseRevision.snapshot.objects,
+        command.establishedObjectId,
+      );
+      if (!candidate || !established) {
+        return failure({
+          kind: "invalid-identity-pairing",
+          reason: candidate ? "established-missing" : "candidate-missing",
+          candidateObjectId: command.candidateObjectId,
+          establishedObjectId: command.establishedObjectId,
+        });
+      }
+      if (ownValue(parent.snapshot.objects, command.establishedObjectId)) {
+        return failure({
+          kind: "invalid-identity-pairing",
+          reason: "established-already-present",
+          candidateObjectId: command.candidateObjectId,
+          establishedObjectId: command.establishedObjectId,
+        });
+      }
+      if (candidate.kind !== established.kind) {
+        return failure({
+          kind: "invalid-identity-pairing",
+          reason: "kind-mismatch",
+          candidateObjectId: command.candidateObjectId,
+          establishedObjectId: command.establishedObjectId,
+        });
+      }
+      const evidence = identityCandidateEvidence(
+        objectKindRegistry,
+        established,
+        candidate,
+        baseRevision.snapshot,
+        parent.snapshot,
+      );
+      if (!evidence?.eligible) {
+        return failure({
+          kind: "invalid-identity-pairing",
+          reason: "not-an-eligible-candidate",
+          candidateObjectId: command.candidateObjectId,
+          establishedObjectId: command.establishedObjectId,
+        });
+      }
+      const paired = pairObjectIdentity(objectKindRegistry, {
+        snapshot: parent.snapshot,
+        candidateObjectId: command.candidateObjectId,
+        establishedObjectId: command.establishedObjectId,
+      });
+      if (!paired.ok) {
+        return failure({
+          kind: "semantic-calculation-failed",
+          problems: paired.problems,
+        });
+      }
+      const revision: SchemaRevision = {
+        id: command.revisionId,
+        parentIds: [parent.id],
+        snapshot: paired.value,
+        evidence: {
+          kind: "identity-pairing",
+          candidateObjectId: command.candidateObjectId,
+          establishedObjectId: command.establishedObjectId,
+          baseRevisionId: command.baseRevisionId,
+        },
+        createdAt: command.createdAt,
+      };
+      const next = withRevision(document, branch, revision, command.updatedAt);
+      return validatedSave(repository, next, projectView(next));
+    }
+
+    if (command.kind === "resolve-conflict") {
+      const proposal = ownValue(document.proposals, command.proposalId);
+      if (!proposal) {
+        return failure({
+          kind: "proposal-not-found",
+          proposalId: command.proposalId,
+        });
+      }
+      if (proposal.status !== "draft") {
+        return failure({
+          kind: "proposal-not-draft",
+          proposalId: proposal.id,
+        });
+      }
+      const nextProposal: StoredMergeProposalV1 = {
+        ...proposal,
+        resolutions: [...proposal.resolutions, command.resolution],
+      };
+      const analysis = analyzeStoredProposal(document, nextProposal);
+      if (!analysis.ok) {
+        const semantic = analysis.problems.find(
+          (problem) => problem.kind === "semantic-calculation-failed",
+        );
+        const staleOrDuplicate =
+          semantic?.kind === "semantic-calculation-failed" &&
+          semantic.problems.length > 0 &&
+          semantic.problems.every(
+            (problem) =>
+              problem.kind === "invalid-conflict-resolution" &&
+              (problem.reason === "stale-conflict" ||
+                problem.reason === "duplicate-resolution"),
+          );
+        return staleOrDuplicate && semantic?.kind === "semantic-calculation-failed"
+          ? failure({
+              kind: "stale-or-duplicate-resolution",
+              proposalId: proposal.id,
+              problems: semantic.problems,
+            })
+          : analysis;
+      }
+      const next = {
+        ...document,
+        updatedAt: command.updatedAt,
+        proposals: {
+          ...document.proposals,
+          [proposal.id]: nextProposal,
+        },
+      };
+      return validatedSave(
+        repository,
+        next,
+        reviewView(next, nextProposal, analysis.value),
+      );
+    }
+
+    if (command.kind === "finalize-merge") {
+      const proposal = ownValue(document.proposals, command.proposalId);
+      if (!proposal) {
+        return failure({
+          kind: "proposal-not-found",
+          proposalId: command.proposalId,
+        });
+      }
+      if (proposal.status !== "draft") {
+        return failure({
+          kind: "proposal-not-draft",
+          proposalId: proposal.id,
+        });
+      }
+      const duplicate = duplicateRevision(document, command.revisionId);
+      if (duplicate) return duplicate;
+      if (ownValue(document.branches, command.resultBranchId)) {
+        return failure({
+          kind: "duplicate-branch-id",
+          branchId: command.resultBranchId,
+        });
+      }
+      if (command.resultBranchName.trim().length === 0) {
+        return failure({ kind: "blank-name", field: "branch" });
+      }
+      if (
+        Object.values(document.branches).some(
+          (branch) => branch.name === command.resultBranchName,
+        )
+      ) {
+        return failure({
+          kind: "duplicate-branch-name",
+          name: command.resultBranchName,
+        });
+      }
+      const analysis = analyzeStoredProposal(document, proposal);
+      if (!analysis.ok) return analysis;
+      if (analysis.value.conflicts.length > 0) {
+        return failure({
+          kind: "unresolved-merge-conflicts",
+          proposalId: proposal.id,
+          conflictIds: analysis.value.conflicts.map(({ id }) => id),
+        });
+      }
+      const invalidValidation = analysis.value.validation.flatMap((entry) =>
+        entry.ok ? [] : entry.problems,
+      );
+      if (invalidValidation.length > 0) {
+        return failure({
+          kind: "invalid-merge-result",
+          proposalId: proposal.id,
+          problems: invalidValidation,
+        });
+      }
+      const validated = analysis.value.proposedSnapshot as ValidatedSchemaSnapshot;
+      const rendered = postgresSchema.renderSnapshot(validated);
+      if (!rendered.ok) {
+        return failure({
+          kind: "schema-rendering-failed",
+          problems: rendered.problems,
+        });
+      }
+      const left = revisionById(document, proposal.leftRevisionId);
+      const right = revisionById(document, proposal.rightRevisionId);
+      if (isFailure(left)) return left;
+      if (isFailure(right)) return right;
+      for (const parent of [left, right]) {
+        const diff = engine.compareSnapshots({
+          base: parent.snapshot,
+          target: validated,
+        });
+        if (!diff.ok) {
+          return failure({
+            kind: "semantic-calculation-failed",
+            problems: diff.problems,
+          });
+        }
+        const migration = postgresSchema.renderMigration(diff.value);
+        if (!migration.ok) {
+          return failure({
+            kind: "migration-rendering-failed",
+            problems: migration.problems,
+          });
+        }
+      }
+      const revision: SchemaRevision = {
+        id: command.revisionId,
+        parentIds: [proposal.leftRevisionId, proposal.rightRevisionId],
+        snapshot: validated,
+        evidence: {
+          kind: "merge",
+          proposalId: proposal.id,
+          baseRevisionId: proposal.baseRevisionId,
+          leftRevisionId: proposal.leftRevisionId,
+          rightRevisionId: proposal.rightRevisionId,
+        },
+        createdAt: command.createdAt,
+      };
+      const resultBranch: Branch = {
+        id: command.resultBranchId,
+        name: command.resultBranchName,
+        headRevisionId: revision.id,
+      };
+      const finalizedProposal: StoredMergeProposalV1 = {
+        ...proposal,
+        status: "finalized",
+        finalizedRevisionId: revision.id,
+      };
+      const next: ProjectDocumentV1 = {
+        ...document,
+        updatedAt: command.updatedAt,
+        revisions: { ...document.revisions, [revision.id]: revision },
+        branches: { ...document.branches, [resultBranch.id]: resultBranch },
+        proposals: {
+          ...document.proposals,
+          [proposal.id]: finalizedProposal,
+        },
+      };
+      return validatedSave(repository, next, {
+        kind: "export",
+        projectId: next.id,
+        format: "schema-sql",
+        value: rendered.value,
+        revisionId: revision.id,
+        branchName: resultBranch.name,
+      });
+    }
+
+    if (command.kind === "prepare-schema-export") {
+      const revision = revisionById(document, command.revisionId);
+      if (isFailure(revision)) return revision;
+      const rendered = postgresSchema.renderSnapshot(revision.snapshot);
+      if (!rendered.ok) {
+        return failure({
+          kind: "schema-rendering-failed",
+          problems: rendered.problems,
+        });
+      }
+      const branch = Object.values(document.branches).find(
+        (candidate) => candidate.headRevisionId === revision.id,
+      );
+      return {
+        ok: true,
+        view: {
+          kind: "export",
+          projectId: document.id,
+          format: "schema-sql",
+          value: rendered.value,
+          revisionId: revision.id,
+          ...(branch ? { branchName: branch.name } : {}),
+        },
+      };
+    }
+
+    if (command.kind === "prepare-migration-export") {
+      const from = revisionById(document, command.fromRevisionId);
+      const to = revisionById(document, command.toRevisionId);
+      if (isFailure(from)) return from;
+      if (isFailure(to)) return to;
+      const compared = engine.compareSnapshots({
+        base: from.snapshot,
+        target: to.snapshot,
+      });
+      if (!compared.ok) {
+        return failure({
+          kind: "semantic-calculation-failed",
+          problems: compared.problems,
+        });
+      }
+      const rendered = postgresSchema.renderMigration(compared.value);
+      return rendered.ok
+        ? {
+            ok: true,
+            view: {
+              kind: "export",
+              projectId: document.id,
+              format: "migration-sql",
+              value: rendered.value,
+              fromRevisionId: from.id,
+              revisionId: to.id,
+            },
+          }
+        : failure({
+            kind: "migration-rendering-failed",
+            problems: rendered.problems,
+          });
+    }
+
+    return command satisfies never;
+  }
+
+  return { execute };
+}

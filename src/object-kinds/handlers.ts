@@ -89,6 +89,11 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
     ownershipIndex?: DirectOwnershipIndex,
   ): readonly ObjectId[];
   referencedIds(object: ObjectType): readonly ObjectId[];
+  remapIdentity(
+    object: ObjectType,
+    fromObjectId: ObjectId,
+    toObjectId: ObjectId,
+  ): ObjectType;
   identityCandidateEvidence(
     base: ObjectType,
     candidate: ObjectType,
@@ -648,6 +653,22 @@ function arityStructuralSignature(
   });
 }
 
+function remapId(
+  value: ObjectId,
+  fromObjectId: ObjectId,
+  toObjectId: ObjectId,
+): ObjectId {
+  return value === fromObjectId ? toObjectId : value;
+}
+
+function remapIds(
+  values: readonly ObjectId[],
+  fromObjectId: ObjectId,
+  toObjectId: ObjectId,
+): readonly ObjectId[] {
+  return values.map((value) => remapId(value, fromObjectId, toObjectId));
+}
+
 export const tableHandler: ObjectKindHandler<TableObject> = {
   kind: "table",
   postgres: tablePostgres,
@@ -659,6 +680,11 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
     (ownershipIndex ?? buildDirectOwnershipIndex(_snapshot)).get(object.id) ??
     [],
   referencedIds: () => [],
+  remapIdentity: (object, fromObjectId, toObjectId) => ({
+    ...object,
+    id: remapId(object.id, fromObjectId, toObjectId),
+    columnIds: remapIds(object.columnIds, fromObjectId, toObjectId),
+  }),
   identityCandidateEvidence: (
     base,
     candidate,
@@ -711,6 +737,11 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
     }),
   ownedIds: () => [],
   referencedIds: () => [],
+  remapIdentity: (object, fromObjectId, toObjectId) => ({
+    ...object,
+    id: remapId(object.id, fromObjectId, toObjectId),
+    parentId: remapId(object.parentId, fromObjectId, toObjectId),
+  }),
   identityCandidateEvidence: (base, candidate) =>
     candidateEvidence(
       base,
@@ -795,6 +826,12 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
     ),
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
+  remapIdentity: (object, fromObjectId, toObjectId) => ({
+    ...object,
+    id: remapId(object.id, fromObjectId, toObjectId),
+    parentId: remapId(object.parentId, fromObjectId, toObjectId),
+    columnIds: remapIds(object.columnIds, fromObjectId, toObjectId),
+  }),
   identityCandidateEvidence: (base, candidate) =>
     candidateEvidence(
       base,
@@ -852,6 +889,12 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
       ),
     ownedIds: () => [],
     referencedIds: (object) => object.columnIds,
+    remapIdentity: (object, fromObjectId, toObjectId) => ({
+      ...object,
+      id: remapId(object.id, fromObjectId, toObjectId),
+      parentId: remapId(object.parentId, fromObjectId, toObjectId),
+      columnIds: remapIds(object.columnIds, fromObjectId, toObjectId),
+    }),
     identityCandidateEvidence: (base, candidate) =>
       candidateEvidence(
         base,
@@ -913,6 +956,22 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
     object.referencedTableId,
     ...object.referencedColumnIds,
   ],
+  remapIdentity: (object, fromObjectId, toObjectId) => ({
+    ...object,
+    id: remapId(object.id, fromObjectId, toObjectId),
+    parentId: remapId(object.parentId, fromObjectId, toObjectId),
+    columnIds: remapIds(object.columnIds, fromObjectId, toObjectId),
+    referencedTableId: remapId(
+      object.referencedTableId,
+      fromObjectId,
+      toObjectId,
+    ),
+    referencedColumnIds: remapIds(
+      object.referencedColumnIds,
+      fromObjectId,
+      toObjectId,
+    ),
+  }),
   identityCandidateEvidence: (base, candidate) =>
     candidateEvidence(
       base,
@@ -1034,6 +1093,12 @@ export const indexHandler: ObjectKindHandler<IndexObject> = {
     }),
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
+  remapIdentity: (object, fromObjectId, toObjectId) => ({
+    ...object,
+    id: remapId(object.id, fromObjectId, toObjectId),
+    parentId: remapId(object.parentId, fromObjectId, toObjectId),
+    columnIds: remapIds(object.columnIds, fromObjectId, toObjectId),
+  }),
   identityCandidateEvidence: (base, candidate) =>
     candidateEvidence(
       base,

@@ -90,6 +90,10 @@ export {
   type DependencyGraph,
 } from "./dependency-graph";
 export {
+  pairObjectIdentity,
+  type PairObjectIdentityInput,
+} from "./identity-pairing";
+export {
   buildSemanticInvariantProof,
   validateSemanticInvariants,
   type SemanticInvariantProof,
@@ -110,6 +114,7 @@ export {
   type HistoryProblem,
   type HistoryResult,
   type ImportRevisionEvidence,
+  type IdentityPairingRevisionEvidence,
   type MergeRevisionEvidence,
   type MissingBranchHeadProblem,
   type MissingMergeEvidenceRevisionProblem,

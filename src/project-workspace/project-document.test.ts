@@ -142,6 +142,120 @@ test("parses and byte-stably round trips a valid Project Document V1", () => {
   expect(serializeProjectDocument(parsed.value)).toBe(bytes);
 });
 
+test("normalizes omitted proposal resolutions and preserves accepted choices", () => {
+  const omitted = parseProjectDocument(validProjectInput());
+  expect(omitted).toMatchObject({
+    ok: true,
+    value: { proposals: { proposal_one: { resolutions: [] } } },
+  });
+
+  const input = validProjectInput() as any;
+  input.proposals.proposal_one.resolutions = [
+    { kind: "keep-base", conflictId: "conflict_one" },
+  ];
+  expect(parseProjectDocument(input)).toMatchObject({
+    ok: true,
+    value: {
+      proposals: {
+        proposal_one: {
+          resolutions: [{ kind: "keep-base", conflictId: "conflict_one" }],
+        },
+      },
+    },
+  });
+});
+
+test("accepts explicit identity-pairing revision evidence", () => {
+  const input = validProjectInput() as any;
+  input.revisions.root.snapshot.objects.established = {
+    id: "established",
+    kind: "table",
+    namespace: "public",
+    name: "customers",
+    columnIds: [],
+  };
+  input.revisions.lost = {
+    id: "lost",
+    parentIds: ["root"],
+    snapshot: {
+      formatVersion: 1,
+      objects: {
+        candidate: {
+          id: "candidate",
+          kind: "table",
+          namespace: "public",
+          name: "customers",
+          columnIds: [],
+        },
+      },
+    },
+    evidence: {
+      kind: "operation",
+      operation: { kind: "remove-object", objectId: "established" },
+    },
+    createdAt: "2026-08-25T00:00:00.500Z",
+  };
+  input.revisions.paired = {
+    id: "paired",
+    parentIds: ["lost"],
+    snapshot: {
+      formatVersion: 1,
+      objects: {
+        established: {
+          id: "established",
+          kind: "table",
+          namespace: "public",
+          name: "customers",
+          columnIds: [],
+        },
+      },
+    },
+    evidence: {
+      kind: "identity-pairing",
+      candidateObjectId: "candidate",
+      establishedObjectId: "established",
+      baseRevisionId: "root",
+    },
+    createdAt: "2026-08-25T00:00:01.000Z",
+  };
+  input.branches.main.headRevisionId = "paired";
+
+  expect(parseProjectDocument(input)).toMatchObject({ ok: true });
+});
+
+test("rejects identity-pairing evidence that does not exactly replay", () => {
+  const input = validProjectInput() as any;
+  input.revisions.paired = {
+    id: "paired",
+    parentIds: ["root"],
+    snapshot: {
+      formatVersion: 1,
+      objects: {
+        unrelated: {
+          id: "unrelated",
+          kind: "table",
+          namespace: "public",
+          name: "unrelated",
+          columnIds: [],
+        },
+      },
+    },
+    evidence: {
+      kind: "identity-pairing",
+      candidateObjectId: "candidate",
+      establishedObjectId: "established",
+      baseRevisionId: "root",
+    },
+    createdAt: "2026-08-25T00:00:01.000Z",
+  };
+  input.branches.main.headRevisionId = "paired";
+
+  expect(parseProjectDocument(input)).toMatchObject({
+    ok: false,
+    problems: [{ kind: "invalid-identity-pairing-evidence", revisionId: "paired" }],
+  });
+});
+
 test("reports a newer Project Document version specifically", () => {
   const input = validProjectInput() as ReturnType<typeof validProjectInput> & {
     formatVersion: number;
