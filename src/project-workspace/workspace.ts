@@ -1016,7 +1016,8 @@ export function createProjectWorkspace(
         format: "schema-sql",
         value: rendered.value,
         revisionId: revision.id,
-        branchName: saved.branches[resultBranch.id]!.name,
+        resultBranchId: resultBranch.id,
+        resultBranchName: saved.branches[resultBranch.id]!.name,
       }));
     }
 
@@ -1049,7 +1050,8 @@ export function createProjectWorkspace(
           format: "schema-sql",
           value: rendered.value,
           revisionId: revision.id,
-          branchName: branch.name,
+          resultBranchId: branch.id,
+          resultBranchName: branch.name,
         },
       };
     }
@@ -1078,6 +1080,11 @@ export function createProjectWorkspace(
           allowedRevisionIds,
         });
       }
+      const sourceBranchId = from.id === proposal.leftRevisionId
+        ? proposal.leftBranchId
+        : proposal.rightBranchId;
+      const sourceBranch = document.branches[sourceBranchId]!;
+      const targetBranch = document.branches[proposal.resultBranchId]!;
       const compared = semanticEngine.compareSnapshots({
         base: from.snapshot,
         target: to.snapshot,
@@ -1098,7 +1105,11 @@ export function createProjectWorkspace(
               format: "migration-sql",
               value: rendered.value,
               fromRevisionId: from.id,
-              revisionId: to.id,
+              toRevisionId: to.id,
+              sourceBranchId: sourceBranch.id,
+              sourceBranchName: sourceBranch.name,
+              targetBranchId: targetBranch.id,
+              targetBranchName: targetBranch.name,
             },
           }
         : failure({

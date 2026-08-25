@@ -159,15 +159,53 @@ export type WorkspaceView =
       readonly conflicts: MergeProposalContent["conflicts"];
       readonly ready: boolean;
     }
-  | {
-      readonly kind: "export";
-      readonly projectId: ProjectId;
-      readonly format: "project-json" | "schema-sql" | "migration-sql";
-      readonly value: string;
-      readonly revisionId?: RevisionId;
-      readonly fromRevisionId?: RevisionId;
-      readonly branchName?: string;
-    };
+  | WorkspaceExportView;
+
+interface WorkspaceExportViewFields {
+  readonly kind: "export";
+  readonly projectId: ProjectId;
+  readonly value: string;
+}
+
+export type WorkspaceExportView = WorkspaceExportViewFields &
+  (
+    | {
+        readonly format: "project-json";
+        readonly revisionId?: never;
+        readonly resultBranchId?: never;
+        readonly resultBranchName?: never;
+        readonly fromRevisionId?: never;
+        readonly toRevisionId?: never;
+        readonly sourceBranchId?: never;
+        readonly sourceBranchName?: never;
+        readonly targetBranchId?: never;
+        readonly targetBranchName?: never;
+      }
+    | {
+        readonly format: "schema-sql";
+        readonly revisionId: RevisionId;
+        readonly resultBranchId: BranchId;
+        readonly resultBranchName: string;
+        readonly fromRevisionId?: never;
+        readonly toRevisionId?: never;
+        readonly sourceBranchId?: never;
+        readonly sourceBranchName?: never;
+        readonly targetBranchId?: never;
+        readonly targetBranchName?: never;
+      }
+    | {
+        readonly format: "migration-sql";
+        readonly fromRevisionId: RevisionId;
+        readonly toRevisionId: RevisionId;
+        readonly sourceBranchId: BranchId;
+        readonly sourceBranchName: string;
+        readonly targetBranchId: BranchId;
+        readonly targetBranchName: string;
+        readonly revisionId?: never;
+        readonly resultBranchId?: never;
+        readonly resultBranchName?: never;
+      }
+  );
 
 export interface ProjectBranchView extends Branch {
   readonly headSnapshot: ValidatedSchemaSnapshot;

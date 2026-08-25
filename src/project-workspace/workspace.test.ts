@@ -88,7 +88,9 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
     view: {
       kind: "export",
       format: "schema-sql",
-      branchName: "commerce-merged",
+      revisionId: revisionId("revision_merged"),
+      resultBranchId: branchId("branch_merged"),
+      resultBranchName: "commerce-merged",
     },
   });
   const stored = await repository.load(commerceProjectIds.project);
@@ -181,6 +183,24 @@ test("pins proposal revisions even when an input branch later moves and saves ea
         resultBranchId: branchId("branch_pinned_result"),
         resultBranchName: "pinned-result",
       }],
+    },
+  });
+  expect(await workspace.execute({
+    kind: "prepare-migration-export",
+    projectId: commerceProjectIds.project,
+    fromRevisionId: commerceProjectIds.leftRevision,
+    toRevisionId: revisionId("revision_pinned_result"),
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "export",
+      format: "migration-sql",
+      fromRevisionId: commerceProjectIds.leftRevision,
+      toRevisionId: revisionId("revision_pinned_result"),
+      sourceBranchId: commerceProjectIds.leftBranch,
+      sourceBranchName: "customer-experience",
+      targetBranchId: branchId("branch_pinned_result"),
+      targetBranchName: "pinned-result",
     },
   });
 });
@@ -487,6 +507,12 @@ test("exports canonical project JSON and imports it with identical history and i
   });
   expect(exported).toMatchObject({ ok: true, view: { kind: "export", format: "project-json" } });
   if (!exported.ok || exported.view.kind !== "export") throw new Error("Expected export");
+  expect(Object.keys(exported.view).sort()).toEqual([
+    "format",
+    "kind",
+    "projectId",
+    "value",
+  ]);
 
   const secondRepository = new InMemoryProjectRepository();
   const second = createProjectWorkspace({ repository: secondRepository });
@@ -709,7 +735,19 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
     projectId: project,
     fromRevisionId: leftRevision,
     toRevisionId: mergedRevision,
-  })).toMatchObject({ ok: true, view: { kind: "export", format: "migration-sql" } });
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "export",
+      format: "migration-sql",
+      fromRevisionId: leftRevision,
+      toRevisionId: mergedRevision,
+      sourceBranchId: leftBranch,
+      sourceBranchName: "descriptive-names",
+      targetBranchId: branchId("journey_merged"),
+      targetBranchName: "merged",
+    },
+  });
   expect(repository.saveCount).toBe(7);
 });
 
@@ -1073,7 +1111,27 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
     view: {
       kind: "export",
       format: "schema-sql",
-      branchName: "export-provenance",
+      revisionId: resultRevisionId,
+      resultBranchId: branchId("branch_export_provenance"),
+      resultBranchName: "export-provenance",
+    },
+  });
+  expect(await workspace.execute({
+    kind: "prepare-migration-export",
+    projectId: commerceProjectIds.project,
+    fromRevisionId: commerceProjectIds.rightRevision,
+    toRevisionId: resultRevisionId,
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "export",
+      format: "migration-sql",
+      fromRevisionId: commerceProjectIds.rightRevision,
+      toRevisionId: resultRevisionId,
+      sourceBranchId: commerceProjectIds.rightBranch,
+      sourceBranchName: "query-performance",
+      targetBranchId: branchId("branch_export_provenance"),
+      targetBranchName: "export-provenance",
     },
   });
   expect(await workspace.execute({

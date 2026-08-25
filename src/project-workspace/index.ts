@@ -29,6 +29,7 @@ export {
   type ProjectBranchView,
   type ProposalSummary,
   type WorkspaceCommand,
+  type WorkspaceExportView,
   type WorkspaceProblem,
   type WorkspaceResult,
   type WorkspaceView,
