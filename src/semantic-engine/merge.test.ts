@@ -102,6 +102,148 @@ const indexedEmail: SchemaSnapshot = {
 };
 
 describe("proof-based three-way merge", () => {
+  test("does not attach an unrelated common deletion to a same-address creation conflict", () => {
+    const legacyTable = objectId("table_legacy");
+    const legacyColumn = objectId("column_legacy_id");
+    const leftTable = objectId("table_accounts_left");
+    const leftColumn = objectId("column_accounts_left_id");
+    const rightTable = objectId("table_accounts_right");
+    const rightColumn = objectId("column_accounts_right_id");
+    const legacyBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [legacyTable]: { id: legacyTable, kind: "table", namespace: "public", name: "legacy", columnIds: [legacyColumn] },
+        [legacyColumn]: { id: legacyColumn, kind: "column", namespace: "public", name: "id", parentId: legacyTable, dataType: "uuid", nullable: false, position: 0 },
+      },
+    };
+    const replacement = (tableId: ObjectId, columnId: ObjectId): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        [tableId]: { id: tableId, kind: "table", namespace: "public", name: "accounts", columnIds: [columnId] },
+        [columnId]: { id: columnId, kind: "column", namespace: "public", name: "id", parentId: tableId, dataType: "uuid", nullable: false, position: 0 },
+      },
+    });
+    const left = replacement(leftTable, leftColumn);
+    const right = replacement(rightTable, rightColumn);
+    const engine = createSemanticEngine(objectKindRegistry);
+    const result = engine.analyzeMerge({
+      base: legacyBase,
+      left,
+      right,
+      resolutions: [],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.proofs.map(({ rule }) => rule.code).sort()).toEqual([
+      "identical-two-sided-change",
+      "independent-creations-same-address",
+    ]);
+    expect(result.value.conflicts).toHaveLength(1);
+    expect(result.value.conflicts[0]?.rule.code).toBe(
+      "independent-creations-same-address",
+    );
+
+    const keepBase = engine.analyzeMerge({
+      base: legacyBase,
+      left,
+      right,
+      resolutions: [{
+        kind: "keep-base",
+        conflictId: result.value.conflicts[0]!.id,
+      }],
+    });
+    expect(keepBase).toMatchObject({ ok: true, value: { conflicts: [] } });
+    if (!keepBase.ok) return;
+    expect(keepBase.value.proposedSnapshot).toEqual({
+      formatVersion: 1,
+      objects: {},
+    });
+  });
+
+  test("resolves an ambiguous owner replacement with its complete selected subtree", () => {
+    const oldTable = objectId("table_legacy_accounts");
+    const oldColumn = objectId("column_legacy_accounts_id");
+    const oldPk = objectId("pk_legacy_accounts");
+    const leftTable = objectId("table_accounts_successor_left");
+    const leftColumn = objectId("column_accounts_successor_left");
+    const leftPk = objectId("pk_accounts_successor_left");
+    const rightTable = objectId("table_accounts_successor_right");
+    const rightColumn = objectId("column_accounts_successor_right");
+    const rightPk = objectId("pk_accounts_successor_right");
+    const ownerBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [oldTable]: { id: oldTable, kind: "table", namespace: "public", name: "legacy_accounts", columnIds: [oldColumn] },
+        [oldColumn]: { id: oldColumn, kind: "column", namespace: "public", name: "legacy_id", parentId: oldTable, dataType: "uuid", nullable: false, position: 0 },
+        [oldPk]: { id: oldPk, kind: "primary-key", namespace: "public", name: "legacy_accounts_pkey", parentId: oldTable, columnIds: [oldColumn] },
+      },
+    };
+    const successor = (
+      tableId: ObjectId,
+      columnId: ObjectId,
+      pkId: ObjectId,
+      columnName: string,
+      pkName: string,
+    ): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        [tableId]: { id: tableId, kind: "table", namespace: "public", name: "accounts", columnIds: [columnId] },
+        [columnId]: { id: columnId, kind: "column", namespace: "public", name: columnName, parentId: tableId, dataType: "uuid", nullable: false, position: 0 },
+        [pkId]: { id: pkId, kind: "primary-key", namespace: "public", name: pkName, parentId: tableId, columnIds: [columnId] },
+      },
+    });
+    const left = successor(
+      leftTable,
+      leftColumn,
+      leftPk,
+      "account_id",
+      "accounts_primary_left",
+    );
+    const right = successor(
+      rightTable,
+      rightColumn,
+      rightPk,
+      "id",
+      "accounts_primary_right",
+    );
+    const engine = createSemanticEngine(objectKindRegistry);
+    const unresolved = engine.analyzeMerge({
+      base: ownerBase,
+      left,
+      right,
+      resolutions: [],
+    });
+
+    expect(unresolved.ok).toBe(true);
+    if (!unresolved.ok) return;
+    expect(unresolved.value.conflicts).toHaveLength(1);
+    expect(unresolved.value.proofs).toHaveLength(1);
+    expect(unresolved.value.conflicts[0]).toMatchObject({
+      rule: { code: "ambiguous-identity-after-lineage-loss" },
+      objectIds: [oldTable, leftTable, rightTable].sort(),
+    });
+
+    const resolve = (kind: "use-left" | "use-right") =>
+      engine.analyzeMerge({
+        base: ownerBase,
+        left,
+        right,
+        resolutions: [{
+          kind,
+          conflictId: unresolved.value.conflicts[0]!.id,
+        }],
+      });
+    expect(resolve("use-left")).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: left },
+    });
+    expect(resolve("use-right")).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: right },
+    });
+  });
+
   test("keeps lineage-loss successors as distinct identities behind an explicit conflict", () => {
     const leftSuccessorId = objectId("column_contact_left");
     const rightSuccessorId = objectId("column_contact_right");
@@ -116,7 +258,7 @@ describe("proof-based three-way merge", () => {
           id,
           kind: "column",
           namespace: "public",
-          name: "contact",
+          name: "contact_email",
           parentId: tableCustomers,
           dataType: "text",
           nullable: false,
@@ -161,6 +303,26 @@ describe("proof-based three-way merge", () => {
     expect(
       [...new Set(proof.rightIntent.flatMap(({ objectIds }) => objectIds))].sort(),
     ).toEqual([columnEmail, rightSuccessorId, tableCustomers].sort());
+    expect(
+      proof.baseFacts
+        .filter(({ code }) => code === "identity-candidate-evidence")
+        .map(({ objectIds, details }) => ({
+          objectIds,
+          eligible: details.eligible,
+          sharedNameTokens: details.sharedNameTokens,
+        })),
+    ).toEqual([
+      {
+        objectIds: [columnEmail, leftSuccessorId],
+        eligible: true,
+        sharedNameTokens: ["email"],
+      },
+      {
+        objectIds: [columnEmail, rightSuccessorId],
+        eligible: true,
+        sharedNameTokens: ["email"],
+      },
+    ]);
     expect(result.value.leftDiff.changes).not.toContainEqual(
       expect.objectContaining({ kind: "renamed" }),
     );

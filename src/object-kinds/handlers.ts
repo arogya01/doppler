@@ -59,6 +59,23 @@ export interface HandlerMergeResult<ObjectType extends DatabaseObject> {
   readonly conflictingProperties: readonly string[];
 }
 
+export interface IdentityCandidateEvidence {
+  readonly eligible: boolean;
+  readonly codes: readonly (
+    | "same-object-kind"
+    | "same-owner"
+    | "compatible-structural-signature"
+    | "shared-name-token"
+  )[];
+  readonly baseObjectId: ObjectId;
+  readonly candidateObjectId: ObjectId;
+  readonly baseNameTokens: readonly string[];
+  readonly candidateNameTokens: readonly string[];
+  readonly sharedNameTokens: readonly string[];
+  readonly baseStructuralSignature: string;
+  readonly candidateStructuralSignature: string;
+}
+
 export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
   readonly kind: ObjectType["kind"];
   readonly postgres: PostgresObjectRendering<ObjectType>;
@@ -72,6 +89,12 @@ export interface ObjectKindHandler<ObjectType extends DatabaseObject> {
     ownershipIndex?: DirectOwnershipIndex,
   ): readonly ObjectId[];
   referencedIds(object: ObjectType): readonly ObjectId[];
+  identityCandidateEvidence(
+    base: ObjectType,
+    candidate: ObjectType,
+    baseSnapshot: SchemaSnapshot,
+    candidateSnapshot: SchemaSnapshot,
+  ): IdentityCandidateEvidence;
   /**
    * Compares every persisted field owned by this kind except the identity
    * headers: id and kind are invariants, while name is emitted as a rename by
@@ -501,6 +524,130 @@ function commonExistingOperation<ObjectType extends DatabaseObject>(
   return renamedObject ? applied(renamedObject) : undefined;
 }
 
+const ignoredIdentityNameTokens = new Set([
+  "id",
+  "key",
+  "idx",
+  "pk",
+  "fk",
+  "table",
+  "column",
+]);
+
+function identityNameTokens(name: string): readonly string[] {
+  return [...new Set(
+    name
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(
+        (token) =>
+          token.length >= 2 && !ignoredIdentityNameTokens.has(token),
+      ),
+  )].sort();
+}
+
+function candidateEvidence<ObjectType extends DatabaseObject>(
+  base: ObjectType,
+  candidate: ObjectType,
+  baseStructuralSignature: string,
+  candidateStructuralSignature: string,
+): IdentityCandidateEvidence {
+  const baseNameTokens = identityNameTokens(base.name);
+  const candidateNameTokens = identityNameTokens(candidate.name);
+  const candidateTokenSet = new Set(candidateNameTokens);
+  const sharedNameTokens = baseNameTokens.filter((token) =>
+    candidateTokenSet.has(token),
+  );
+  const sameOwner =
+    ("parentId" in base ? base.parentId : undefined) ===
+    ("parentId" in candidate ? candidate.parentId : undefined);
+  const compatibleStructure =
+    baseStructuralSignature === candidateStructuralSignature;
+  const codes: IdentityCandidateEvidence["codes"][number][] = [
+    "same-object-kind",
+  ];
+  if (sameOwner) codes.push("same-owner");
+  if (compatibleStructure) codes.push("compatible-structural-signature");
+  if (sharedNameTokens.length > 0) codes.push("shared-name-token");
+  return {
+    eligible:
+      sameOwner && compatibleStructure && sharedNameTokens.length > 0,
+    codes,
+    baseObjectId: base.id,
+    candidateObjectId: candidate.id,
+    baseNameTokens,
+    candidateNameTokens,
+    sharedNameTokens,
+    baseStructuralSignature,
+    candidateStructuralSignature,
+  };
+}
+
+function ownedObjects(
+  snapshot: SchemaSnapshot,
+  ownerId: ObjectId,
+): readonly Exclude<DatabaseObject, TableObject>[] {
+  return Object.values(snapshot.objects)
+    .filter(
+      (object): object is Exclude<DatabaseObject, TableObject> =>
+        "parentId" in object && object.parentId === ownerId,
+    )
+    .sort((left, right) =>
+      left.kind < right.kind
+        ? -1
+        : left.kind > right.kind
+          ? 1
+          : left.name < right.name
+            ? -1
+            : left.name > right.name
+              ? 1
+              : 0,
+    );
+}
+
+function tableStructuralSignature(
+  table: TableObject,
+  snapshot: SchemaSnapshot,
+): string {
+  const columns = table.columnIds.map((columnId) => {
+    const column = ownObject(snapshot, columnId);
+    return column?.kind === "column"
+      ? [column.dataType, column.nullable, column.position]
+      : ["missing-column"];
+  });
+  const ownedKinds = ownedObjects(snapshot, table.id)
+    .filter(({ kind }) => kind !== "column")
+    .map((object) => [
+      object.kind,
+      "columnIds" in object ? object.columnIds.length : 0,
+      "referencedColumnIds" in object ? object.referencedColumnIds.length : 0,
+      "unique" in object ? object.unique : null,
+    ])
+    .sort((left, right) => {
+      const leftKey = JSON.stringify(left);
+      const rightKey = JSON.stringify(right);
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    });
+  return JSON.stringify({ columns, ownedKinds });
+}
+
+function arityStructuralSignature(
+  object:
+    | PrimaryKeyObject
+    | UniqueConstraintObject
+    | ForeignKeyObject
+    | IndexObject,
+): string {
+  return JSON.stringify({
+    columnCount: object.columnIds.length,
+    ...(object.kind === "foreign-key"
+      ? { referencedColumnCount: object.referencedColumnIds.length }
+      : {}),
+    ...(object.kind === "index" ? { unique: object.unique } : {}),
+  });
+}
+
 export const tableHandler: ObjectKindHandler<TableObject> = {
   kind: "table",
   postgres: tablePostgres,
@@ -512,6 +659,18 @@ export const tableHandler: ObjectKindHandler<TableObject> = {
     (ownershipIndex ?? buildDirectOwnershipIndex(_snapshot)).get(object.id) ??
     [],
   referencedIds: () => [],
+  identityCandidateEvidence: (
+    base,
+    candidate,
+    baseSnapshot,
+    candidateSnapshot,
+  ) =>
+    candidateEvidence(
+      base,
+      candidate,
+      tableStructuralSignature(base, baseSnapshot),
+      tableStructuralSignature(candidate, candidateSnapshot),
+    ),
   compareProperties: (base, target) => [
     ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
     ...arrayPropertyDelta("columnIds", base.columnIds, target.columnIds),
@@ -552,6 +711,17 @@ export const columnHandler: ObjectKindHandler<ColumnObject> = {
     }),
   ownedIds: () => [],
   referencedIds: () => [],
+  identityCandidateEvidence: (base, candidate) =>
+    candidateEvidence(
+      base,
+      candidate,
+      JSON.stringify([base.dataType, base.nullable, base.position]),
+      JSON.stringify([
+        candidate.dataType,
+        candidate.nullable,
+        candidate.position,
+      ]),
+    ),
   compareProperties: (base, target) => [
     ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
     ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
@@ -625,6 +795,13 @@ export const primaryKeyHandler: ObjectKindHandler<PrimaryKeyObject> = {
     ),
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
+  identityCandidateEvidence: (base, candidate) =>
+    candidateEvidence(
+      base,
+      candidate,
+      arityStructuralSignature(base),
+      arityStructuralSignature(candidate),
+    ),
   compareProperties: (base, target) => [
     ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
     ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
@@ -675,6 +852,13 @@ export const uniqueConstraintHandler: ObjectKindHandler<UniqueConstraintObject> 
       ),
     ownedIds: () => [],
     referencedIds: (object) => object.columnIds,
+    identityCandidateEvidence: (base, candidate) =>
+      candidateEvidence(
+        base,
+        candidate,
+        arityStructuralSignature(base),
+        arityStructuralSignature(candidate),
+      ),
     compareProperties: (base, target) => [
       ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
       ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
@@ -729,6 +913,13 @@ export const foreignKeyHandler: ObjectKindHandler<ForeignKeyObject> = {
     object.referencedTableId,
     ...object.referencedColumnIds,
   ],
+  identityCandidateEvidence: (base, candidate) =>
+    candidateEvidence(
+      base,
+      candidate,
+      arityStructuralSignature(base),
+      arityStructuralSignature(candidate),
+    ),
   compareProperties: (base, target) => [
     ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
     ...scalarPropertyDelta("parentId", base.parentId, target.parentId),
@@ -843,6 +1034,13 @@ export const indexHandler: ObjectKindHandler<IndexObject> = {
     }),
   ownedIds: () => [],
   referencedIds: (object) => object.columnIds,
+  identityCandidateEvidence: (base, candidate) =>
+    candidateEvidence(
+      base,
+      candidate,
+      arityStructuralSignature(base),
+      arityStructuralSignature(candidate),
+    ),
   compareProperties: (base, target) => [
     ...scalarPropertyDelta("namespace", base.namespace, target.namespace),
     ...scalarPropertyDelta("parentId", base.parentId, target.parentId),

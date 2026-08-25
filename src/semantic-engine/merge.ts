@@ -1,7 +1,9 @@
 import {
   handlerFor,
+  identityCandidateEvidence,
   type ObjectKindRegistry,
 } from "../object-kinds/registry";
+import type { IdentityCandidateEvidence } from "../object-kinds/handlers";
 import {
   compareSchemaSnapshots,
   type SemanticChange,
@@ -449,6 +451,7 @@ interface MergeDecision {
   readonly wholeSnapshot?: boolean;
   readonly automaticMembers?: readonly MergeDecision[];
   readonly contestedFactLocators?: readonly ContestedFactLocator[];
+  readonly identityCandidateEvidence?: readonly IdentityCandidateEvidence[];
 }
 
 type OperationApplier = (input: {
@@ -836,6 +839,8 @@ function crossBranchDecisions(
       )
       .map(({ objectId }) => objectId),
   );
+  const leftTargetGraph = buildDependencyGraph(leftDiff.target, registry);
+  const rightTargetGraph = buildDependencyGraph(rightDiff.target, registry);
 
   // When both branches discard a known identity and independently create
   // same-address successors, the shared shape is evidence of ambiguity, not
@@ -858,18 +863,35 @@ function crossBranchDecisions(
       ) {
         continue;
       }
-      const oldIds = [...leftRemovedIds]
+      const candidates = [...leftRemovedIds]
         .filter((oldId) => rightRemovedIds.has(oldId))
-        .filter((oldId) => {
+        .map((oldId) => {
           const oldObject = ownObject(leftDiff.base, oldId);
-          return (
-            oldObject?.kind === leftObject.kind &&
-            objectOwnerId(oldObject) === objectOwnerId(leftObject)
+          if (!oldObject) return undefined;
+          const leftEvidence = identityCandidateEvidence(
+            registry,
+            oldObject,
+            leftObject,
+            leftDiff.base,
+            leftDiff.target,
           );
+          const rightEvidence = identityCandidateEvidence(
+            registry,
+            oldObject,
+            rightObject,
+            rightDiff.base,
+            rightDiff.target,
+          );
+          return leftEvidence?.eligible && rightEvidence?.eligible
+            ? { oldId, leftEvidence, rightEvidence }
+            : undefined;
         })
-        .sort(compareText);
-      if (oldIds.length !== 1) continue;
-      const oldId = oldIds[0]!;
+        .filter((candidate): candidate is NonNullable<typeof candidate> =>
+          candidate !== undefined,
+        )
+        .sort((left, right) => compareText(left.oldId, right.oldId));
+      if (candidates.length !== 1) continue;
+      const { oldId, leftEvidence, rightEvidence } = candidates[0]!;
       const leftRemoval = [...leftRemovals.values()].find(({ closureIds }) =>
         closureIds.includes(oldId),
       );
@@ -877,11 +899,17 @@ function crossBranchDecisions(
         closureIds.includes(oldId),
       );
       if (!leftRemoval || !rightRemoval) continue;
+      const leftSuccessorClosure = leftTargetGraph.ok
+        ? leftTargetGraph.value.ownedClosure(leftAddition.objectId)
+        : [leftAddition.objectId];
+      const rightSuccessorClosure = rightTargetGraph.ok
+        ? rightTargetGraph.value.ownedClosure(rightAddition.objectId)
+        : [rightAddition.objectId];
       const affectedIds = [...new Set([
         ...leftRemoval.affectedIds,
         ...rightRemoval.affectedIds,
-        leftAddition.objectId,
-        rightAddition.objectId,
+        ...leftSuccessorClosure,
+        ...rightSuccessorClosure,
         ...branchChangesRelatedToRemoval(
           leftDiff.changes,
           leftAddition.objectId,
@@ -904,6 +932,10 @@ function crossBranchDecisions(
         affectedIds,
         leftChanges: changesForIds(leftGrouped, affectedIds),
         rightChanges: changesForIds(rightGrouped, affectedIds),
+        identityCandidateEvidence: [leftEvidence, rightEvidence].sort(
+          (left, right) =>
+            compareText(left.candidateObjectId, right.candidateObjectId),
+        ),
       });
     }
   }
@@ -1035,8 +1067,6 @@ function crossBranchDecisions(
   // Different new identities claiming one address cannot be silently paired.
   const leftAddedIds = new Set(leftAdditions.map(({ objectId }) => objectId));
   const rightAddedIds = new Set(rightAdditions.map(({ objectId }) => objectId));
-  const leftTargetGraph = buildDependencyGraph(leftDiff.target, registry);
-  const rightTargetGraph = buildDependencyGraph(rightDiff.target, registry);
   const additionClosure = (
     graph: ReturnType<typeof buildDependencyGraph>,
     addedIds: ReadonlySet<ObjectId>,
@@ -1558,6 +1588,16 @@ function decisionProof(
   const uniqueBaseFacts = new Map<string, ProofFact>();
   for (const change of [...decision.leftChanges, ...decision.rightChanges]) {
     const fact = baseFactFor(change);
+    uniqueBaseFacts.set(stableValue(fact), fact);
+  }
+  for (const evidence of decision.identityCandidateEvidence ?? []) {
+    const fact: ProofFact = {
+      code: "identity-candidate-evidence",
+      summary:
+        "This unlinked identity is a reviewer candidate, never an automatic pairing.",
+      objectIds: [evidence.baseObjectId, evidence.candidateObjectId],
+      details: cloneValue(evidence) as unknown as Readonly<Record<string, unknown>>,
+    };
     uniqueBaseFacts.set(stableValue(fact), fact);
   }
   return {

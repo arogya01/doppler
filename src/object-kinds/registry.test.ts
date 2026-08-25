@@ -93,6 +93,51 @@ describe("object-kind registry", () => {
     );
   });
 
+  test("owns conservative and explainable identity-candidate evidence", () => {
+    const oldColumn = snapshot.objects[columnCustomerId] as ColumnObject;
+    const contactName: ColumnObject = {
+      ...oldColumn,
+      id: objectId("column_contact_name"),
+      name: "contact_name",
+    };
+    const namedColumn: ColumnObject = { ...oldColumn, name: "name" };
+    expect(
+      objectKindRegistry.column.identityCandidateEvidence(
+        namedColumn,
+        contactName,
+        snapshot,
+        snapshot,
+      ),
+    ).toMatchObject({
+      eligible: true,
+      sharedNameTokens: ["name"],
+      codes: [
+        "same-object-kind",
+        "same-owner",
+        "compatible-structural-signature",
+        "shared-name-token",
+      ],
+    });
+
+    const unrelatedTable: TableObject = { ...table, name: "legacy" };
+    const accountsTable: TableObject = {
+      ...table,
+      id: objectId("table_accounts"),
+      name: "accounts",
+    };
+    expect(
+      objectKindRegistry.table.identityCandidateEvidence(
+        unrelatedTable,
+        accountsTable,
+        snapshot,
+        snapshot,
+      ),
+    ).toMatchObject({
+      eligible: false,
+      sharedNameTokens: [],
+    });
+  });
+
   test("validates properties owned by the object kind", () => {
     const emptyIndex = {
       id: objectId("index_empty"),

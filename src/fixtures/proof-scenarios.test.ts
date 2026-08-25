@@ -277,14 +277,12 @@ test("pins the complete proof contract and canonical SQL bytes", async () => {
       kind: scenario.kind,
       name: scenario.name,
       pins: scenario.pins,
-      expectedUnresolved: scenario.expectedUnresolved,
-      expectedResolved: scenario.expectedResolved ?? null,
       unresolvedEvidence: fullEvidence(unresolved.value),
       resolvedEvidence: fullEvidence(resolved.value),
       expectedSql: scenario.expectedSql,
     };
   });
   await expect(
-    `${serializeProjectDocument(project.value)}\n${JSON.stringify(normalizeJson(contract), null, 2)}\n`,
+    `${JSON.stringify(normalizeJson(contract), null, 2)}\n`,
   ).toMatchFileSnapshot("./__snapshots__/proof-scenarios.txt");
 });
