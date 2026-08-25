@@ -662,7 +662,7 @@ Commit: `test: add executable merge proof scenarios`
 - Create: `src/project-workspace/workspace.test.ts`
 - Create: `src/project-workspace/index.ts`
 
-- [ ] **Step 1: Write the failing import-to-finalize workspace test**
+- [x] **Step 1: Write the failing import-to-finalize workspace test**
 
 ```ts
 test("finalizes a resolved proposal into a new branch without moving inputs", async () => {
@@ -678,25 +678,25 @@ test("finalizes a resolved proposal into a new branch without moving inputs", as
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/project-workspace/workspace.test.ts`
 
 Expected: FAIL because the workspace is missing.
 
-- [ ] **Step 3: Implement repository and closed command unions**
+- [x] **Step 3: Implement repository and closed command unions**
 
 Expose only `list`, `load`, and `save` from `ProjectRepository`. Implement in-memory storage using `structuredClone` on load/save. Define commands for project list/open, SQL import, demo reset, branch creation, operation application, compare, merge analysis, identity pairing, conflict resolution, finalization, project import/export, and SQL export preparation.
 
-- [ ] **Step 4: Implement atomic workspace transitions**
+- [x] **Step 4: Implement atomic workspace transitions**
 
 For mutation commands: load one document, calculate the next valid document, save once, and return a reviewer-oriented view. Pin proposal inputs to exact revision IDs. Before finalization, re-run merge analysis, require zero conflicts and validation problems, create one two-parent revision and one new result branch, and save once.
 
-- [ ] **Step 5: Add failure and pinning tests**
+- [x] **Step 5: Add failure and pinning tests**
 
 Cover branch movement after proposal creation, save failure preserving the previous document, stale resolutions, duplicate result branch names, and finalization blocked by unresolved conflicts.
 
-- [ ] **Step 6: Verify and commit**
+- [x] **Step 6: Verify and commit**
 
 Run: `pnpm test src/project-workspace && pnpm test`
 
@@ -710,7 +710,7 @@ Commit: `feat: orchestrate project merge workflows`
 - Create: `src/persistence/indexeddb.ts`
 - Create: `src/persistence/repository.contract.test.ts`
 
-- [ ] **Step 1: Write one repository contract for both adapters**
+- [x] **Step 1: Write one repository contract for both adapters**
 
 ```ts
 describe.each([
@@ -727,21 +727,21 @@ describe.each([
 });
 ```
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
 
 Run: `pnpm test src/persistence/repository.contract.test.ts`
 
 Expected: memory case passes and IndexedDB case fails because the adapter is missing.
 
-- [ ] **Step 3: Implement the Dexie adapter**
+- [x] **Step 3: Implement the Dexie adapter**
 
 Store one complete Project Document per row with indexed `name` and `updatedAt`. Validate every loaded row through the Project Document schema. Map quota, transaction, and validation errors to `PersistenceProblem`; do not return corrupt data.
 
-- [ ] **Step 4: Add replacement and failure tests**
+- [x] **Step 4: Add replacement and failure tests**
 
 Use `fake-indexeddb` to assert atomic replacement, deterministic list ordering by `updatedAt` then `id`, missing-project behavior, and invalid stored document rejection.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run: `pnpm test src/persistence/repository.contract.test.ts && pnpm test`
 
