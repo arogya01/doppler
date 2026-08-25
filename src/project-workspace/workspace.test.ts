@@ -16,6 +16,7 @@ import {
   conflictId,
   createSemanticEngine,
   objectId,
+  projectId,
   proposalId,
   revisionId,
   type ProjectId,
@@ -682,6 +683,105 @@ test("rejects unused object IDs during SQL import without writing", async () => 
   });
   expect(repository.saveCount).toBe(0);
   expect(await repository.list()).toEqual([]);
+});
+
+test("imports supported SQL with an injected object ID factory", async () => {
+  const repository = new CountingRepository();
+  let calls = 0;
+  const workspace = createProjectWorkspace({
+    repository,
+    nextObjectId: () => objectId(`factory_object_${++calls}`),
+  });
+  const project = projectId("factory_import_project");
+  const revision = revisionId("factory_import_revision");
+
+  expect(await workspace.execute({
+    kind: "import-sql",
+    projectId: project,
+    projectName: "Factory import",
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    revisionId: revision,
+    branchId: branchId("factory_import_branch"),
+    branchName: "main",
+    createdAt: "2026-08-25T02:13:00.000Z",
+    updatedAt: "2026-08-25T02:13:00.000Z",
+  })).toMatchObject({ ok: true, view: { kind: "project", projectId: project } });
+  expect(calls).toBe(3);
+  expect(Object.keys((await repository.load(project))!.revisions[revision]!
+    .snapshot.objects)).toEqual([
+      "factory_object_1",
+      "factory_object_2",
+      "factory_object_3",
+    ]);
+  expect(repository.saveCount).toBe(1);
+});
+
+test("rejects duplicate IDs from the injected factory without writing", async () => {
+  const repository = new CountingRepository();
+  const duplicate = objectId("factory_duplicate");
+  const workspace = createProjectWorkspace({
+    repository,
+    nextObjectId: () => duplicate,
+  });
+
+  expect(await workspace.execute({
+    kind: "import-sql",
+    projectId: projectId("factory_duplicate_project"),
+    projectName: "Duplicate factory",
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    revisionId: revisionId("factory_duplicate_revision"),
+    branchId: branchId("factory_duplicate_branch"),
+    branchName: "main",
+    createdAt: "2026-08-25T02:14:00.000Z",
+    updatedAt: "2026-08-25T02:14:00.000Z",
+  })).toMatchObject({
+    ok: false,
+    problems: [{
+      kind: "sql-import-failed",
+      problems: [{
+        kind: "invalid-imported-schema",
+        problems: [{ kind: "duplicate-object-identity", objectId: duplicate }],
+      }],
+    }],
+  });
+  expect(repository.saveCount).toBe(0);
+});
+
+test("returns structured no-write failures for a missing or throwing object ID factory", async () => {
+  const command = {
+    kind: "import-sql",
+    projectId: projectId("factory_missing_project"),
+    projectName: "Missing factory",
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    revisionId: revisionId("factory_missing_revision"),
+    branchId: branchId("factory_missing_branch"),
+    branchName: "main",
+    createdAt: "2026-08-25T02:15:00.000Z",
+    updatedAt: "2026-08-25T02:15:00.000Z",
+  } as const;
+  const missingRepository = new CountingRepository();
+  const missing = createProjectWorkspace({ repository: missingRepository });
+  expect(await missing.execute(command)).toEqual({
+    ok: false,
+    problems: [{ kind: "object-id-factory-unavailable" }],
+  });
+  expect(missingRepository.saveCount).toBe(0);
+
+  const throwingRepository = new CountingRepository();
+  const throwing = createProjectWorkspace({
+    repository: throwingRepository,
+    nextObjectId() {
+      throw new Error("entropy unavailable");
+    },
+  });
+  await expect(throwing.execute({
+    ...command,
+    projectId: projectId("factory_throwing_project"),
+  })).resolves.toEqual({
+    ok: false,
+    problems: [{ kind: "object-id-factory-failed" }],
+  });
+  expect(throwingRepository.saveCount).toBe(0);
 });
 
 test("resumes a persisted draft from exact pins and stored resolutions after reload", async () => {

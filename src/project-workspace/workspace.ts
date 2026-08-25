@@ -18,6 +18,7 @@ import {
   type Branch,
   type BranchId,
   type MergeProposalContent,
+  type ObjectId,
   type ProjectId,
   type RevisionId,
   type SchemaRevision,
@@ -44,6 +45,7 @@ export interface CreateProjectWorkspaceInput {
   readonly demoProject?: ProjectDocumentV1;
   readonly semanticEngine?: SemanticEngine;
   readonly postgresAdapter?: typeof postgresSchema;
+  readonly nextObjectId?: () => ObjectId;
 }
 
 const defaultEngine = createSemanticEngine(objectKindRegistry);
@@ -255,6 +257,7 @@ function duplicateRevision(
 async function importSqlProject(
   command: Extract<WorkspaceCommand, { kind: "import-sql" }>,
   postgresAdapter: typeof postgresSchema,
+  nextObjectId: (() => ObjectId) | undefined,
 ): Promise<
   | { readonly ok: true; readonly document: ProjectDocumentV1 }
   | WorkspaceFailure
@@ -265,34 +268,52 @@ async function importSqlProject(
   if (command.branchName.trim().length === 0) {
     return failure({ kind: "blank-name", field: "branch" });
   }
+  const explicitObjectIds = command.objectIds;
+  if (explicitObjectIds === undefined && nextObjectId === undefined) {
+    return failure({ kind: "object-id-factory-unavailable" });
+  }
   let cursor = 0;
   const exhausted = Symbol("object-id-input-exhausted");
+  const factoryFailed = Symbol("object-id-factory-failed");
   let imported: ImportSqlResult;
   try {
     imported = await postgresAdapter.importSql({
       sql: command.sql,
       nextId: () => {
-        const id = command.objectIds[cursor++];
-        if (id === undefined) throw exhausted;
-        return id;
+        if (explicitObjectIds !== undefined) {
+          const id = explicitObjectIds[cursor++];
+          if (id === undefined) throw exhausted;
+          return id;
+        }
+        try {
+          return nextObjectId!();
+        } catch {
+          throw factoryFailed;
+        }
       },
     });
   } catch (error) {
     if (error === exhausted) {
       return failure({
         kind: "object-id-input-exhausted",
-        supplied: command.objectIds.length,
+        supplied: explicitObjectIds!.length,
       });
+    }
+    if (error === factoryFailed) {
+      return failure({ kind: "object-id-factory-failed" });
     }
     throw error;
   }
   if (!imported.ok) {
     return failure({ kind: "sql-import-failed", problems: imported.problems });
   }
-  if (cursor !== command.objectIds.length) {
+  if (
+    explicitObjectIds !== undefined &&
+    cursor !== explicitObjectIds.length
+  ) {
     return failure({
       kind: "unused-object-ids",
-      supplied: command.objectIds.length,
+      supplied: explicitObjectIds.length,
       used: cursor,
     });
   }
@@ -331,6 +352,7 @@ export function createProjectWorkspace(
     demoProject,
     semanticEngine = defaultEngine,
     postgresAdapter = postgresSchema,
+    nextObjectId,
   } = input;
 
   async function loadProject(
@@ -399,7 +421,11 @@ export function createProjectWorkspace(
       } catch (error) {
         return persistenceFailure(error, "load");
       }
-      const imported = await importSqlProject(command, postgresAdapter);
+      const imported = await importSqlProject(
+        command,
+        postgresAdapter,
+        nextObjectId,
+      );
       if (!imported.ok) return imported;
       return validatedSave(
         repository,

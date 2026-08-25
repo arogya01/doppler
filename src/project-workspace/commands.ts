@@ -37,7 +37,7 @@ export type WorkspaceCommand =
       readonly projectId: ProjectId;
       readonly projectName: string;
       readonly sql: string;
-      readonly objectIds: readonly ObjectId[];
+      readonly objectIds?: readonly ObjectId[];
       readonly revisionId: RevisionId;
       readonly branchId: BranchId;
       readonly branchName: string;
@@ -181,6 +181,8 @@ export type WorkspaceProblem =
   | { readonly kind: "blank-name"; readonly field: "project" | "branch" }
   | { readonly kind: "object-id-input-exhausted"; readonly supplied: number }
   | { readonly kind: "unused-object-ids"; readonly supplied: number; readonly used: number }
+  | { readonly kind: "object-id-factory-unavailable" }
+  | { readonly kind: "object-id-factory-failed" }
   | { readonly kind: "sql-import-failed"; readonly problems: readonly ImportSqlProblem[] }
   | { readonly kind: "project-import-failed"; readonly problems: readonly ProjectIntegrityProblem[] }
   | { readonly kind: "semantic-calculation-failed"; readonly problems: readonly SemanticProblem[] }
