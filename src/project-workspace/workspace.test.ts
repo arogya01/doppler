@@ -9,13 +9,18 @@ import {
   proofScenarios,
 } from "../fixtures/proof-scenarios";
 import type { ProjectRepository } from "../persistence/project-repository";
+import { objectKindRegistry } from "../object-kinds/registry";
+import { postgresSchema } from "../postgres-schema";
 import {
   branchId,
+  conflictId,
+  createSemanticEngine,
   objectId,
   proposalId,
   revisionId,
   type ProjectId,
   type SchemaRevision,
+  type SemanticEngine,
 } from "../semantic-engine";
 import { InMemoryProjectRepository } from "../persistence/in-memory";
 import type { ProjectDocumentV1 } from "./project-document";
@@ -34,9 +39,17 @@ class CountingRepository implements ProjectRepository {
 
 test("finalizes a pinned proposal into a new branch without moving inputs", async () => {
   const repository = new InMemoryProjectRepository();
+  let migrationRenderCalls = 0;
   const workspace = createProjectWorkspace({
     repository,
     demoProject: commerceProjectDocument,
+    postgresAdapter: {
+      ...postgresSchema,
+      renderMigration(diff) {
+        migrationRenderCalls += 1;
+        return postgresSchema.renderMigration(diff);
+      },
+    },
   });
 
   expect(await workspace.execute({ kind: "reset-demo" })).toMatchObject({
@@ -89,6 +102,7 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
     commerceProjectIds.leftRevision,
     commerceProjectIds.rightRevision,
   ]);
+  expect(migrationRenderCalls).toBe(2);
 });
 
 test("pins proposal revisions even when an input branch later moves and saves each mutation once", async () => {
@@ -201,6 +215,19 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
     updatedAt: "2026-08-25T01:00:00.000Z",
   });
   expect(analyzed).toMatchObject({ ok: true, view: { kind: "review", ready: false } });
+  expect(await workspace.execute({
+    kind: "open-project",
+    projectId: commerceProjectIds.project,
+  })).toMatchObject({
+    ok: true,
+    view: {
+      proposals: [{
+        id: proposalId("proposal_conflict"),
+        unresolvedConflictCount: 1,
+        ready: false,
+      }],
+    },
+  });
 
   const resolved = await workspace.execute({
     kind: "resolve-conflict",
@@ -215,6 +242,19 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
       proposalId("proposal_conflict")
     ]?.resolutions,
   ).toEqual(scenario.resolutions);
+  const reloaded = createProjectWorkspace({ repository });
+  expect(await reloaded.execute({
+    kind: "open-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_conflict"),
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      ready: true,
+      proposal: { resolutions: scenario.resolutions },
+    },
+  });
   const duplicate = await workspace.execute({
     kind: "resolve-conflict",
     projectId: commerceProjectIds.project,
@@ -478,4 +518,276 @@ test("rejects malformed portable JSON without writing", async () => {
     problems: [{ kind: "project-import-failed" }],
   });
   expect(repository.saveCount).toBe(0);
+});
+
+test("resumes a persisted draft from exact pins and stored resolutions after reload", async () => {
+  const repository = new CountingRepository();
+  const first = createProjectWorkspace({ repository, demoProject: commerceProjectDocument });
+  await first.execute({ kind: "reset-demo" });
+  await first.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_resumable"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-25T03:00:00.000Z",
+  });
+
+  const reloaded = createProjectWorkspace({ repository });
+  expect(await reloaded.execute({
+    kind: "open-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_resumable"),
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      baseRevisionId: commerceProjectIds.baseRevision,
+      leftRevisionId: commerceProjectIds.leftRevision,
+      rightRevisionId: commerceProjectIds.rightRevision,
+      conflicts: [],
+      ready: true,
+    },
+  });
+  expect(await reloaded.execute({
+    kind: "open-project",
+    projectId: commerceProjectIds.project,
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "project",
+      proposals: [{
+        id: proposalId("proposal_resumable"),
+        status: "draft",
+        unresolvedConflictCount: 0,
+        ready: true,
+      }],
+    },
+  });
+  expect(repository.saveCount).toBe(2);
+});
+
+test("restricts SQL exports to finalized provenance and pinned parent paths", async () => {
+  const repository = new CountingRepository();
+  const workspace = createProjectWorkspace({ repository, demoProject: commerceProjectDocument });
+  await workspace.execute({ kind: "reset-demo" });
+  expect(await workspace.execute({
+    kind: "prepare-schema-export",
+    projectId: commerceProjectIds.project,
+    revisionId: commerceProjectIds.leftRevision,
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "export-requires-finalized-revision",
+      revisionId: commerceProjectIds.leftRevision,
+    }],
+  });
+  await workspace.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_export_provenance"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-25T03:00:00.000Z",
+  });
+  const resultRevisionId = revisionId("revision_export_provenance");
+  await workspace.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_export_provenance"),
+    resultBranchId: branchId("branch_export_provenance"),
+    resultBranchName: "export-provenance",
+    revisionId: resultRevisionId,
+    createdAt: "2026-08-25T03:01:00.000Z",
+    updatedAt: "2026-08-25T03:01:00.000Z",
+  });
+  expect(await workspace.execute({
+    kind: "prepare-schema-export",
+    projectId: commerceProjectIds.project,
+    revisionId: resultRevisionId,
+  })).toMatchObject({ ok: true, view: { kind: "export", format: "schema-sql" } });
+  expect(await workspace.execute({
+    kind: "prepare-migration-export",
+    projectId: commerceProjectIds.project,
+    fromRevisionId: commerceProjectIds.baseRevision,
+    toRevisionId: resultRevisionId,
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "migration-source-not-pinned-parent",
+      fromRevisionId: commerceProjectIds.baseRevision,
+      toRevisionId: resultRevisionId,
+      allowedRevisionIds: [
+        commerceProjectIds.leftRevision,
+        commerceProjectIds.rightRevision,
+      ],
+    }],
+  });
+  expect(repository.saveCount).toBe(3);
+});
+
+test("duplicate result branch names and genuinely stale resolutions never save", async () => {
+  const autoRepository = new CountingRepository();
+  const auto = createProjectWorkspace({
+    repository: autoRepository,
+    demoProject: commerceProjectDocument,
+  });
+  await auto.execute({ kind: "reset-demo" });
+  await auto.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_duplicate_result"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-25T03:00:00.000Z",
+  });
+  expect(await auto.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_duplicate_result"),
+    resultBranchId: branchId("branch_duplicate_result"),
+    resultBranchName: "main",
+    revisionId: revisionId("revision_duplicate_result"),
+    createdAt: "2026-08-25T03:01:00.000Z",
+    updatedAt: "2026-08-25T03:01:00.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{ kind: "duplicate-branch-name", name: "main" }],
+  });
+  expect(autoRepository.saveCount).toBe(2);
+
+  const scenario = proofScenarios.find(
+    (candidate) => candidate.kind === "merge" && candidate.name.startsWith("competing edits"),
+  );
+  if (!scenario || scenario.kind !== "merge") throw new Error("Missing conflict fixture");
+  const conflictRepository = new CountingRepository();
+  const conflicting = createProjectWorkspace({
+    repository: conflictRepository,
+    demoProject: commerceProofProjectDocument,
+  });
+  await conflicting.execute({ kind: "reset-demo" });
+  await conflicting.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_stale"),
+    leftBranchId: scenario.pins.left.branchId,
+    rightBranchId: scenario.pins.right.branchId,
+    updatedAt: "2026-08-25T03:00:00.000Z",
+  });
+  expect(await conflicting.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_stale"),
+    resolution: { kind: "keep-base", conflictId: conflictId("genuinely_stale") },
+    updatedAt: "2026-08-25T03:01:00.000Z",
+  })).toMatchObject({
+    ok: false,
+    problems: [{ kind: "stale-or-duplicate-resolution" }],
+  });
+  expect(conflictRepository.saveCount).toBe(2);
+});
+
+test.each([
+  {
+    name: "semantic validation",
+    expectedProblem: "invalid-merge-result",
+    createOverrides(): Partial<Parameters<typeof createProjectWorkspace>[0]> {
+      const base = createSemanticEngine(objectKindRegistry);
+      const semanticEngine: SemanticEngine = {
+        ...base,
+        analyzeMerge(input) {
+          const analyzed = base.analyzeMerge(input);
+          if (!analyzed.ok) return analyzed;
+          return {
+            ok: true,
+            value: {
+              ...analyzed.value,
+              conflicts: [],
+              validation: [{
+                code: "proposed-snapshot-invalid",
+                ok: false,
+                problems: [{
+                  kind: "missing-object",
+                  objectId: commerceIds.customerEmail,
+                }],
+              }],
+            },
+          };
+        },
+      };
+      return { semanticEngine };
+    },
+  },
+  {
+    name: "schema rendering",
+    expectedProblem: "schema-rendering-failed",
+    createOverrides(): Partial<Parameters<typeof createProjectWorkspace>[0]> {
+      return {
+        postgresAdapter: {
+          ...postgresSchema,
+          renderSnapshot: () => ({
+            ok: false,
+            problems: [{
+              kind: "unsupported-rendering",
+              reason: "injected-schema-render-failure",
+              objectIds: [],
+            }],
+          }),
+        },
+      };
+    },
+  },
+  {
+    name: "migration rendering",
+    expectedProblem: "migration-rendering-failed",
+    createOverrides(): Partial<Parameters<typeof createProjectWorkspace>[0]> {
+      return {
+        postgresAdapter: {
+          ...postgresSchema,
+          renderMigration: () => ({
+            ok: false,
+            problems: [{
+              kind: "unsupported-rendering",
+              reason: "injected-migration-render-failure",
+              objectIds: [],
+            }],
+          }),
+        },
+      };
+    },
+  },
+])("$name failure leaves finalization at zero saves", async ({
+  expectedProblem,
+  createOverrides,
+}) => {
+  const repository = new CountingRepository();
+  const workspace = createProjectWorkspace({
+    repository,
+    demoProject: commerceProjectDocument,
+    ...createOverrides(),
+  });
+  await workspace.execute({ kind: "reset-demo" });
+  await workspace.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId(`proposal_gate_${expectedProblem}`),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-25T04:00:00.000Z",
+  });
+  const result = await workspace.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId(`proposal_gate_${expectedProblem}`),
+    resultBranchId: branchId(`branch_gate_${expectedProblem}`),
+    resultBranchName: `gate-${expectedProblem}`,
+    revisionId: revisionId(`revision_gate_${expectedProblem}`),
+    createdAt: "2026-08-25T04:01:00.000Z",
+    updatedAt: "2026-08-25T04:01:00.000Z",
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    problems: [{ kind: expectedProblem }],
+  });
+  expect(repository.saveCount).toBe(2);
 });

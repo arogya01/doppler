@@ -27,8 +27,13 @@ function cloneDocument(document: ProjectDocumentV1): ProjectDocumentV1 {
 
 function compareSummaries(left: ProjectSummary, right: ProjectSummary): number {
   return (
-    right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id)
+    compareCodeUnits(right.updatedAt, left.updatedAt) ||
+    compareCodeUnits(left.id, right.id)
   );
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 export class InMemoryProjectRepository implements ProjectRepository {

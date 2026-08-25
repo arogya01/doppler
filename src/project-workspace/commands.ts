@@ -7,6 +7,7 @@ import type {
   ProjectId,
   ProposalId,
   RevisionId,
+  HistoryProblem,
   SchemaOperation,
   SemanticDiff,
   SemanticProblem,
@@ -26,6 +27,10 @@ interface ProjectCommand {
 export type WorkspaceCommand =
   | { readonly kind: "list-projects" }
   | (ProjectCommand & { readonly kind: "open-project" })
+  | (ProjectCommand & {
+      readonly kind: "open-proposal";
+      readonly proposalId: ProposalId;
+    })
   | {
       readonly kind: "import-sql";
       readonly projectId: ProjectId;
@@ -144,6 +149,7 @@ export interface ProposalSummary {
   readonly id: ProposalId;
   readonly status: "draft" | "finalized";
   readonly unresolvedConflictCount: number | null;
+  readonly ready: boolean | null;
 }
 
 export type WorkspaceProblem =
@@ -171,7 +177,7 @@ export type WorkspaceProblem =
   | { readonly kind: "semantic-calculation-failed"; readonly problems: readonly SemanticProblem[] }
   | {
       readonly kind: "history-calculation-failed";
-      readonly problems: readonly unknown[];
+      readonly problems: readonly HistoryProblem[];
     }
   | {
       readonly kind: "schema-rendering-failed";
@@ -216,7 +222,13 @@ export type WorkspaceProblem =
       readonly proposalId: ProposalId;
       readonly problems: readonly SemanticProblem[];
     }
-  | { readonly kind: "export-requires-finalized-revision"; readonly revisionId: RevisionId };
+  | { readonly kind: "export-requires-finalized-revision"; readonly revisionId: RevisionId }
+  | {
+      readonly kind: "migration-source-not-pinned-parent";
+      readonly fromRevisionId: RevisionId;
+      readonly toRevisionId: RevisionId;
+      readonly allowedRevisionIds: readonly [RevisionId, RevisionId];
+    };
 
 export type WorkspaceResult<View extends WorkspaceView = WorkspaceView> =
   | { readonly ok: true; readonly view: View }
@@ -226,7 +238,16 @@ export interface ProjectWorkspace {
   execute(command: WorkspaceCommand): Promise<WorkspaceResult>;
 }
 
-export function projectView(document: ProjectDocumentV1): Extract<WorkspaceView, { kind: "project" }> {
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export function projectView(
+  document: ProjectDocumentV1,
+  summarizeProposal?: (
+    proposal: ProjectDocumentV1["proposals"][ProposalId],
+  ) => ProposalSummary,
+): Extract<WorkspaceView, { kind: "project" }> {
   return {
     kind: "project",
     projectId: document.id,
@@ -234,14 +255,18 @@ export function projectView(document: ProjectDocumentV1): Extract<WorkspaceView,
     branches: Object.values(document.branches)
       .map((branch) => ({ ...branch }))
       .sort((left, right) =>
-        left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
+        compareCodeUnits(left.name, right.name) ||
+        compareCodeUnits(left.id, right.id),
       ),
     proposals: Object.values(document.proposals)
-      .sort((left, right) => left.id.localeCompare(right.id))
-      .map((proposal) => ({
-        id: proposal.id,
-        status: proposal.status,
-        unresolvedConflictCount: null,
-      })),
+      .sort((left, right) => compareCodeUnits(left.id, right.id))
+      .map((proposal) =>
+        summarizeProposal?.(proposal) ?? {
+          id: proposal.id,
+          status: proposal.status,
+          unresolvedConflictCount: null,
+          ready: null,
+        },
+      ),
   };
 }
