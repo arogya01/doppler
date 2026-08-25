@@ -464,6 +464,75 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
   expect(repository.saveCount).toBe(3);
 });
 
+test("conflict resolution and finalization preserve pinned input snapshot bytes", async () => {
+  const scenario = proofScenarios.find(
+    (candidate) =>
+      candidate.kind === "merge" &&
+      candidate.name.startsWith("drop opposed by a new dependency"),
+  );
+  if (!scenario || scenario.kind !== "merge" || !scenario.resolutions?.[0]) {
+    throw new Error("Missing finalizable conflict fixture");
+  }
+  const repository = new CountingRepository();
+  const workspace = createProjectWorkspace({
+    repository,
+    demoProject: commerceProofProjectDocument,
+  });
+  await workspace.execute({ kind: "reset-demo" });
+  const before = await repository.load(commerceProjectIds.project);
+  if (!before) throw new Error("Missing conflict project before review");
+  const inputRevisionIds = [
+    scenario.pins.baseRevisionId,
+    scenario.pins.left.revisionId,
+    scenario.pins.right.revisionId,
+  ] as const;
+  const inputSnapshotBytes = Object.fromEntries(
+    inputRevisionIds.map((id) => [
+      id,
+      JSON.stringify(before.revisions[id]!.snapshot),
+    ]),
+  );
+
+  expect(await workspace.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_immutable_conflict"),
+    leftBranchId: scenario.pins.left.branchId,
+    rightBranchId: scenario.pins.right.branchId,
+    updatedAt: "2026-08-25T01:10:00.000Z",
+  })).toMatchObject({ ok: true, view: { kind: "review", ready: false } });
+  expect(await workspace.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_immutable_conflict"),
+    resolution: scenario.resolutions[0],
+    updatedAt: "2026-08-25T01:11:00.000Z",
+  })).toMatchObject({ ok: true, view: { kind: "review", ready: true } });
+  expect(await workspace.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_immutable_conflict"),
+    resultBranchId: branchId("branch_immutable_conflict"),
+    resultBranchName: "immutable-conflict-result",
+    revisionId: revisionId("revision_immutable_conflict"),
+    createdAt: "2026-08-25T01:12:00.000Z",
+    updatedAt: "2026-08-25T01:12:00.000Z",
+  })).toMatchObject({ ok: true, view: { kind: "export", format: "schema-sql" } });
+
+  const after = await repository.load(commerceProjectIds.project);
+  expect(after?.branches[scenario.pins.left.branchId]?.headRevisionId).toBe(
+    scenario.pins.left.revisionId,
+  );
+  expect(after?.branches[scenario.pins.right.branchId]?.headRevisionId).toBe(
+    scenario.pins.right.revisionId,
+  );
+  for (const id of inputRevisionIds) {
+    expect(JSON.stringify(after?.revisions[id]?.snapshot)).toBe(
+      inputSnapshotBytes[id],
+    );
+  }
+});
+
 test("blocks unresolved finalization without saving", async () => {
   const scenario = proofScenarios.find(
     (candidate) => candidate.kind === "merge" && candidate.name.startsWith("competing edits"),
@@ -878,6 +947,39 @@ test("rejects unused object IDs during SQL import without writing", async () => 
   });
   expect(repository.saveCount).toBe(0);
   expect(await repository.list()).toEqual([]);
+});
+
+test("unsupported SQL creates no project document or saved project entry", async () => {
+  const repository = new CountingRepository();
+  const workspace = createProjectWorkspace({ repository });
+
+  expect(await workspace.execute({
+    kind: "import-sql",
+    projectId: projectId("unsupported_sql_project"),
+    projectName: "Unsupported SQL",
+    sql: "CREATE VIEW public.active_items AS SELECT 1;",
+    objectIds: [],
+    revisionId: revisionId("unsupported_sql_revision"),
+    branchId: branchId("unsupported_sql_branch"),
+    branchName: "main",
+    createdAt: "2026-08-25T02:12:30.000Z",
+    updatedAt: "2026-08-25T02:12:30.000Z",
+  })).toMatchObject({
+    ok: false,
+    problems: [{
+      kind: "sql-import-failed",
+      problems: [{
+        kind: "unsupported-construct",
+        construct: "ViewStmt",
+      }],
+    }],
+  });
+  expect(repository.saveCount).toBe(0);
+  expect(await repository.list()).toEqual([]);
+  expect(await workspace.execute({ kind: "list-projects" })).toEqual({
+    ok: true,
+    view: { kind: "project-list", projects: [] },
+  });
 });
 
 test("imports supported SQL with an injected object ID factory", async () => {
