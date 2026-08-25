@@ -244,6 +244,199 @@ describe("proof-based three-way merge", () => {
     });
   });
 
+  test("carries branch-added external dependents with a lineage successor lifecycle", () => {
+    const oldTable = objectId("table_legacy_accounts_external");
+    const oldColumn = objectId("column_legacy_accounts_external_id");
+    const oldPk = objectId("pk_legacy_accounts_external");
+    const ordersTable = objectId("table_orders_external");
+    const ordersAccountColumn = objectId("column_orders_external_account_id");
+    const leftTable = objectId("table_accounts_external_left");
+    const leftColumn = objectId("column_accounts_external_left_id");
+    const leftPk = objectId("pk_accounts_external_left");
+    const leftFk = objectId("fk_orders_accounts_external_left");
+    const rightTable = objectId("table_accounts_external_right");
+    const rightColumn = objectId("column_accounts_external_right_id");
+    const rightPk = objectId("pk_accounts_external_right");
+    const rightFk = objectId("fk_orders_accounts_external_right");
+    const externalBase: SchemaSnapshot = {
+      formatVersion: 1,
+      objects: {
+        [oldTable]: {
+          id: oldTable,
+          kind: "table",
+          namespace: "public",
+          name: "legacy_accounts",
+          columnIds: [oldColumn],
+        },
+        [oldColumn]: {
+          id: oldColumn,
+          kind: "column",
+          namespace: "public",
+          name: "id",
+          parentId: oldTable,
+          dataType: "uuid",
+          nullable: false,
+          position: 0,
+        },
+        [oldPk]: {
+          id: oldPk,
+          kind: "primary-key",
+          namespace: "public",
+          name: "legacy_accounts_pkey",
+          parentId: oldTable,
+          columnIds: [oldColumn],
+        },
+        [ordersTable]: {
+          id: ordersTable,
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [ordersAccountColumn],
+        },
+        [ordersAccountColumn]: {
+          id: ordersAccountColumn,
+          kind: "column",
+          namespace: "public",
+          name: "account_id",
+          parentId: ordersTable,
+          dataType: "uuid",
+          nullable: false,
+          position: 0,
+        },
+      },
+    };
+    const successor = (input: {
+      readonly tableId: ObjectId;
+      readonly columnId: ObjectId;
+      readonly pkId: ObjectId;
+      readonly fkId: ObjectId;
+      readonly columnName: string;
+    }): SchemaSnapshot => ({
+      formatVersion: 1,
+      objects: {
+        [ordersTable]: externalBase.objects[ordersTable]!,
+        [ordersAccountColumn]: externalBase.objects[ordersAccountColumn]!,
+        [input.tableId]: {
+          id: input.tableId,
+          kind: "table",
+          namespace: "public",
+          name: "accounts",
+          columnIds: [input.columnId],
+        },
+        [input.columnId]: {
+          id: input.columnId,
+          kind: "column",
+          namespace: "public",
+          name: input.columnName,
+          parentId: input.tableId,
+          dataType: "uuid",
+          nullable: false,
+          position: 0,
+        },
+        [input.pkId]: {
+          id: input.pkId,
+          kind: "primary-key",
+          namespace: "public",
+          name: `accounts_${input.columnName}_pkey`,
+          parentId: input.tableId,
+          columnIds: [input.columnId],
+        },
+        [input.fkId]: {
+          id: input.fkId,
+          kind: "foreign-key",
+          namespace: "public",
+          name: "orders_account_fkey",
+          parentId: ordersTable,
+          columnIds: [ordersAccountColumn],
+          referencedTableId: input.tableId,
+          referencedColumnIds: [input.columnId],
+        },
+      },
+    });
+    const left = successor({
+      tableId: leftTable,
+      columnId: leftColumn,
+      pkId: leftPk,
+      fkId: leftFk,
+      columnName: "account_id",
+    });
+    const right = successor({
+      tableId: rightTable,
+      columnId: rightColumn,
+      pkId: rightPk,
+      fkId: rightFk,
+      columnName: "id",
+    });
+    const engine = createSemanticEngine(objectKindRegistry);
+    const unresolved = engine.analyzeMerge({
+      base: externalBase,
+      left,
+      right,
+      resolutions: [],
+    });
+
+    expect(unresolved.ok).toBe(true);
+    if (!unresolved.ok) return;
+    expect(unresolved.value.conflicts).toHaveLength(1);
+    expect(unresolved.value.proofs).toHaveLength(1);
+    expect(unresolved.value.conflicts[0]).toMatchObject({
+      rule: { code: "ambiguous-identity-after-lineage-loss" },
+      objectIds: [oldTable, leftTable, rightTable].sort(),
+    });
+    expect(unresolved.value.validation).toEqual([
+      { code: "proposed-snapshot-valid", ok: true, problems: [] },
+    ]);
+
+    const resolve = (kind: "use-left" | "use-right") =>
+      engine.analyzeMerge({
+        base: externalBase,
+        left,
+        right,
+        resolutions: [
+          {
+            kind,
+            conflictId: unresolved.value.conflicts[0]!.id,
+          },
+        ],
+      });
+    const useLeft = resolve("use-left");
+    const useRight = resolve("use-right");
+    expect(useLeft).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: left },
+    });
+    expect(useRight).toMatchObject({
+      ok: true,
+      value: { conflicts: [], proposedSnapshot: right },
+    });
+    if (useLeft.ok) {
+      expect(useLeft.value.proposedSnapshot.objects[leftFk]).toBeDefined();
+      expect(useLeft.value.proposedSnapshot.objects[rightFk]).toBeUndefined();
+    }
+    if (useRight.ok) {
+      expect(useRight.value.proposedSnapshot.objects[rightFk]).toBeDefined();
+      expect(useRight.value.proposedSnapshot.objects[leftFk]).toBeUndefined();
+    }
+
+    const swapped = engine.analyzeMerge({
+      base: externalBase,
+      left: right,
+      right: left,
+      resolutions: [],
+    });
+    expect(swapped).toMatchObject({
+      ok: true,
+      value: {
+        conflicts: [{
+          id: unresolved.value.conflicts[0]!.id,
+          rule: { code: "ambiguous-identity-after-lineage-loss" },
+        }],
+        proofs: [{ rule: { code: "ambiguous-identity-after-lineage-loss" } }],
+        validation: [{ code: "proposed-snapshot-valid", ok: true }],
+      },
+    });
+  });
+
   test("keeps lineage-loss successors as distinct identities behind an explicit conflict", () => {
     const leftSuccessorId = objectId("column_contact_left");
     const rightSuccessorId = objectId("column_contact_right");
@@ -306,17 +499,23 @@ describe("proof-based three-way merge", () => {
     expect(
       proof.baseFacts
         .filter(({ code }) => code === "identity-candidate-evidence")
+    ).toEqual([]);
+    const candidateEvidence = (facts: typeof proof.leftIntent) =>
+      facts
+        .filter(({ code }) => code === "identity-candidate-evidence")
         .map(({ objectIds, details }) => ({
           objectIds,
           eligible: details.eligible,
           sharedNameTokens: details.sharedNameTokens,
-        })),
-    ).toEqual([
+        }));
+    expect(candidateEvidence(proof.leftIntent)).toEqual([
       {
         objectIds: [columnEmail, leftSuccessorId],
         eligible: true,
         sharedNameTokens: ["email"],
       },
+    ]);
+    expect(candidateEvidence(proof.rightIntent)).toEqual([
       {
         objectIds: [columnEmail, rightSuccessorId],
         eligible: true,

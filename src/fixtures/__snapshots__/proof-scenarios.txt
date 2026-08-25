@@ -1150,68 +1150,6 @@
               ],
               "property": "columnIds",
               "summary": "Base records the prior columnIds value."
-            },
-            {
-              "code": "identity-candidate-evidence",
-              "details": {
-                "baseNameTokens": [
-                  "name"
-                ],
-                "baseObjectId": "column_customer_name",
-                "baseStructuralSignature": "[\"text\",false,2]",
-                "candidateNameTokens": [
-                  "contact",
-                  "name"
-                ],
-                "candidateObjectId": "column_customer_contact_name_left",
-                "candidateStructuralSignature": "[\"text\",false,2]",
-                "codes": [
-                  "same-object-kind",
-                  "same-owner",
-                  "compatible-structural-signature",
-                  "shared-name-token"
-                ],
-                "eligible": true,
-                "sharedNameTokens": [
-                  "name"
-                ]
-              },
-              "objectIds": [
-                "column_customer_name",
-                "column_customer_contact_name_left"
-              ],
-              "summary": "This unlinked identity is a reviewer candidate, never an automatic pairing."
-            },
-            {
-              "code": "identity-candidate-evidence",
-              "details": {
-                "baseNameTokens": [
-                  "name"
-                ],
-                "baseObjectId": "column_customer_name",
-                "baseStructuralSignature": "[\"text\",false,2]",
-                "candidateNameTokens": [
-                  "contact",
-                  "name"
-                ],
-                "candidateObjectId": "column_customer_contact_name_right",
-                "candidateStructuralSignature": "[\"text\",false,2]",
-                "codes": [
-                  "same-object-kind",
-                  "same-owner",
-                  "compatible-structural-signature",
-                  "shared-name-token"
-                ],
-                "eligible": true,
-                "sharedNameTokens": [
-                  "name"
-                ]
-              },
-              "objectIds": [
-                "column_customer_name",
-                "column_customer_contact_name_right"
-              ],
-              "summary": "This unlinked identity is a reviewer candidate, never an automatic pairing."
             }
           ],
           "conclusion": "The reviewer selected use-left without treating either successor as a proven continuation of the removed identity.",
@@ -1281,6 +1219,37 @@
               ],
               "property": "columnIds",
               "summary": "Changes columnIds."
+            },
+            {
+              "code": "identity-candidate-evidence",
+              "details": {
+                "baseNameTokens": [
+                  "name"
+                ],
+                "baseObjectId": "column_customer_name",
+                "baseStructuralSignature": "[\"text\",false,2]",
+                "candidateNameTokens": [
+                  "contact",
+                  "name"
+                ],
+                "candidateObjectId": "column_customer_contact_name_left",
+                "candidateStructuralSignature": "[\"text\",false,2]",
+                "codes": [
+                  "same-object-kind",
+                  "same-owner",
+                  "compatible-structural-signature",
+                  "shared-name-token"
+                ],
+                "eligible": true,
+                "sharedNameTokens": [
+                  "name"
+                ]
+              },
+              "objectIds": [
+                "column_customer_name",
+                "column_customer_contact_name_left"
+              ],
+              "summary": "This branch presents an unlinked reviewer candidate, never an automatic pairing."
             }
           ],
           "objectIds": [
@@ -1360,6 +1329,37 @@
               ],
               "property": "columnIds",
               "summary": "Changes columnIds."
+            },
+            {
+              "code": "identity-candidate-evidence",
+              "details": {
+                "baseNameTokens": [
+                  "name"
+                ],
+                "baseObjectId": "column_customer_name",
+                "baseStructuralSignature": "[\"text\",false,2]",
+                "candidateNameTokens": [
+                  "contact",
+                  "name"
+                ],
+                "candidateObjectId": "column_customer_contact_name_right",
+                "candidateStructuralSignature": "[\"text\",false,2]",
+                "codes": [
+                  "same-object-kind",
+                  "same-owner",
+                  "compatible-structural-signature",
+                  "shared-name-token"
+                ],
+                "eligible": true,
+                "sharedNameTokens": [
+                  "name"
+                ]
+              },
+              "objectIds": [
+                "column_customer_name",
+                "column_customer_contact_name_right"
+              ],
+              "summary": "This branch presents an unlinked reviewer candidate, never an automatic pairing."
             }
           ],
           "rule": {
@@ -1489,68 +1489,6 @@
               ],
               "property": "columnIds",
               "summary": "Base records the prior columnIds value."
-            },
-            {
-              "code": "identity-candidate-evidence",
-              "details": {
-                "baseNameTokens": [
-                  "name"
-                ],
-                "baseObjectId": "column_customer_name",
-                "baseStructuralSignature": "[\"text\",false,2]",
-                "candidateNameTokens": [
-                  "contact",
-                  "name"
-                ],
-                "candidateObjectId": "column_customer_contact_name_left",
-                "candidateStructuralSignature": "[\"text\",false,2]",
-                "codes": [
-                  "same-object-kind",
-                  "same-owner",
-                  "compatible-structural-signature",
-                  "shared-name-token"
-                ],
-                "eligible": true,
-                "sharedNameTokens": [
-                  "name"
-                ]
-              },
-              "objectIds": [
-                "column_customer_name",
-                "column_customer_contact_name_left"
-              ],
-              "summary": "This unlinked identity is a reviewer candidate, never an automatic pairing."
-            },
-            {
-              "code": "identity-candidate-evidence",
-              "details": {
-                "baseNameTokens": [
-                  "name"
-                ],
-                "baseObjectId": "column_customer_name",
-                "baseStructuralSignature": "[\"text\",false,2]",
-                "candidateNameTokens": [
-                  "contact",
-                  "name"
-                ],
-                "candidateObjectId": "column_customer_contact_name_right",
-                "candidateStructuralSignature": "[\"text\",false,2]",
-                "codes": [
-                  "same-object-kind",
-                  "same-owner",
-                  "compatible-structural-signature",
-                  "shared-name-token"
-                ],
-                "eligible": true,
-                "sharedNameTokens": [
-                  "name"
-                ]
-              },
-              "objectIds": [
-                "column_customer_name",
-                "column_customer_contact_name_right"
-              ],
-              "summary": "This unlinked identity is a reviewer candidate, never an automatic pairing."
             }
           ],
           "conclusion": "Lineage does not prove either new identity continues the removed identity; a reviewer must choose without heuristic pairing.",
@@ -1620,6 +1558,37 @@
               ],
               "property": "columnIds",
               "summary": "Changes columnIds."
+            },
+            {
+              "code": "identity-candidate-evidence",
+              "details": {
+                "baseNameTokens": [
+                  "name"
+                ],
+                "baseObjectId": "column_customer_name",
+                "baseStructuralSignature": "[\"text\",false,2]",
+                "candidateNameTokens": [
+                  "contact",
+                  "name"
+                ],
+                "candidateObjectId": "column_customer_contact_name_left",
+                "candidateStructuralSignature": "[\"text\",false,2]",
+                "codes": [
+                  "same-object-kind",
+                  "same-owner",
+                  "compatible-structural-signature",
+                  "shared-name-token"
+                ],
+                "eligible": true,
+                "sharedNameTokens": [
+                  "name"
+                ]
+              },
+              "objectIds": [
+                "column_customer_name",
+                "column_customer_contact_name_left"
+              ],
+              "summary": "This branch presents an unlinked reviewer candidate, never an automatic pairing."
             }
           ],
           "objectIds": [
@@ -1695,6 +1664,37 @@
               ],
               "property": "columnIds",
               "summary": "Changes columnIds."
+            },
+            {
+              "code": "identity-candidate-evidence",
+              "details": {
+                "baseNameTokens": [
+                  "name"
+                ],
+                "baseObjectId": "column_customer_name",
+                "baseStructuralSignature": "[\"text\",false,2]",
+                "candidateNameTokens": [
+                  "contact",
+                  "name"
+                ],
+                "candidateObjectId": "column_customer_contact_name_right",
+                "candidateStructuralSignature": "[\"text\",false,2]",
+                "codes": [
+                  "same-object-kind",
+                  "same-owner",
+                  "compatible-structural-signature",
+                  "shared-name-token"
+                ],
+                "eligible": true,
+                "sharedNameTokens": [
+                  "name"
+                ]
+              },
+              "objectIds": [
+                "column_customer_name",
+                "column_customer_contact_name_right"
+              ],
+              "summary": "This branch presents an unlinked reviewer candidate, never an automatic pairing."
             }
           ],
           "rule": {

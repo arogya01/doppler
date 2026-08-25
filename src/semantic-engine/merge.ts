@@ -369,6 +369,18 @@ function factFor(change: SemanticChange): ProofFact {
   };
 }
 
+function identityCandidateFact(
+  evidence: IdentityCandidateEvidence,
+): ProofFact {
+  return {
+    code: "identity-candidate-evidence",
+    summary:
+      "This branch presents an unlinked reviewer candidate, never an automatic pairing.",
+    objectIds: [evidence.baseObjectId, evidence.candidateObjectId],
+    details: cloneValue(evidence) as unknown as Readonly<Record<string, unknown>>,
+  };
+}
+
 function baseFactFor(change: SemanticChange): ProofFact {
   return change.kind === "added"
     ? {
@@ -451,7 +463,8 @@ interface MergeDecision {
   readonly wholeSnapshot?: boolean;
   readonly automaticMembers?: readonly MergeDecision[];
   readonly contestedFactLocators?: readonly ContestedFactLocator[];
-  readonly identityCandidateEvidence?: readonly IdentityCandidateEvidence[];
+  readonly leftIdentityCandidateEvidence?: readonly IdentityCandidateEvidence[];
+  readonly rightIdentityCandidateEvidence?: readonly IdentityCandidateEvidence[];
 }
 
 type OperationApplier = (input: {
@@ -620,6 +633,55 @@ function branchChangesRelatedToRemoval(
     }
   }
   return [...related].sort(compareText);
+}
+
+function lineageSuccessorLifecycle(
+  graph: ReturnType<typeof buildDependencyGraph>,
+  target: SchemaSnapshot,
+  addedIds: ReadonlySet<ObjectId>,
+  successorId: ObjectId,
+): readonly ObjectId[] {
+  if (!graph.ok) return [successorId];
+
+  const successorClosure = graph.value.ownedClosure(successorId);
+  const lifecycle = new Set(successorClosure);
+  for (const candidateId of [...addedIds].sort(compareText)) {
+    if (lifecycle.has(candidateId)) continue;
+    if (
+      !successorClosure.some((successorOwnedId) =>
+        graph.value.shortestDependencyPath(candidateId, successorOwnedId) !==
+          undefined
+      )
+    ) {
+      continue;
+    }
+
+    const candidate = ownObject(target, candidateId);
+    const directOwnerId = candidate && objectOwnerId(candidate);
+    if (directOwnerId === undefined) {
+      for (const ownedId of graph.value.ownedClosure(candidateId)) {
+        lifecycle.add(ownedId);
+      }
+      continue;
+    }
+    if (!addedIds.has(directOwnerId)) {
+      lifecycle.add(candidateId);
+      continue;
+    }
+
+    let addedOwnerRootId = directOwnerId;
+    let owner = ownObject(target, addedOwnerRootId);
+    while (owner) {
+      const ownerId = objectOwnerId(owner);
+      if (ownerId === undefined || !addedIds.has(ownerId)) break;
+      addedOwnerRootId = ownerId;
+      owner = ownObject(target, ownerId);
+    }
+    for (const ownedId of graph.value.ownedClosure(addedOwnerRootId)) {
+      lifecycle.add(ownedId);
+    }
+  }
+  return [...lifecycle].sort(compareText);
 }
 
 interface RemovalIntention {
@@ -839,6 +901,8 @@ function crossBranchDecisions(
       )
       .map(({ objectId }) => objectId),
   );
+  const leftAddedIds = new Set(leftAdditions.map(({ objectId }) => objectId));
+  const rightAddedIds = new Set(rightAdditions.map(({ objectId }) => objectId));
   const leftTargetGraph = buildDependencyGraph(leftDiff.target, registry);
   const rightTargetGraph = buildDependencyGraph(rightDiff.target, registry);
 
@@ -899,17 +963,23 @@ function crossBranchDecisions(
         closureIds.includes(oldId),
       );
       if (!leftRemoval || !rightRemoval) continue;
-      const leftSuccessorClosure = leftTargetGraph.ok
-        ? leftTargetGraph.value.ownedClosure(leftAddition.objectId)
-        : [leftAddition.objectId];
-      const rightSuccessorClosure = rightTargetGraph.ok
-        ? rightTargetGraph.value.ownedClosure(rightAddition.objectId)
-        : [rightAddition.objectId];
+      const leftSuccessorLifecycle = lineageSuccessorLifecycle(
+        leftTargetGraph,
+        leftDiff.target,
+        leftAddedIds,
+        leftAddition.objectId,
+      );
+      const rightSuccessorLifecycle = lineageSuccessorLifecycle(
+        rightTargetGraph,
+        rightDiff.target,
+        rightAddedIds,
+        rightAddition.objectId,
+      );
       const affectedIds = [...new Set([
         ...leftRemoval.affectedIds,
         ...rightRemoval.affectedIds,
-        ...leftSuccessorClosure,
-        ...rightSuccessorClosure,
+        ...leftSuccessorLifecycle,
+        ...rightSuccessorLifecycle,
         ...branchChangesRelatedToRemoval(
           leftDiff.changes,
           leftAddition.objectId,
@@ -932,10 +1002,8 @@ function crossBranchDecisions(
         affectedIds,
         leftChanges: changesForIds(leftGrouped, affectedIds),
         rightChanges: changesForIds(rightGrouped, affectedIds),
-        identityCandidateEvidence: [leftEvidence, rightEvidence].sort(
-          (left, right) =>
-            compareText(left.candidateObjectId, right.candidateObjectId),
-        ),
+        leftIdentityCandidateEvidence: [leftEvidence],
+        rightIdentityCandidateEvidence: [rightEvidence],
       });
     }
   }
@@ -1065,8 +1133,6 @@ function crossBranchDecisions(
   }
 
   // Different new identities claiming one address cannot be silently paired.
-  const leftAddedIds = new Set(leftAdditions.map(({ objectId }) => objectId));
-  const rightAddedIds = new Set(rightAdditions.map(({ objectId }) => objectId));
   const additionClosure = (
     graph: ReturnType<typeof buildDependencyGraph>,
     addedIds: ReadonlySet<ObjectId>,
@@ -1541,6 +1607,12 @@ function planDecisionComponents(
       continue;
     }
 
+    const leftIdentityCandidateEvidence = conflicts.flatMap(
+      ({ leftIdentityCandidateEvidence: evidence }) => evidence ?? [],
+    );
+    const rightIdentityCandidateEvidence = conflicts.flatMap(
+      ({ rightIdentityCandidateEvidence: evidence }) => evidence ?? [],
+    );
     components.push({
       outcome: "conflict",
       rule: conflicts.length === 1
@@ -1560,6 +1632,12 @@ function planDecisionComponents(
       ),
       ...(conflicts.length === 1 && conflicts[0]!.dependencyPath
         ? { dependencyPath: [...conflicts[0]!.dependencyPath] }
+        : {}),
+      ...(leftIdentityCandidateEvidence.length > 0
+        ? { leftIdentityCandidateEvidence }
+        : {}),
+      ...(rightIdentityCandidateEvidence.length > 0
+        ? { rightIdentityCandidateEvidence }
         : {}),
       applyChoice: "base",
     });
@@ -1590,16 +1668,6 @@ function decisionProof(
     const fact = baseFactFor(change);
     uniqueBaseFacts.set(stableValue(fact), fact);
   }
-  for (const evidence of decision.identityCandidateEvidence ?? []) {
-    const fact: ProofFact = {
-      code: "identity-candidate-evidence",
-      summary:
-        "This unlinked identity is a reviewer candidate, never an automatic pairing.",
-      objectIds: [evidence.baseObjectId, evidence.candidateObjectId],
-      details: cloneValue(evidence) as unknown as Readonly<Record<string, unknown>>,
-    };
-    uniqueBaseFacts.set(stableValue(fact), fact);
-  }
   return {
     proofKey: key,
     outcome: decision.outcome,
@@ -1618,8 +1686,18 @@ function decisionProof(
               details: { objectIds: [...decision.objectIds] },
             },
           ],
-    leftIntent: decision.leftChanges.map(factFor),
-    rightIntent: decision.rightChanges.map(factFor),
+    leftIntent: [
+      ...decision.leftChanges.map(factFor),
+      ...(decision.leftIdentityCandidateEvidence ?? []).map(
+        identityCandidateFact,
+      ),
+    ],
+    rightIntent: [
+      ...decision.rightChanges.map(factFor),
+      ...(decision.rightIdentityCandidateEvidence ?? []).map(
+        identityCandidateFact,
+      ),
+    ],
     rule: cloneValue(decision.rule),
     ...(decision.dependencyPath === undefined
       ? {}
