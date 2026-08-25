@@ -19,6 +19,7 @@ import {
   proposalId,
   revisionId,
   type ProjectId,
+  type SchemaOperation,
   type SchemaRevision,
   type SemanticEngine,
 } from "../semantic-engine";
@@ -339,31 +340,63 @@ test("exports canonical project JSON and imports it with identical history and i
 
 test("explicit identity pairing remaps the object, owners, and dependents and records evidence", async () => {
   const candidateId = objectId("column_customer_contact_name");
-  const candidateObjects = structuredClone(
-    commerceProjectDocument.revisions[commerceProjectIds.baseRevision]!.snapshot.objects,
-  ) as Record<string, any>;
-  candidateObjects[candidateId] = {
-    ...candidateObjects[commerceIds.customerName],
-    id: candidateId,
-    name: "contact_name",
-  };
-  delete candidateObjects[commerceIds.customerName];
-  candidateObjects[commerceIds.customers].columnIds = candidateObjects[
-    commerceIds.customers
-  ].columnIds.map((id: string) => id === commerceIds.customerName ? candidateId : id);
-  candidateObjects[commerceIds.customersNameIndex].columnIds = [candidateId];
-  const candidateRevisionId = revisionId("revision_candidate_identity");
+  const engine = createSemanticEngine(objectKindRegistry);
+  const candidateOperations: readonly SchemaOperation[] = [
+    { kind: "remove-object", objectId: commerceIds.customersNameIndex },
+    { kind: "remove-object", objectId: commerceIds.customerName },
+    {
+      kind: "add-column",
+      tableId: commerceIds.customers,
+      column: {
+        id: candidateId,
+        kind: "column",
+        namespace: "public",
+        name: "contact_name",
+        parentId: commerceIds.customers,
+        dataType: "text",
+        nullable: false,
+        position: 2,
+      },
+    },
+    {
+      kind: "add-index",
+      tableId: commerceIds.customers,
+      index: {
+        id: commerceIds.customersNameIndex,
+        kind: "index",
+        namespace: "public",
+        name: "customers_name_idx",
+        parentId: commerceIds.customers,
+        columnIds: [candidateId],
+        unique: false,
+      },
+    },
+  ];
+  const candidateRevisions: Record<string, SchemaRevision> = {};
+  let parentRevisionId = commerceProjectIds.baseRevision;
+  let snapshot = commerceProjectDocument.revisions[parentRevisionId]!.snapshot;
+  for (const [index, operation] of candidateOperations.entries()) {
+    const applied = engine.applyOperation({ snapshot, operation });
+    if (!applied.ok) throw new Error("Candidate history operation failed");
+    const id = revisionId(`revision_candidate_identity_${index}`);
+    candidateRevisions[id] = {
+      id,
+      parentIds: [parentRevisionId],
+      snapshot: applied.value.snapshot,
+      evidence: { kind: "operation", operation: applied.value.operation },
+      createdAt: `2026-08-25T00:03:0${index}.000Z`,
+    };
+    parentRevisionId = id;
+    snapshot = applied.value.snapshot;
+  }
+  const candidateRevisionId = parentRevisionId;
   const candidateBranchId = branchId("branch_candidate_identity");
-  const candidateRevision: SchemaRevision = {
-    id: candidateRevisionId,
-    parentIds: [commerceProjectIds.baseRevision],
-    snapshot: { formatVersion: 1, objects: candidateObjects } as any,
-    evidence: { kind: "operation", operation: { kind: "remove-object", objectId: commerceIds.customerName } },
-    createdAt: "2026-08-25T00:03:00.000Z",
-  };
   const identityProject: ProjectDocumentV1 = {
     ...commerceProjectDocument,
-    revisions: { ...commerceProjectDocument.revisions, [candidateRevisionId]: candidateRevision },
+    revisions: {
+      ...commerceProjectDocument.revisions,
+      ...candidateRevisions,
+    },
     branches: {
       ...commerceProjectDocument.branches,
       [candidateBranchId]: {
@@ -534,6 +567,42 @@ test("rejects malformed portable JSON without writing", async () => {
     problems: [{ kind: "project-import-failed" }],
   });
   expect(repository.saveCount).toBe(0);
+});
+
+test("rejects forged operation evidence without replacing the stored project", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const forged = structuredClone(commerceProjectDocument);
+  const operationRevision = forged.revisions[commerceProjectIds.leftRevision]!;
+  if (operationRevision.evidence.kind !== "operation") {
+    throw new Error("Expected operation revision fixture");
+  }
+  (operationRevision.evidence as any).operation = {
+    kind: "rename-object",
+    objectId: commerceIds.customerEmail,
+    name: "forged_email_address",
+  };
+
+  expect(await workspace.execute({
+    kind: "import-project-json",
+    json: JSON.stringify(forged),
+  })).toMatchObject({
+    ok: false,
+    problems: [{
+      kind: "project-import-failed",
+      problems: [{
+        kind: "invalid-stored-operation-revision",
+        revisionId: commerceProjectIds.leftRevision,
+        reason: "snapshot-mismatch",
+      }],
+    }],
+  });
+  expect(repository.saveCount).toBe(0);
+  expect(await repository.load(commerceProjectIds.project)).toEqual(
+    commerceProjectDocument,
+  );
 });
 
 test("rejects forged finalized provenance during project import without writing", async () => {

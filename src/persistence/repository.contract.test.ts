@@ -2,6 +2,7 @@ import Dexie, { type Dexie as DexieDatabase } from "dexie";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+  commerceIds,
   commerceProjectDocument,
   commerceProjectIds,
 } from "../fixtures/commerce-project";
@@ -124,6 +125,20 @@ function forgeFinalizedSnapshot(document: ProjectDocumentV1): ProjectDocumentV1 
   return forged;
 }
 
+function forgeOperationEvidence(document: ProjectDocumentV1): ProjectDocumentV1 {
+  const forged = structuredClone(document);
+  const revision = forged.revisions[commerceProjectIds.leftRevision]!;
+  if (revision.evidence.kind !== "operation") {
+    throw new Error("Expected operation revision fixture");
+  }
+  (revision.evidence as any).operation = {
+    kind: "rename-object",
+    objectId: commerceIds.customerEmail,
+    name: "forged_email_address",
+  };
+  return forged;
+}
+
 describe.each([
   ["memory", memoryHarness],
   ["indexeddb", indexedDbHarness],
@@ -191,6 +206,22 @@ describe.each([
       reason: "invalid-project-document",
     });
     expect(await repository.load(commerceProjectIds.project)).toEqual(valid);
+  });
+
+  test("rejects forged operation evidence and preserves the valid document", async () => {
+    const repository = track(createHarness());
+    await repository.save(commerceProjectDocument);
+
+    await expect(
+      repository.save(forgeOperationEvidence(commerceProjectDocument)),
+    ).rejects.toMatchObject({
+      name: "RepositoryFailure",
+      operation: "save",
+      reason: "invalid-project-document",
+    });
+    expect(await repository.load(commerceProjectIds.project)).toEqual(
+      commerceProjectDocument,
+    );
   });
 
   test("returns null for a missing project", async () => {
@@ -301,6 +332,26 @@ describe("indexeddb corruption boundary", () => {
   test("rejects forged finalized provenance loaded from raw storage", async () => {
     const source = new InMemoryProjectRepository();
     const forged = forgeFinalizedSnapshot(await finalizedProject(source));
+    const harness = corruptIndexedDbHarness();
+    await writeRawRow(harness.name, harness.dependencies, {
+      id: forged.id,
+      name: forged.name,
+      updatedAt: forged.updatedAt,
+      document: forged,
+    });
+
+    await expect(harness.repository.load(forged.id)).rejects.toMatchObject({
+      operation: "load",
+      reason: "invalid-stored-project-document",
+    });
+    await expect(harness.repository.list()).rejects.toMatchObject({
+      operation: "list",
+      reason: "invalid-stored-project-document",
+    });
+  });
+
+  test("rejects forged operation evidence loaded from raw storage", async () => {
+    const forged = forgeOperationEvidence(commerceProjectDocument);
     const harness = corruptIndexedDbHarness();
     await writeRawRow(harness.name, harness.dependencies, {
       id: forged.id,

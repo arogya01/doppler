@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
 import {
+  commerceIds,
   commerceProjectDocument,
   commerceProjectIds,
 } from "../fixtures/commerce-project";
 import {
   branchId,
   conflictId,
+  objectId,
   proposalId,
   revisionId,
 } from "../semantic-engine";
@@ -110,6 +112,51 @@ test("rejects stale stored resolutions during semantic replay", () => {
         kind: "invalid-conflict-resolution",
         reason: "stale-conflict",
       }],
+    }],
+  });
+});
+
+test("rejects operation evidence that does not reproduce its stored snapshot", () => {
+  const forged = structuredClone(commerceProjectDocument);
+  const revision = forged.revisions[commerceProjectIds.leftRevision]!;
+  if (revision.evidence.kind !== "operation") {
+    throw new Error("Expected operation revision fixture");
+  }
+  (revision.evidence as any).operation = {
+    kind: "rename-object",
+    objectId: commerceIds.customerEmail,
+    name: "forged_email_address",
+  };
+
+  expect(validateProjectDocumentIntegrity(forged)).toEqual({
+    ok: false,
+    problems: [{
+      kind: "invalid-stored-operation-revision",
+      revisionId: commerceProjectIds.leftRevision,
+      reason: "snapshot-mismatch",
+    }],
+  });
+});
+
+test("rejects stored operations that cannot be applied to their parent", () => {
+  const forged = structuredClone(commerceProjectDocument);
+  const revision = forged.revisions[commerceProjectIds.leftRevision]!;
+  if (revision.evidence.kind !== "operation") {
+    throw new Error("Expected operation revision fixture");
+  }
+  (revision.evidence as any).operation = {
+    kind: "rename-object",
+    objectId: objectId("missing_object"),
+    name: "unreachable",
+  };
+
+  expect(validateProjectDocumentIntegrity(forged)).toEqual({
+    ok: false,
+    problems: [{
+      kind: "invalid-stored-operation-revision",
+      revisionId: commerceProjectIds.leftRevision,
+      reason: "apply-failed",
+      problems: [{ kind: "missing-object", objectId: objectId("missing_object") }],
     }],
   });
 });

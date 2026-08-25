@@ -3,6 +3,7 @@ import {
   createSemanticEngine,
   type ConflictId,
   type ProposalId,
+  type RevisionId,
   type SemanticProblem,
 } from "../semantic-engine";
 import {
@@ -23,9 +24,17 @@ export interface InvalidStoredProposalProblem {
   readonly conflictIds?: readonly ConflictId[];
 }
 
+export interface InvalidStoredOperationRevisionProblem {
+  readonly kind: "invalid-stored-operation-revision";
+  readonly revisionId: RevisionId;
+  readonly reason: "apply-failed" | "snapshot-mismatch";
+  readonly problems?: readonly SemanticProblem[];
+}
+
 export type ProjectIntegrityProblem =
   | ProjectFormatProblem
-  | InvalidStoredProposalProblem;
+  | InvalidStoredProposalProblem
+  | InvalidStoredOperationRevisionProblem;
 
 export type ProjectIntegrityResult =
   | { readonly ok: true; readonly value: ProjectDocumentV1 }
@@ -60,7 +69,37 @@ export function validateProjectDocumentIntegrity(
   const parsed = parseProjectDocument(input);
   if (!parsed.ok) return parsed;
   const document = parsed.value;
-  const problems: InvalidStoredProposalProblem[] = [];
+  const problems: (
+    | InvalidStoredProposalProblem
+    | InvalidStoredOperationRevisionProblem
+  )[] = [];
+
+  for (const revision of Object.values(document.revisions).sort((left, right) =>
+    compareCodeUnits(left.id, right.id),
+  )) {
+    if (revision.evidence.kind !== "operation") continue;
+    const parent = document.revisions[revision.parentIds[0]!]!;
+    const applied = semanticEngine.applyOperation({
+      snapshot: parent.snapshot,
+      operation: revision.evidence.operation,
+    });
+    if (!applied.ok) {
+      problems.push({
+        kind: "invalid-stored-operation-revision",
+        revisionId: revision.id,
+        reason: "apply-failed",
+        problems: applied.problems,
+      });
+      continue;
+    }
+    if (!canonicallyEqual(applied.value.snapshot, revision.snapshot)) {
+      problems.push({
+        kind: "invalid-stored-operation-revision",
+        revisionId: revision.id,
+        reason: "snapshot-mismatch",
+      });
+    }
+  }
 
   for (const proposal of Object.values(document.proposals).sort((left, right) =>
     compareCodeUnits(left.id, right.id),

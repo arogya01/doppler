@@ -34,6 +34,7 @@ export {
 } from "./commands";
 export {
   validateProjectDocumentIntegrity,
+  type InvalidStoredOperationRevisionProblem,
   type InvalidStoredProposalProblem,
   type ProjectIntegrityProblem,
   type ProjectIntegrityResult,
