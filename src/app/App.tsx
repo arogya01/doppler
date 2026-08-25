@@ -168,6 +168,7 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
       {view?.kind === "branch-comparison" ? (
         <CompareView
           view={view}
+          pending={state.pending}
           onReview={() =>
             void state.run({
               kind: "analyze-merge",
@@ -213,6 +214,7 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
       {view?.kind === "export" ? (
         <ExportView
           view={view}
+          pending={state.pending}
           onBack={() =>
             void state.run({ kind: "open-project", projectId: view.projectId })
           }

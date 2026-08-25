@@ -16,6 +16,13 @@ type ProjectView = Extract<WorkspaceView, { kind: "project" }>;
 type ProjectBranch = ProjectView["branches"][number];
 type FinalizedProposal = Extract<ProposalSummary, { status: "finalized" }>;
 
+interface ColumnEdit {
+  readonly branchId: BranchId;
+  readonly objectId: ObjectId;
+  readonly dataType?: SupportedDataType;
+  readonly nullable?: boolean;
+}
+
 interface BranchesViewProps {
   readonly view: ProjectView;
   readonly pending: boolean;
@@ -134,9 +141,11 @@ export function BranchesView({
     selectedLeft !== selectedRight;
 
   const [newBranchName, setNewBranchName] = useState("");
-  const [fromRevisionId, setFromRevisionId] = useState<RevisionId | "">(
-    view.branches[0]?.headRevisionId ?? "",
+  const [fromBranchId, setFromBranchId] = useState<BranchId | "">(
+    view.branches[0]?.id ?? "",
   );
+  const sourceBranch =
+    view.branches.find(({ id }) => id === fromBranchId) ?? view.branches[0];
   const [operationBranchName, setOperationBranchName] = useState(
     candidates[0]?.name ?? view.branches[0]?.name ?? "",
   );
@@ -154,8 +163,38 @@ export function BranchesView({
     "rename-object" | "change-column" | "remove-object"
   >("rename-object");
   const [newObjectName, setNewObjectName] = useState("");
-  const [dataType, setDataType] = useState<SupportedDataType>("text");
-  const [nullable, setNullable] = useState(false);
+  const [columnEdit, setColumnEdit] = useState<ColumnEdit | null>(null);
+  const selectedColumn =
+    selectedObject?.kind === "column" ? selectedObject : null;
+  const activeColumnEdit =
+    selectedColumn &&
+    columnEdit !== null &&
+    columnEdit.branchId === operationBranch?.id &&
+    columnEdit.objectId === selectedColumn.id
+      ? columnEdit
+      : null;
+  const dataType =
+    activeColumnEdit?.dataType ?? selectedColumn?.dataType ?? "text";
+  const nullable =
+    activeColumnEdit?.nullable ?? selectedColumn?.nullable ?? false;
+  const hasColumnEdit =
+    activeColumnEdit?.dataType !== undefined ||
+    activeColumnEdit?.nullable !== undefined;
+
+  function updateColumnEdit(edit: Pick<ColumnEdit, "dataType" | "nullable">) {
+    if (!operationBranch || !selectedColumn) return;
+    setColumnEdit((current) => {
+      const editsSelectedColumn =
+        current?.branchId === operationBranch.id &&
+        current.objectId === selectedColumn.id;
+      return {
+        ...(editsSelectedColumn
+          ? current
+          : { branchId: operationBranch.id, objectId: selectedColumn.id }),
+        ...edit,
+      };
+    });
+  }
 
   function submitOperation() {
     if (!operationBranch || !selectedObject) return;
@@ -166,12 +205,18 @@ export function BranchesView({
         name: newObjectName,
       });
     } else if (operationKind === "change-column") {
+      if (!activeColumnEdit) return;
       onApplyOperation(operationBranch.id, {
         kind: "change-column",
         objectId: selectedObject.id,
-        dataType,
-        nullable,
+        ...(activeColumnEdit.dataType === undefined
+          ? {}
+          : { dataType: activeColumnEdit.dataType }),
+        ...(activeColumnEdit.nullable === undefined
+          ? {}
+          : { nullable: activeColumnEdit.nullable }),
       });
+      setColumnEdit(null);
     } else {
       onApplyOperation(operationBranch.id, {
         kind: "remove-object",
@@ -205,8 +250,8 @@ export function BranchesView({
           className="mt-4 grid gap-4 border-y border-slate-200 py-5 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
           onSubmit={(event) => {
             event.preventDefault();
-            if (newBranchName.trim() && fromRevisionId) {
-              onCreateBranch(newBranchName.trim(), fromRevisionId);
+            if (newBranchName.trim() && sourceBranch) {
+              onCreateBranch(newBranchName.trim(), sourceBranch.headRevisionId);
               setNewBranchName("");
             }
           }}
@@ -216,12 +261,12 @@ export function BranchesView({
             <input className="field" value={newBranchName} onChange={(event) => setNewBranchName(event.target.value)} />
           </label>
           <label className="grid gap-2 text-sm font-medium text-slate-700">
-            Starting revision
-            <select className="field" value={fromRevisionId} onChange={(event) => setFromRevisionId(event.target.value as RevisionId)}>
-              {view.branches.map((branch) => <option key={branch.id} value={branch.headRevisionId}>{branch.name}</option>)}
+            Starting branch
+            <select className="field" value={sourceBranch?.id ?? ""} onChange={(event) => setFromBranchId(event.target.value as BranchId)}>
+              {view.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
           </label>
-          <button type="submit" className="primary-button" disabled={pending || !newBranchName.trim() || !fromRevisionId}>
+          <button type="submit" className="primary-button" disabled={pending || !newBranchName.trim() || !sourceBranch}>
             Create branch
           </button>
         </form>
@@ -261,12 +306,12 @@ export function BranchesView({
               <>
                 <label className="grid gap-2 text-sm font-medium text-slate-700">
                   Data type
-                  <select className="field" value={dataType} onChange={(event) => setDataType(event.target.value as SupportedDataType)}>
+                  <select className="field" value={dataType} onChange={(event) => updateColumnEdit({ dataType: event.target.value as SupportedDataType })}>
                     {supportedDataTypes.map((value) => <option key={value} value={value}>{value}</option>)}
                   </select>
                 </label>
                 <label className="flex items-center gap-3 self-end pb-3 text-sm font-medium text-slate-700">
-                  <input type="checkbox" checked={nullable} onChange={(event) => setNullable(event.target.checked)} />
+                  <input type="checkbox" checked={nullable} onChange={(event) => updateColumnEdit({ nullable: event.target.checked })} />
                   Nullable
                 </label>
               </>
@@ -275,7 +320,7 @@ export function BranchesView({
               <button
                 type="submit"
                 className="primary-button"
-                disabled={pending || !selectedObject || (operationKind === "rename-object" && !newObjectName.trim()) || (operationKind === "change-column" && selectedObject.kind !== "column")}
+                disabled={pending || !selectedObject || (operationKind === "rename-object" && !newObjectName.trim()) || (operationKind === "change-column" && (!selectedColumn || !hasColumnEdit))}
               >
                 Apply change
               </button>
@@ -329,7 +374,7 @@ export function BranchesView({
                     </p>
                   </div>
                   {proposal.status === "draft" ? (
-                    <button type="button" className="secondary-button shrink-0" onClick={() => onOpenProposal(proposal)}>Resume review</button>
+                    <button type="button" className="secondary-button shrink-0" disabled={pending} onClick={() => onOpenProposal(proposal)}>Resume review</button>
                   ) : null}
                 </div>
                 {proposal.status === "finalized" ? (

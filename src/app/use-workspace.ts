@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type {
   ProjectWorkspace,
   WorkspaceCommand,
@@ -17,40 +17,41 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
   const [lastCommand, setLastCommand] = useState<WorkspaceCommand | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [fatal, setFatal] = useState<SafeDiagnostic | null>(null);
+  const active = useRef(false);
 
   async function run(command: WorkspaceCommand) {
+    if (active.current) return;
+    active.current = true;
     setPending(true);
     setLastCommand(command);
     setProblems([]);
-    if (!workspace) {
-      setPending(false);
-      setProblems([
-        {
-          kind: "persistence-problem",
-          operation: "load",
-          reason: "workspace-not-configured",
-        },
-      ]);
-      setAnnouncement("The local workspace is not available.");
-      return;
-    }
-    let result;
     try {
-      result = await workspace.execute(command);
+      if (!workspace) {
+        setProblems([
+          {
+            kind: "persistence-problem",
+            operation: "load",
+            reason: "workspace-not-configured",
+          },
+        ]);
+        setAnnouncement("The local workspace is not available.");
+        return;
+      }
+      const result = await workspace.execute(command);
+      if (result.ok) {
+        setView(result.view);
+        setProblems([]);
+        setAnnouncement("Workspace updated.");
+      } else {
+        setProblems(result.problems);
+        setAnnouncement("The action needs attention.");
+      }
     } catch (error) {
-      setPending(false);
       setFatal(safeDiagnosticFromError(error, command.kind));
       setAnnouncement("The workspace stopped unexpectedly.");
-      return;
-    }
-    setPending(false);
-    if (result.ok) {
-      setView(result.view);
-      setProblems([]);
-      setAnnouncement("Workspace updated.");
-    } else {
-      setProblems(result.problems);
-      setAnnouncement("The action needs attention.");
+    } finally {
+      active.current = false;
+      setPending(false);
     }
   }
 

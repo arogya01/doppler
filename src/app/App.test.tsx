@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { proofScenarios, type MergeProofScenario } from "../fixtures/proof-scenarios";
@@ -15,6 +15,7 @@ import {
   objectId,
   projectId,
   proposalId,
+  revisionId,
   type MergeProposalContent,
 } from "../semantic-engine";
 import { App } from "./App";
@@ -130,8 +131,9 @@ function reviewerWorkspace() {
             kind: "export",
             projectId: projectView.projectId,
             format: "schema-sql",
-            branchName: command.resultBranchName,
             revisionId: command.revisionId,
+            resultBranchId: command.resultBranchId,
+            resultBranchName: command.resultBranchName,
             value: 'CREATE TABLE "public"."orders" ();\n',
           },
         };
@@ -337,6 +339,41 @@ test("previews a semantic comparison before opening a proof review", async () =>
   expect(screen.getByRole("heading", { name: "checkout + reporting" })).toBeVisible();
 });
 
+test("rejects a second review command while the first is still active", async () => {
+  const user = userEvent.setup();
+  let resolveReview!: (result: WorkspaceResult) => void;
+  const delayedReview = new Promise<WorkspaceResult>((resolve) => {
+    resolveReview = resolve;
+  });
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "compare-branches") {
+      return { ok: true, view: branchComparisonView() };
+    }
+    if (command.kind === "analyze-merge") return delayedReview;
+    return { ok: true, view: projectView };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+
+  const reviewButton = screen.getByRole("button", { name: "Review merge" });
+  act(() => {
+    reviewButton.click();
+    reviewButton.click();
+  });
+
+  expect(
+    execute.mock.calls.filter(([command]) => command.kind === "analyze-merge"),
+  ).toHaveLength(1);
+  expect(reviewButton).toBeDisabled();
+  await act(async () => {
+    resolveReview({ ok: true, view: reviewView(false) });
+    await delayedReview;
+  });
+  expect(screen.getByRole("heading", { name: "checkout + reporting" })).toBeVisible();
+});
+
 test("creates one named result branch and shows its canonical SQL", async () => {
   const user = userEvent.setup();
   const { workspace, commands } = reviewerWorkspace();
@@ -400,6 +437,75 @@ test("submits supported SQL without duplicating the engine's identity allocation
   expect(execute).toHaveBeenCalledOnce();
   expect(execute.mock.calls[0]?.[0]).toMatchObject({ kind: "import-sql" });
   expect(execute.mock.calls[0]?.[0]).not.toHaveProperty("objectIds");
+});
+
+test("creates a branch from the selected branch's latest head", async () => {
+  const user = userEvent.setup();
+  const advancedHead = revisionId("revision_checkout_advanced");
+  let currentProject = projectView;
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: currentProject };
+    if (command.kind === "apply-operation") {
+      currentProject = {
+        ...currentProject,
+        branches: currentProject.branches.map((branch) =>
+          branch.id === conflictScenario.pins.left.branchId
+            ? { ...branch, headRevisionId: advancedHead }
+            : branch,
+        ),
+      };
+    }
+    return { ok: true, view: currentProject };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.selectOptions(screen.getByLabelText("Starting branch"), "checkout");
+  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
+  await user.clear(screen.getByLabelText("New object name"));
+  await user.type(screen.getByLabelText("New object name"), "renamed_object");
+  await user.click(screen.getByRole("button", { name: "Apply change" }));
+  await user.type(screen.getByLabelText("New branch name"), "after-change");
+  await user.click(screen.getByRole("button", { name: "Create branch" }));
+
+  expect(
+    execute.mock.calls.find(([command]) => command.kind === "create-branch")?.[0],
+  ).toMatchObject({
+    kind: "create-branch",
+    fromRevisionId: advancedHead,
+  });
+});
+
+test("changing column nullability preserves its current data type", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => ({
+    ok: true,
+    view: command.kind === "reset-demo" ? projectView : projectView,
+  }));
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
+  await user.selectOptions(screen.getByLabelText("Change type"), "change-column");
+  await user.selectOptions(
+    screen.getByLabelText("Object to change"),
+    "column_order_customer_id",
+  );
+
+  expect(screen.getByLabelText("Data type")).toHaveValue("uuid");
+  await user.click(screen.getByLabelText("Nullable"));
+  await user.click(screen.getByRole("button", { name: "Apply change" }));
+  expect(
+    execute.mock.calls.find(([command]) => command.kind === "apply-operation")?.[0],
+  ).toMatchObject({
+    kind: "apply-operation",
+    operation: {
+      kind: "change-column",
+      objectId: objectId("column_order_customer_id"),
+      nullable: true,
+    },
+  });
+  expect(
+    execute.mock.calls.find(([command]) => command.kind === "apply-operation")?.[0],
+  ).not.toHaveProperty("operation.dataType");
 });
 
 test("creates collision-free identities for repeated browser actions", () => {
@@ -644,7 +750,8 @@ test("exports a finalized schema and a migration from the selected pinned parent
           format: "schema-sql",
           value: "CREATE TABLE public.orders ();",
           revisionId: command.revisionId,
-          branchName: "checkout-merged",
+          resultBranchId: branchId("branch_result_ui"),
+          resultBranchName: "checkout-merged",
         },
       };
     }
@@ -657,8 +764,11 @@ test("exports a finalized schema and a migration from the selected pinned parent
           format: "migration-sql",
           value: "ALTER TABLE public.orders;",
           fromRevisionId: command.fromRevisionId,
-          revisionId: command.toRevisionId,
-          branchName: "checkout-merged",
+          toRevisionId: command.toRevisionId,
+          sourceBranchId: conflictScenario.pins.right.branchId,
+          sourceBranchName: "reporting",
+          targetBranchId: branchId("branch_result_ui"),
+          targetBranchName: "checkout-merged",
         },
       };
     }
@@ -683,6 +793,14 @@ test("exports a finalized schema and a migration from the selected pinned parent
   );
   await user.click(screen.getByRole("button", { name: "Export migration" }));
 
+  expect(
+    screen.getByRole("heading", {
+      name: "Migration from reporting to checkout-merged",
+    }),
+  ).toBeVisible();
+  expect(screen.getByText(conflictScenario.pins.right.revisionId)).toBeVisible();
+  expect(screen.getByText(finalizedRevisionId)).toBeVisible();
+  expect(screen.queryByText(/backup/i)).not.toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Migration SQL" })).toHaveValue("ALTER TABLE public.orders;");
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({
     kind: "prepare-migration-export",

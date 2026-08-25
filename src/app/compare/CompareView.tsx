@@ -41,9 +41,11 @@ function Intention({
 
 export function CompareView({
   view,
+  pending,
   onReview,
 }: {
   readonly view: Extract<WorkspaceView, { kind: "branch-comparison" }>;
+  readonly pending: boolean;
   readonly onReview: () => void;
 }) {
   return (
@@ -65,7 +67,7 @@ export function CompareView({
         <Intention side="left" branchName={view.leftBranchName} diff={view.baseToLeftDiff} />
         <Intention side="right" branchName={view.rightBranchName} diff={view.baseToRightDiff} />
       </div>
-      <button type="button" className="primary-button mt-8" onClick={onReview}>
+      <button type="button" className="primary-button mt-8" onClick={onReview} disabled={pending}>
         Review merge
       </button>
     </section>
