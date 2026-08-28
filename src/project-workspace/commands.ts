@@ -13,6 +13,7 @@ import type {
   SemanticProblem,
   ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import type { ConsumerEvidence } from "../consumer-impact/model";
 import type {
   ImportSqlProblem,
   MigrationRenderingProblem,
@@ -158,6 +159,7 @@ export type WorkspaceView =
       readonly proposal: MergeProposalContent;
       readonly conflicts: MergeProposalContent["conflicts"];
       readonly ready: boolean;
+      readonly consumerEvidence: ConsumerEvidence;
     }
   | WorkspaceExportView;
 

@@ -25,6 +25,7 @@ import {
   type SemanticEngine,
 } from "../semantic-engine";
 import { InMemoryProjectRepository } from "../persistence/in-memory";
+import { consumerId } from "../consumer-impact/model";
 import type { ProjectDocumentV1 } from "./project-document";
 import { validateProjectDocumentIntegrity } from "./project-integrity";
 import { createProjectWorkspace } from "./workspace";
@@ -39,6 +40,110 @@ class CountingRepository implements ProjectRepository {
     return this.inner.save(document);
   }
 }
+
+test("exposes only matching declared consumer targets for the reviewed project", async () => {
+  const repository = new InMemoryProjectRepository();
+  const workspace = createProjectWorkspace({
+    repository,
+    demoProject: commerceProjectDocument,
+    consumerInventory: {
+      kind: "declared",
+      coverage: "incomplete",
+      consumers: [
+        {
+          id: consumerId("consumer_customer_portal"),
+          projectId: commerceProjectIds.project,
+          displayName: "Customer portal",
+          targetObjectIds: [commerceIds.customerEmail, commerceIds.customerName],
+          source: { kind: "service-manifest", label: "customer-portal/schema.yml" },
+          lastVerifiedAt: "2026-08-28T00:00:00.000Z",
+        },
+        {
+          id: consumerId("consumer_unrelated_project"),
+          projectId: projectId("project_other"),
+          displayName: "Unrelated project",
+          targetObjectIds: [commerceIds.customerEmail],
+          source: { kind: "owner-declaration", label: "Data platform" },
+          lastVerifiedAt: "2026-08-28T00:00:00.000Z",
+        },
+      ],
+    },
+  });
+
+  await workspace.execute({ kind: "reset-demo" });
+  expect(await repository.load(commerceProjectIds.project)).toEqual(
+    commerceProjectDocument,
+  );
+  const reviewed = await workspace.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_consumer_impact"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-28T00:01:00.000Z",
+  });
+
+  expect(reviewed).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      ready: true,
+      consumerEvidence: {
+        kind: "declared",
+        coverage: "incomplete",
+        consumers: [
+          {
+            id: consumerId("consumer_customer_portal"),
+            targetObjectIds: [commerceIds.customerEmail],
+          },
+        ],
+      },
+    },
+  });
+});
+
+test("retains incomplete declared coverage when no consumer targets are affected", async () => {
+  const repository = new InMemoryProjectRepository();
+  const workspace = createProjectWorkspace({
+    repository,
+    demoProject: commerceProjectDocument,
+    consumerInventory: {
+      kind: "declared",
+      coverage: "incomplete",
+      consumers: [
+        {
+          id: consumerId("consumer_unaffected"),
+          projectId: commerceProjectIds.project,
+          displayName: "Billing service",
+          targetObjectIds: [commerceIds.paymentReference],
+          source: { kind: "owner-declaration", label: "Billing team" },
+          lastVerifiedAt: "2026-08-28T00:00:00.000Z",
+        },
+      ],
+    },
+  });
+
+  await workspace.execute({ kind: "reset-demo" });
+  expect(await workspace.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_no_consumer_impact"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-28T00:01:00.000Z",
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      ready: true,
+      consumerEvidence: {
+        kind: "declared",
+        coverage: "incomplete",
+        consumers: [],
+      },
+    },
+  });
+});
 
 test("finalizes a pinned proposal into a new branch without moving inputs", async () => {
   const repository = new InMemoryProjectRepository();
@@ -69,7 +174,11 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
   });
   expect(analyzed).toMatchObject({
     ok: true,
-    view: { kind: "review", conflicts: [] },
+    view: {
+      kind: "review",
+      conflicts: [],
+      consumerEvidence: { kind: "unavailable" },
+    },
   });
 
   const finalized = await workspace.execute({

@@ -25,6 +25,7 @@ import {
   type SemanticEngine,
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import type { ConsumerEvidence, DeclaredConsumer } from "../consumer-impact/model";
 import {
   serializeProjectDocument,
   type ProjectDocumentV1,
@@ -47,6 +48,7 @@ export interface CreateProjectWorkspaceInput {
   readonly semanticEngine?: SemanticEngine;
   readonly postgresAdapter?: typeof postgresSchema;
   readonly nextObjectId?: () => ObjectId;
+  readonly consumerInventory?: ConsumerEvidence;
 }
 
 const defaultEngine = createSemanticEngine(objectKindRegistry);
@@ -111,6 +113,7 @@ function reviewView(
   document: ProjectDocumentV1,
   proposal: StoredMergeProposalV1,
   analysis: MergeProposalContent,
+  consumerInventory: ConsumerEvidence,
 ): Extract<WorkspaceView, { kind: "review" }> {
   const leftBranch = document.branches[proposal.leftBranchId]!;
   const rightBranch = document.branches[proposal.rightBranchId]!;
@@ -130,6 +133,38 @@ function reviewView(
     ready:
       analysis.conflicts.length === 0 &&
       analysis.validation.every((entry) => entry.ok),
+    consumerEvidence: consumerEvidenceForReview(
+      consumerInventory,
+      document.id,
+      analysis,
+    ),
+  };
+}
+
+function consumerEvidenceForReview(
+  inventory: ConsumerEvidence,
+  projectId: ProjectId,
+  analysis: MergeProposalContent,
+): ConsumerEvidence {
+  if (inventory.kind === "unavailable") return inventory;
+
+  const affectedObjectIds = new Set(
+    analysis.proofs.flatMap((proof) => proof.objectIds),
+  );
+  const consumers: DeclaredConsumer[] = [];
+  for (const consumer of inventory.consumers) {
+    if (consumer.projectId !== projectId) continue;
+    const targetObjectIds = consumer.targetObjectIds.filter((objectId) =>
+      affectedObjectIds.has(objectId),
+    );
+    if (targetObjectIds.length > 0) {
+      consumers.push({ ...consumer, targetObjectIds });
+    }
+  }
+  return {
+    kind: "declared",
+    coverage: inventory.coverage,
+    consumers,
   };
 }
 
@@ -374,6 +409,7 @@ export function createProjectWorkspace(
     semanticEngine = defaultEngine,
     postgresAdapter = postgresSchema,
     nextObjectId,
+    consumerInventory = { kind: "unavailable" },
   } = input;
 
   async function loadProject(
@@ -476,7 +512,15 @@ export function createProjectWorkspace(
         proposal,
       );
       return analysis.ok
-        ? { ok: true, view: reviewView(document, proposal, analysis.value) }
+        ? {
+            ok: true,
+            view: reviewView(
+              document,
+              proposal,
+              analysis.value,
+              consumerInventory,
+            ),
+          }
         : analysis;
     }
 
@@ -720,6 +764,7 @@ export function createProjectWorkspace(
           saved,
           saved.proposals[proposal.id]!,
           analysis.value,
+          consumerInventory,
         ),
       );
     }
@@ -883,6 +928,7 @@ export function createProjectWorkspace(
           saved,
           saved.proposals[nextProposal.id]!,
           analysis.value,
+          consumerInventory,
         ),
       );
     }
