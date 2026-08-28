@@ -59,7 +59,10 @@ function forgedFinalizedDocument(): ProjectDocumentV1 {
         leftBranchId: commerceProjectIds.leftBranch,
         rightBranchId: commerceProjectIds.rightBranch,
         resultBranchId,
-        resolutions: [],
+        resolutions: [{
+          kind: "use-right",
+          conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
+        }],
         status: "finalized",
         finalizedRevisionId: mergeRevisionId,
       },

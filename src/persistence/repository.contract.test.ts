@@ -8,7 +8,13 @@ import {
 } from "../fixtures/commerce-project";
 import type { ProjectDocumentV1 } from "../project-workspace/project-document";
 import { createProjectWorkspace } from "../project-workspace/workspace";
-import { branchId, projectId, proposalId, revisionId } from "../semantic-engine";
+import {
+  branchId,
+  conflictId,
+  projectId,
+  proposalId,
+  revisionId,
+} from "../semantic-engine";
 import { InMemoryProjectRepository } from "./in-memory";
 import {
   IndexedDbProjectRepository,
@@ -102,6 +108,16 @@ async function finalizedProject(
     leftBranchId: commerceProjectIds.leftBranch,
     rightBranchId: commerceProjectIds.rightBranch,
     updatedAt: "2026-08-25T05:00:00.000Z",
+  });
+  await workspace.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_repository_integrity"),
+    resolution: {
+      kind: "use-right",
+      conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
+    },
+    updatedAt: "2026-08-25T05:00:30.000Z",
   });
   await workspace.execute({
     kind: "finalize-merge",

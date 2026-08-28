@@ -19,14 +19,20 @@ test("desktop evaluator completes the proof-based demo journey @desktop", async 
   ).toBeVisible();
   await page.getByRole("button", { name: "Compare branches" }).click();
   await expect(
-    page.getByRole("heading", { name: "Base → customer-experience" }),
+    page.getByRole("heading", { name: "Base → checkout" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Base → query-performance" }),
+    page.getByRole("heading", { name: "Base → reporting" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Review merge" }).click();
 
-  await expect(page.getByText("Both intentions can survive.")).toBeVisible();
+  await expect(
+    page.getByText("One branch drops an identity required by a new dependency."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Finalize merge" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Use reporting branch" }).click();
   await expect(
     page.getByRole("button", { name: "Finalize merge" }),
   ).toBeEnabled();
@@ -52,8 +58,10 @@ test("mobile review keeps proof controls readable without horizontal overflow @m
   await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "Review merge" }).click();
 
-  await expect(page.getByText("Both intentions can survive.")).toBeVisible();
-  const proofToggle = page.getByRole("button", { name: "Show proof details" });
+  await expect(
+    page.getByText("One branch drops an identity required by a new dependency."),
+  ).toBeVisible();
+  const proofToggle = page.getByRole("button", { name: "Why is this blocked?" });
   await expect(proofToggle).toBeVisible();
   await proofToggle.click();
   await expect(page.getByRole("heading", { name: "Base facts" })).toBeVisible();
