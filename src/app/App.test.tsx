@@ -8,6 +8,10 @@ import {
   commerceProjectIds,
 } from "../fixtures/commerce-project";
 import { commerceConsumerInventory } from "../fixtures/commerce-consumers";
+import {
+  consumerId,
+  type ConsumerEvidence,
+} from "../consumer-impact/model";
 import { objectKindRegistry } from "../object-kinds/registry";
 import { InMemoryProjectRepository } from "../persistence/in-memory";
 import type {
@@ -81,7 +85,10 @@ const projectView: Extract<WorkspaceView, { kind: "project" }> = {
   proposals: [],
 };
 
-function reviewView(resolved: boolean): Extract<WorkspaceView, { kind: "review" }> {
+function reviewView(
+  resolved: boolean,
+  consumerEvidence: ConsumerEvidence = { kind: "unavailable" },
+): Extract<WorkspaceView, { kind: "review" }> {
   const proposal = analyze(resolved);
   return {
     kind: "review",
@@ -97,7 +104,7 @@ function reviewView(resolved: boolean): Extract<WorkspaceView, { kind: "review" 
     proposal,
     conflicts: proposal.conflicts,
     ready: proposal.conflicts.length === 0 && proposal.validation.every(({ ok }) => ok),
-    consumerEvidence: { kind: "unavailable" },
+    consumerEvidence,
   };
 }
 
@@ -176,6 +183,106 @@ test("reveals proof evidence and enables finalization only after resolution", as
     "analyze-merge",
     "resolve-conflict",
   ]);
+});
+
+test("keeps the fixed finalization gate blocked while a decision is unresolved", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  render(<App workspace={workspace} />);
+
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+  await user.click(screen.getByRole("button", { name: "Review merge" }));
+
+  const gate = screen.getByRole("contentinfo", { name: "Finalize merge" });
+  expect(within(gate).getByText("Finalization blocked")).toBeVisible();
+  expect(within(gate).getByRole("button", { name: "Finalize merge" })).toBeDisabled();
+});
+
+test("shows only declarations matching the selected proof and states the evidence boundary", async () => {
+  const unresolvedProof = unresolvedConflictProposal.proofs.find(
+    ({ status }) => status === "unresolved",
+  );
+  if (!unresolvedProof?.objectIds[0]) throw new Error("Unresolved proof object is unavailable");
+  const evidence = {
+    kind: "declared",
+    coverage: "incomplete",
+    consumers: [
+      {
+        id: consumerId("consumer_matching"),
+        projectId: projectView.projectId,
+        displayName: "Matching application",
+        targetObjectIds: [unresolvedProof.objectIds[0]],
+        source: { kind: "service-manifest", label: "matching/schema.yml" },
+        lastVerifiedAt: "2026-08-26T00:00:00.000Z",
+      },
+      {
+        id: consumerId("consumer_unrelated"),
+        projectId: projectView.projectId,
+        displayName: "Unrelated application",
+        targetObjectIds: [objectId("object_unrelated")],
+        source: { kind: "owner-declaration", label: "Unrelated team" },
+        lastVerifiedAt: "2026-08-20T00:00:00.000Z",
+      },
+    ],
+  } satisfies ConsumerEvidence;
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "compare-branches") return { ok: true, view: branchComparisonView() };
+    return { ok: true, view: reviewView(false, evidence) };
+  });
+  const user = userEvent.setup();
+  render(<App workspace={{ execute }} />);
+
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+  await user.click(screen.getByRole("button", { name: "Review merge" }));
+
+  const region = screen.getByRole("complementary", { name: "Application evidence" });
+  expect(within(region).getByText("Application evidence, not Merge Proof")).toBeVisible();
+  expect(within(region).getByText(/Coverage is incomplete/)).toBeVisible();
+  expect(within(region).getByText("Matching application")).toBeVisible();
+  expect(within(region).queryByText("Unrelated application")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Finalize merge" })).toBeDisabled();
+});
+
+test("explains empty and unavailable application evidence without implying safety", async () => {
+  const emptyEvidence = {
+    kind: "declared",
+    coverage: "incomplete",
+    consumers: [],
+  } satisfies ConsumerEvidence;
+  const { unmount } = render(
+    <App workspace={{ execute: async () => ({ ok: true, view: reviewView(false, emptyEvidence) }) }} />,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  expect(screen.getByText(/absence of a declaration does not prove absence of a consumer/i)).toBeVisible();
+
+  unmount();
+  render(
+    <App workspace={{ execute: async () => ({ ok: true, view: reviewView(false) }) }} />,
+  );
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  expect(screen.getByText(/no inventory source is connected/i)).toBeVisible();
+});
+
+test("opens finalization in a native dialog", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  const { container } = render(<App workspace={workspace} />);
+
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
+  await user.click(screen.getByRole("button", { name: "Finalize merge" }));
+
+  const dialog = container.querySelector("dialog");
+  expect(dialog).toBeInstanceOf(HTMLDialogElement);
+  expect(dialog).toHaveAttribute("open");
+  expect(screen.getByRole("dialog", { name: "Create result branch" })).toBeVisible();
+  expect(screen.getByLabelText("Result branch name")).toBeVisible();
 });
 
 test("keeps unsupported SQL editable and reports its exact parser path", async () => {

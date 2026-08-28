@@ -7,15 +7,19 @@ export function ChangeCard({ card, selected, onSelect }: { readonly card: Semant
     <button
       type="button"
       className={cn(
-        "w-full border-b border-slate-200 px-4 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600",
-        selected ? "bg-blue-50" : "bg-white hover:bg-slate-50",
+        "change-entity",
+        selected && "change-entity-selected",
       )}
       aria-pressed={selected}
       onClick={onSelect}
     >
-      <span className="flex items-center justify-between gap-3">
-        <span className="text-pretty text-sm font-medium text-slate-950">{card.summary}</span>
-        <span className={cn("shrink-0 text-xs font-semibold", card.status === "unresolved" ? "text-amber-800" : "text-slate-500")}>
+      <span className="change-entity-main">
+        <span className={cn("status-dot", `status-dot-${card.status}`)} aria-hidden="true" />
+        <span className="change-entity-copy">
+          <strong>{card.summary}</strong>
+          <span className="font-mono">{card.objectIds.join(" · ")}</span>
+        </span>
+        <span className={cn("badge", `badge-${card.status}`)}>
           {status}
         </span>
       </span>

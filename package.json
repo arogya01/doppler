@@ -19,6 +19,7 @@
     "@supabase/pg-parser": "0.1.7",
     "clsx": "2.1.1",
     "dexie": "4.4.5",
+    "geist": "1.7.2",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "tailwind-merge": "3.6.0",

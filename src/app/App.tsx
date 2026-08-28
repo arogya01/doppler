@@ -1,4 +1,5 @@
 import type { ProjectWorkspace } from "../project-workspace/commands";
+import { AppHeader } from "./AppHeader";
 import { BranchesView } from "./branches/BranchesView";
 import { CompareView } from "./compare/CompareView";
 import { ExportView } from "./export/ExportView";
@@ -23,17 +24,27 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
   const projectIdForRecovery =
     view && "projectId" in view ? view.projectId : null;
   const reviewForRecovery = view?.kind === "review" ? view : null;
+  const projectLabel = view?.kind === "project"
+    ? view.name
+    : view && "projectId" in view
+      ? view.projectId
+      : null;
 
   if (state.fatal) {
     return (
-      <main className="min-h-dvh bg-stone-50 px-4 py-16 text-slate-950 sm:px-8">
-        <FatalRecovery diagnostic={state.fatal} />
-      </main>
+      <>
+        <AppHeader projectLabel={projectLabel} />
+        <main className="app-main min-h-dvh px-4 py-16 sm:px-8">
+          <FatalRecovery diagnostic={state.fatal} />
+        </main>
+      </>
     );
   }
 
   return (
-    <main className="min-h-dvh bg-stone-50 px-4 py-10 text-slate-950 sm:px-8 sm:py-14 lg:px-12">
+    <>
+      <AppHeader projectLabel={projectLabel} />
+      <main className="app-main min-h-dvh px-4 py-10 sm:px-8 sm:py-14 lg:px-12">
       <ProblemPanel
         problems={state.problems}
         view={view}
@@ -223,6 +234,7 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
       <div aria-live="polite" className="sr-only">
         {state.announcement}
       </div>
-    </main>
+      </main>
+    </>
   );
 }
