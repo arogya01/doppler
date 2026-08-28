@@ -26,6 +26,7 @@ import {
 } from "../semantic-engine";
 import { InMemoryProjectRepository } from "../persistence/in-memory";
 import { consumerId } from "../consumer-impact/model";
+import type { ProjectWorkspace } from "./commands";
 import type { ProjectDocumentV1 } from "./project-document";
 import { validateProjectDocumentIntegrity } from "./project-integrity";
 import { createProjectWorkspace } from "./workspace";
@@ -41,6 +42,25 @@ class CountingRepository implements ProjectRepository {
   }
 }
 
+const commerceDemoConflict = {
+  kind: "use-right",
+  conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
+} as const;
+
+async function resolveCommerceDemoConflict(
+  workspace: ProjectWorkspace,
+  proposal: ReturnType<typeof proposalId>,
+  updatedAt: string,
+) {
+  return workspace.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposal,
+    resolution: commerceDemoConflict,
+    updatedAt,
+  });
+}
+
 test("exposes only matching declared consumer targets for the reviewed project", async () => {
   const repository = new InMemoryProjectRepository();
   const workspace = createProjectWorkspace({
@@ -53,9 +73,9 @@ test("exposes only matching declared consumer targets for the reviewed project",
         {
           id: consumerId("consumer_customer_portal"),
           projectId: commerceProjectIds.project,
-          displayName: "Customer portal",
-          targetObjectIds: [commerceIds.customerEmail, commerceIds.customerName],
-          source: { kind: "service-manifest", label: "customer-portal/schema.yml" },
+          displayName: "Checkout API",
+          targetObjectIds: [commerceIds.orderStatus, commerceIds.customerName],
+          source: { kind: "service-manifest", label: "checkout-api/schema-manifest.yml" },
           lastVerifiedAt: "2026-08-28T00:00:00.000Z",
         },
         {
@@ -87,14 +107,14 @@ test("exposes only matching declared consumer targets for the reviewed project",
     ok: true,
     view: {
       kind: "review",
-      ready: true,
+      ready: false,
       consumerEvidence: {
         kind: "declared",
         coverage: "incomplete",
         consumers: [
           {
             id: consumerId("consumer_customer_portal"),
-            targetObjectIds: [commerceIds.customerEmail],
+            targetObjectIds: [commerceIds.orderStatus],
           },
         ],
       },
@@ -135,7 +155,7 @@ test("retains incomplete declared coverage when no consumer targets are affected
     ok: true,
     view: {
       kind: "review",
-      ready: true,
+      ready: false,
       consumerEvidence: {
         kind: "declared",
         coverage: "incomplete",
@@ -176,9 +196,25 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
     ok: true,
     view: {
       kind: "review",
-      conflicts: [],
+      ready: false,
+      conflicts: [
+        expect.objectContaining({
+          rule: expect.objectContaining({ code: "drop-versus-new-dependency" }),
+        }),
+      ],
       consumerEvidence: { kind: "unavailable" },
     },
+  });
+
+  await workspace.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_demo"),
+    resolution: {
+      kind: "use-right",
+      conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
+    },
+    updatedAt: "2026-08-25T00:03:30.000Z",
   });
 
   const finalized = await workspace.execute({
@@ -249,12 +285,22 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     view: {
       kind: "review",
       leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "customer-experience",
+      leftBranchName: "checkout",
       rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "query-performance",
+      rightBranchName: "reporting",
       leftRevisionId: commerceProjectIds.leftRevision,
       rightRevisionId: commerceProjectIds.rightRevision,
     },
+  });
+  await workspace.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_pinned"),
+    resolution: {
+      kind: "use-right",
+      conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
+    },
+    updatedAt: "2026-08-25T00:04:30.000Z",
   });
   const finalized = await workspace.execute({
     kind: "finalize-merge",
@@ -268,7 +314,7 @@ test("pins proposal revisions even when an input branch later moves and saves ea
   });
 
   expect(finalized.ok).toBe(true);
-  expect(repository.saveCount).toBe(4);
+  expect(repository.saveCount).toBe(5);
   const stored = await repository.load(commerceProjectIds.project);
   expect(stored?.revisions[revisionId("revision_pinned_result")]?.parentIds).toEqual([
     commerceProjectIds.leftRevision,
@@ -307,7 +353,7 @@ test("pins proposal revisions even when an input branch later moves and saves ea
       fromRevisionId: commerceProjectIds.leftRevision,
       toRevisionId: revisionId("revision_pinned_result"),
       sourceBranchId: commerceProjectIds.leftBranch,
-      sourceBranchName: "customer-experience",
+      sourceBranchName: "checkout",
       targetBranchId: branchId("branch_pinned_result"),
       targetBranchName: "pinned-result",
     },
@@ -336,8 +382,7 @@ test("project branches expose isolated head snapshots for guided operations", as
       commerceProjectDocument.revisions[commerceProjectIds.leftRevision]!
         .snapshot,
   });
-  (left as any).headSnapshot.objects[commerceIds.customerEmail].name =
-    "mutated_view_only";
+  (left as any).headSnapshot.objects[commerceIds.orders].columnIds = [];
 
   const reopened = await workspace.execute({
     kind: "open-project",
@@ -348,8 +393,8 @@ test("project branches expose isolated head snapshots for guided operations", as
   }
   expect(reopened.view.branches.find(
     ({ id }) => id === commerceProjectIds.leftBranch,
-  )?.headSnapshot.objects[commerceIds.customerEmail]).toMatchObject({
-    name: "email_address",
+  )?.headSnapshot.objects[commerceIds.orders]).toMatchObject({
+    columnIds: [commerceIds.orderId, commerceIds.orderCustomerId],
   });
 });
 
@@ -364,8 +409,7 @@ test("reset demo views cannot corrupt the reusable canonical demo snapshot", asy
   const left = first.view.branches.find(
     ({ id }) => id === commerceProjectIds.leftBranch,
   );
-  (left as any).headSnapshot.objects[commerceIds.customerEmail].name =
-    "corrupted_returned_view";
+  (left as any).headSnapshot.objects[commerceIds.orders].columnIds = [];
 
   const second = await workspace.execute({ kind: "reset-demo" });
   expect(second).toMatchObject({ ok: true, view: { kind: "project" } });
@@ -374,8 +418,8 @@ test("reset demo views cannot corrupt the reusable canonical demo snapshot", asy
   }
   expect(second.view.branches.find(
     ({ id }) => id === commerceProjectIds.leftBranch,
-  )?.headSnapshot.objects[commerceIds.customerEmail]).toMatchObject({
-    name: "email_address",
+  )?.headSnapshot.objects[commerceIds.orders]).toMatchObject({
+    columnIds: [commerceIds.orderId, commerceIds.orderCustomerId],
   });
   const stored = await repository.load(commerceProjectIds.project);
   expect(stored).toEqual(commerceProjectDocument);
@@ -414,15 +458,15 @@ test("compares branch intent from the exact merge base after a branch head moves
       kind: "branch-comparison",
       baseRevisionId: commerceProjectIds.baseRevision,
       leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "customer-experience",
+      leftBranchName: "checkout",
       leftRevisionId: movedRevisionId,
       rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "query-performance",
+      rightBranchName: "reporting",
       rightRevisionId: commerceProjectIds.rightRevision,
       baseToLeftDiff: {
         changes: expect.arrayContaining([
-          expect.objectContaining({ kind: "renamed", objectId: commerceIds.customerEmail }),
           expect.objectContaining({ kind: "renamed", objectId: commerceIds.customerName }),
+          expect.objectContaining({ kind: "removed", objectId: commerceIds.orderStatus }),
         ]),
       },
       baseToRightDiff: {
@@ -994,6 +1038,11 @@ test("rejects forged finalized provenance during project import without writing"
     rightBranchId: commerceProjectIds.rightBranch,
     updatedAt: "2026-08-25T02:10:00.000Z",
   });
+  await resolveCommerceDemoConflict(
+    source,
+    proposalId("proposal_forged"),
+    "2026-08-25T02:10:30.000Z",
+  );
   const finalizedRevisionId = revisionId("revision_forged");
   await source.execute({
     kind: "finalize-merge",
@@ -1216,11 +1265,11 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
       leftRevisionId: commerceProjectIds.leftRevision,
       rightRevisionId: commerceProjectIds.rightRevision,
       leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "customer-experience",
+      leftBranchName: "checkout",
       rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "query-performance",
-      conflicts: [],
-      ready: true,
+      rightBranchName: "reporting",
+      conflicts: [expect.objectContaining({ rule: expect.objectContaining({ code: "drop-versus-new-dependency" }) })],
+      ready: false,
     },
   });
   expect(await reloaded.execute({
@@ -1233,12 +1282,12 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
       proposals: [{
         id: proposalId("proposal_resumable"),
         status: "draft",
-        unresolvedConflictCount: 0,
-        ready: true,
+        unresolvedConflictCount: 1,
+        ready: false,
         leftBranchId: commerceProjectIds.leftBranch,
-        leftBranchName: "customer-experience",
+        leftBranchName: "checkout",
         rightBranchId: commerceProjectIds.rightBranch,
-        rightBranchName: "query-performance",
+        rightBranchName: "reporting",
       }],
     },
   });
@@ -1263,9 +1312,9 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
     ok: true,
     view: {
       leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "customer-experience",
+      leftBranchName: "checkout",
       rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "query-performance",
+      rightBranchName: "reporting",
     },
   });
   expect(repository.saveCount).toBe(2);
@@ -1294,6 +1343,11 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
     rightBranchId: commerceProjectIds.rightBranch,
     updatedAt: "2026-08-25T03:00:00.000Z",
   });
+  await resolveCommerceDemoConflict(
+    workspace,
+    proposalId("proposal_export_provenance"),
+    "2026-08-25T03:00:30.000Z",
+  );
   const resultRevisionId = revisionId("revision_export_provenance");
   await workspace.execute({
     kind: "finalize-merge",
@@ -1340,7 +1394,7 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
       fromRevisionId: commerceProjectIds.rightRevision,
       toRevisionId: resultRevisionId,
       sourceBranchId: commerceProjectIds.rightBranch,
-      sourceBranchName: "query-performance",
+      sourceBranchName: "reporting",
       targetBranchId: branchId("branch_export_provenance"),
       targetBranchName: "export-provenance",
     },
@@ -1362,7 +1416,7 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
       ],
     }],
   });
-  expect(repository.saveCount).toBe(4);
+  expect(repository.saveCount).toBe(5);
 });
 
 test("duplicate result branch names and genuinely stale resolutions never save", async () => {
@@ -1430,6 +1484,8 @@ test.each([
   {
     name: "semantic validation",
     expectedProblem: "invalid-merge-result",
+    requiresResolution: false,
+    expectedSaveCount: 2,
     createOverrides(): Partial<Parameters<typeof createProjectWorkspace>[0]> {
       const base = createSemanticEngine(objectKindRegistry);
       const semanticEngine: SemanticEngine = {
@@ -1460,6 +1516,8 @@ test.each([
   {
     name: "schema rendering",
     expectedProblem: "schema-rendering-failed",
+    requiresResolution: true,
+    expectedSaveCount: 3,
     createOverrides(): Partial<Parameters<typeof createProjectWorkspace>[0]> {
       return {
         postgresAdapter: {
@@ -1479,6 +1537,8 @@ test.each([
   {
     name: "migration rendering",
     expectedProblem: "migration-rendering-failed",
+    requiresResolution: true,
+    expectedSaveCount: 3,
     createOverrides(): Partial<Parameters<typeof createProjectWorkspace>[0]> {
       return {
         postgresAdapter: {
@@ -1497,7 +1557,9 @@ test.each([
   },
 ])("$name failure leaves finalization at zero saves", async ({
   expectedProblem,
+  expectedSaveCount,
   createOverrides,
+  requiresResolution,
 }) => {
   const repository = new CountingRepository();
   const workspace = createProjectWorkspace({
@@ -1514,6 +1576,13 @@ test.each([
     rightBranchId: commerceProjectIds.rightBranch,
     updatedAt: "2026-08-25T04:00:00.000Z",
   });
+  if (requiresResolution) {
+    await resolveCommerceDemoConflict(
+      workspace,
+      proposalId(`proposal_gate_${expectedProblem}`),
+      "2026-08-25T04:00:30.000Z",
+    );
+  }
   const result = await workspace.execute({
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
@@ -1528,5 +1597,5 @@ test.each([
     ok: false,
     problems: [{ kind: expectedProblem }],
   });
-  expect(repository.saveCount).toBe(2);
+  expect(repository.saveCount).toBe(expectedSaveCount);
 });

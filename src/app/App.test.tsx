@@ -2,7 +2,14 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { proofScenarios, type MergeProofScenario } from "../fixtures/proof-scenarios";
+import {
+  commerceIds,
+  commerceProjectDocument,
+  commerceProjectIds,
+} from "../fixtures/commerce-project";
+import { commerceConsumerInventory } from "../fixtures/commerce-consumers";
 import { objectKindRegistry } from "../object-kinds/registry";
+import { InMemoryProjectRepository } from "../persistence/in-memory";
 import type {
   ProjectWorkspace,
   WorkspaceCommand,
@@ -11,6 +18,7 @@ import type {
 } from "../project-workspace/commands";
 import {
   branchId,
+  conflictId,
   createSemanticEngine,
   objectId,
   projectId,
@@ -18,6 +26,7 @@ import {
   revisionId,
   type MergeProposalContent,
 } from "../semantic-engine";
+import { createProjectWorkspace } from "../project-workspace/workspace";
 import { App } from "./App";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { safeDiagnosticFromError } from "./diagnostic";
@@ -88,6 +97,7 @@ function reviewView(resolved: boolean): Extract<WorkspaceView, { kind: "review" 
     proposal,
     conflicts: proposal.conflicts,
     ready: proposal.conflicts.length === 0 && proposal.validation.every(({ ok }) => ok),
+    consumerEvidence: { kind: "unavailable" },
   };
 }
 
@@ -221,6 +231,7 @@ test("shows an automatic-only proposal as immediately ready", async () => {
     proposal: analyzed.value,
     conflicts: [],
     ready: true,
+    consumerEvidence: { kind: "unavailable" },
   };
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
     if (command.kind === "reset-demo") return { ok: true, view: projectView };
@@ -236,6 +247,97 @@ test("shows an automatic-only proposal as immediately ready", async () => {
   expect(screen.getByText("Ready to finalize")).toBeVisible();
   expect(screen.getByRole("button", { name: "Finalize merge" })).toBeEnabled();
   expect(screen.queryByText(/decision needs you/)).not.toBeInTheDocument();
+});
+
+test("built-in demo keeps declared consumer evidence outside merge readiness", async () => {
+  const workspace = createProjectWorkspace({
+    repository: new InMemoryProjectRepository(),
+    demoProject: commerceProjectDocument,
+    consumerInventory: commerceConsumerInventory,
+  });
+
+  await workspace.execute({ kind: "reset-demo" });
+  expect(await workspace.execute({
+    kind: "compare-branches",
+    projectId: commerceProjectIds.project,
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "branch-comparison",
+      leftBranchName: "checkout",
+      rightBranchName: "reporting",
+    },
+  });
+  const reviewed = await workspace.execute({
+    kind: "analyze-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_builtin_demo"),
+    leftBranchId: commerceProjectIds.leftBranch,
+    rightBranchId: commerceProjectIds.rightBranch,
+    updatedAt: "2026-08-28T00:00:00.000Z",
+  });
+
+  expect(reviewed).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      leftBranchName: "checkout",
+      rightBranchName: "reporting",
+      ready: false,
+      conflicts: [{ rule: { code: "drop-versus-new-dependency" } }],
+      consumerEvidence: {
+        kind: "declared",
+        coverage: "incomplete",
+        consumers: [
+          { displayName: "Checkout API", targetObjectIds: [commerceIds.orderStatus] },
+          { displayName: "Reporting worker", targetObjectIds: [commerceIds.orderStatus] },
+        ],
+      },
+    },
+  });
+  const resolved = await workspace.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_builtin_demo"),
+    resolution: {
+      kind: "use-right",
+      conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
+    },
+    updatedAt: "2026-08-28T00:01:00.000Z",
+  });
+  expect(resolved).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      ready: true,
+      consumerEvidence: {
+        kind: "declared",
+        consumers: [
+          { displayName: "Checkout API" },
+          { displayName: "Reporting worker" },
+        ],
+      },
+    },
+  });
+  expect(await workspace.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_builtin_demo"),
+    resultBranchId: branchId("branch_builtin_demo_result"),
+    resultBranchName: "builtin-demo-result",
+    revisionId: revisionId("revision_builtin_demo_result"),
+    createdAt: "2026-08-28T00:02:00.000Z",
+    updatedAt: "2026-08-28T00:02:00.000Z",
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "export",
+      format: "schema-sql",
+      value: expect.stringContaining('CREATE INDEX "orders_status_idx"'),
+    },
+  });
 });
 
 test("recovers a stale resolution by reopening the pinned proposal", async () => {

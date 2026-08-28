@@ -85,36 +85,40 @@ export const commerceValidatedSnapshot = validated(commerceSnapshot);
 export const commerceProjectIds = {
   project: projectId("project_commerce_demo"),
   baseRevision: revisionId("revision_commerce_base"),
-  leftRevision: revisionId("revision_customer_email_rename"),
-  rightRevision: revisionId("revision_customer_email_index"),
+  leftRevision: revisionId("revision_checkout_remove_order_status"),
+  rightRevision: revisionId("revision_reporting_add_order_status_index"),
   mainBranch: branchId("branch_main"),
-  leftBranch: branchId("branch_customer_experience"),
-  rightBranch: branchId("branch_query_performance"),
+  leftBranch: branchId("branch_checkout"),
+  rightBranch: branchId("branch_reporting"),
 } as const;
 
-const renamedEmailSnapshot: SchemaSnapshot = {
+const { [commerceIds.orderStatus]: droppedOrderStatus, ...checkoutObjects } =
+  commerceSnapshot.objects;
+void droppedOrderStatus;
+
+const checkoutSnapshot: SchemaSnapshot = {
   formatVersion: 1,
   objects: {
-    ...commerceSnapshot.objects,
-    [commerceIds.customerEmail]: {
-      ...commerceSnapshot.objects[commerceIds.customerEmail]!,
-      name: "email_address",
+    ...checkoutObjects,
+    [commerceIds.orders]: {
+      ...commerceSnapshot.objects[commerceIds.orders]!,
+      columnIds: [commerceIds.orderId, commerceIds.orderCustomerId],
     },
   },
 };
 
-const emailIndexId = objectId("index_customers_email");
-const indexedEmailSnapshot: SchemaSnapshot = {
+const orderStatusIndexId = objectId("index_orders_status");
+const reportingSnapshot: SchemaSnapshot = {
   formatVersion: 1,
   objects: {
     ...commerceSnapshot.objects,
-    [emailIndexId]: {
-      id: emailIndexId,
+    [orderStatusIndexId]: {
+      id: orderStatusIndexId,
       kind: "index",
       namespace: "public",
-      name: "customers_email_idx",
-      parentId: commerceIds.customers,
-      columnIds: [commerceIds.customerEmail],
+      name: "orders_status_idx",
+      parentId: commerceIds.orders,
+      columnIds: [commerceIds.orderStatus],
       unique: false,
     },
   },
@@ -131,20 +135,20 @@ const revisions: Record<string, SchemaRevision> = {
   [commerceProjectIds.leftRevision]: {
     id: commerceProjectIds.leftRevision,
     parentIds: [commerceProjectIds.baseRevision],
-    snapshot: validated(renamedEmailSnapshot),
-    evidence: { kind: "operation", operation: { kind: "rename-object", objectId: commerceIds.customerEmail, name: "email_address" } },
+    snapshot: validated(checkoutSnapshot),
+    evidence: { kind: "operation", operation: { kind: "remove-object", objectId: commerceIds.orderStatus } },
     createdAt: "2026-08-25T00:01:00.000Z",
   },
   [commerceProjectIds.rightRevision]: {
     id: commerceProjectIds.rightRevision,
     parentIds: [commerceProjectIds.baseRevision],
-    snapshot: validated(indexedEmailSnapshot),
+    snapshot: validated(reportingSnapshot),
     evidence: {
       kind: "operation",
       operation: {
         kind: "add-index",
-        tableId: commerceIds.customers,
-        index: indexedEmailSnapshot.objects[emailIndexId] as Extract<DatabaseObject, { kind: "index" }>,
+        tableId: commerceIds.orders,
+        index: reportingSnapshot.objects[orderStatusIndexId] as Extract<DatabaseObject, { kind: "index" }>,
       },
     },
     createdAt: "2026-08-25T00:02:00.000Z",
@@ -153,8 +157,8 @@ const revisions: Record<string, SchemaRevision> = {
 
 const branches: Record<string, Branch> = {
   [commerceProjectIds.mainBranch]: { id: commerceProjectIds.mainBranch, name: "main", headRevisionId: commerceProjectIds.baseRevision },
-  [commerceProjectIds.leftBranch]: { id: commerceProjectIds.leftBranch, name: "customer-experience", headRevisionId: commerceProjectIds.leftRevision },
-  [commerceProjectIds.rightBranch]: { id: commerceProjectIds.rightBranch, name: "query-performance", headRevisionId: commerceProjectIds.rightRevision },
+  [commerceProjectIds.leftBranch]: { id: commerceProjectIds.leftBranch, name: "checkout", headRevisionId: commerceProjectIds.leftRevision },
+  [commerceProjectIds.rightBranch]: { id: commerceProjectIds.rightBranch, name: "reporting", headRevisionId: commerceProjectIds.rightRevision },
 };
 
 export const commerceProjectDocument: ProjectDocumentV1 = {
