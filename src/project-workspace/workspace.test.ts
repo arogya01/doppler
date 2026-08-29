@@ -1610,3 +1610,72 @@ test.each([
   });
   expect(repository.saveCount).toBe(expectedSaveCount);
 });
+
+test("save-working-buffer stores invalid SQL and does not add a revision", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const saved = await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql: "CREATE TABLE public.broken (;",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T03:00:00.000Z",
+  });
+  expect(saved).toMatchObject({
+    ok: true,
+    view: {
+      kind: "workbench",
+      analysis: { state: "invalid-sql", candidateSnapshot: null },
+    },
+  });
+  const document = await repository.load(commerceProjectIds.project);
+  expect(Object.keys(document!.revisions)).toEqual(
+    Object.keys(commerceProjectDocument.revisions),
+  );
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toMatchObject({ sql: "CREATE TABLE public.broken (;" });
+});
+
+test("open-workbench restores invalid SQL after reload", async () => {
+  const repository = new InMemoryProjectRepository({ documents: [commerceProjectDocument] });
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql: "not sql",
+    identityDecisions: [],
+    editorSelection: { from: 0, to: 7, scrollTop: 0 },
+    paneLayout: null,
+    updatedAt: "2026-08-29T03:01:00.000Z",
+  });
+  const reopened = createProjectWorkspace({ repository });
+  const view = await reopened.execute({
+    kind: "open-workbench",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+  });
+  expect(view).toMatchObject({
+    ok: true,
+    view: {
+      kind: "workbench",
+      analysis: {
+        state: "invalid-sql",
+        buffer: {
+          sql: "not sql",
+          editorSelection: { from: 0, to: 7, scrollTop: 0 },
+        },
+      },
+    },
+  });
+});
+

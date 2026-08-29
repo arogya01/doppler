@@ -41,3 +41,27 @@ export {
   type ProjectIntegrityProblem,
   type ProjectIntegrityResult,
 } from "./project-integrity";
+export {
+  blockerSentence,
+  isWorkingBufferOutOfDate,
+  parseWorkingBuffer,
+  workingBufferKey,
+  type EditorSelection,
+  type ObjectSqlRange,
+  type RevisionBlocker,
+  type WorkbenchPaneLayout,
+  type WorkingBufferAnalysis,
+  type WorkingBufferRecord,
+  type WorkingBufferState,
+  type WorkingDiagnostic,
+} from "./working-buffer";
+export {
+  reconcileCandidateSnapshot,
+  type IdentityQuestion,
+  type ReconcileCandidateInput,
+  type ReconciledCandidate,
+} from "./identity-reconciliation";
+export {
+  analyzeWorkingBuffer,
+  type AnalyzeWorkingBufferInput,
+} from "./analyze-working-buffer";

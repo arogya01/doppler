@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import { InMemoryProjectRepository } from "../persistence/in-memory";
 import { commerceProjectDocument, commerceProjectIds } from "../fixtures/commerce-project";
 import { isWorkingBufferOutOfDate, type WorkingBufferRecord } from "./working-buffer";
 

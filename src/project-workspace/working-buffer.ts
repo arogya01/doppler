@@ -5,10 +5,15 @@ import {
   projectId,
   revisionId,
   type BranchId,
+  type ObjectId,
   type ProjectId,
   type RevisionId,
+  type SemanticDiff,
+  type SemanticProblem,
+  type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import type { IdentityDecision } from "../semantic-engine/identity-decision";
+import type { IdentityQuestion } from "./identity-reconciliation";
 
 export type { IdentityDecision, IdentityPairRef } from "../semantic-engine/identity-decision";
 
@@ -50,6 +55,76 @@ export function isWorkingBufferOutOfDate(
   branchHeadRevisionId: RevisionId,
 ): boolean {
   return buffer.baseRevisionId !== branchHeadRevisionId;
+}
+
+export type WorkingBufferState =
+  | "clean"
+  | "valid-working-changes"
+  | "invalid-sql"
+  | "unsupported-sql"
+  | "invalid-schema"
+  | "unresolved-identity-question"
+  | "out-of-date";
+
+export type WorkingDiagnostic =
+  | { readonly kind: "sql-syntax"; readonly message: string; readonly position: number }
+  | { readonly kind: "unsupported-sql"; readonly message: string }
+  | { readonly kind: "invalid-schema"; readonly problems: readonly SemanticProblem[] }
+  | { readonly kind: "identity-question"; readonly question: IdentityQuestion }
+  | {
+      readonly kind: "out-of-date";
+      readonly baseRevisionId: RevisionId;
+      readonly branchHeadRevisionId: RevisionId;
+    };
+
+export type RevisionBlocker =
+  | { readonly kind: "no-working-changes" }
+  | { readonly kind: "sql-parse-failed" }
+  | { readonly kind: "unsupported-sql" }
+  | { readonly kind: "invalid-candidate-snapshot" }
+  | { readonly kind: "unresolved-identity-question" }
+  | { readonly kind: "empty-revision-message" }
+  | { readonly kind: "out-of-date" };
+
+export function blockerSentence(blocker: RevisionBlocker): string {
+  switch (blocker.kind) {
+    case "no-working-changes":
+      return "No working changes.";
+    case "sql-parse-failed":
+      return "SQL parsing failed.";
+    case "unsupported-sql":
+      return "Unsupported SQL.";
+    case "invalid-candidate-snapshot":
+      return "The candidate snapshot is invalid.";
+    case "unresolved-identity-question":
+      return "Unresolved identity question.";
+    case "empty-revision-message":
+      return "Enter a revision message.";
+    case "out-of-date":
+      return "Working buffer is out of date.";
+  }
+}
+
+export interface ObjectSqlRange {
+  readonly objectId: ObjectId;
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface WorkingBufferAnalysis {
+  readonly buffer: WorkingBufferRecord;
+  readonly outOfDate: boolean;
+  readonly state: WorkingBufferState;
+  readonly diagnostics: readonly WorkingDiagnostic[];
+  readonly identityQuestions: readonly IdentityQuestion[];
+  readonly candidateSnapshot: ValidatedSchemaSnapshot | null;
+  readonly workingChanges: SemanticDiff | null;
+  readonly changeCount: number;
+  readonly objectRanges: readonly ObjectSqlRange[];
+  readonly revisionBlockers: readonly Exclude<
+    RevisionBlocker,
+    { kind: "empty-revision-message" }
+  >[];
 }
 
 const nonblankString = z.string().refine((value) => value.trim().length > 0, {

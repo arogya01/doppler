@@ -13,6 +13,12 @@ import type {
   SemanticProblem,
   ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import type { IdentityDecision } from "../semantic-engine/identity-decision";
+import type {
+  EditorSelection,
+  WorkbenchPaneLayout,
+  WorkingBufferAnalysis,
+} from "./working-buffer";
 import type { ConsumerEvidence } from "../consumer-impact/model";
 import type {
   ImportSqlProblem,
@@ -114,6 +120,19 @@ export type WorkspaceCommand =
       readonly kind: "prepare-migration-export";
       readonly fromRevisionId: RevisionId;
       readonly toRevisionId: RevisionId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "save-working-buffer";
+      readonly branchId: BranchId;
+      readonly sql: string;
+      readonly identityDecisions: readonly IdentityDecision[];
+      readonly editorSelection: EditorSelection | null;
+      readonly paneLayout: WorkbenchPaneLayout | null;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "open-workbench";
+      readonly branchId: BranchId;
     });
 
 export type WorkspaceView =
@@ -160,6 +179,26 @@ export type WorkspaceView =
       readonly conflicts: MergeProposalContent["conflicts"];
       readonly ready: boolean;
       readonly consumerEvidence: ConsumerEvidence;
+    }
+  | {
+      readonly kind: "workbench";
+      readonly projectId: ProjectId;
+      readonly projectName: string;
+      readonly branchId: BranchId;
+      readonly branchName: string;
+      readonly defaultTargetBranchId: BranchId | null;
+      readonly defaultTargetBranchName: string | null;
+      readonly aheadCount: number | null;
+      readonly behindCount: number | null;
+      readonly analysis: WorkingBufferAnalysis;
+      readonly branches: readonly { readonly id: BranchId; readonly name: string }[];
+      readonly validationLabel: "Schema valid" | "Needs attention";
+      readonly recentRevisions: readonly {
+        readonly id: RevisionId;
+        readonly message: string;
+        readonly createdAt: string;
+        readonly parentCount: number;
+      }[];
     }
   | WorkspaceExportView;
 

@@ -9,11 +9,13 @@ import {
 import {
   RepositoryFailure,
   type ProjectRepository,
+  type RepositoryOperation,
 } from "../persistence/project-repository";
 import {
   analyzeHistory,
   createSemanticEngine,
   findMergeBase,
+  objectId,
   pairObjectIdentity,
   type Branch,
   type BranchId,
@@ -25,6 +27,8 @@ import {
   type SemanticEngine,
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import { analyzeWorkingBuffer } from "./analyze-working-buffer";
+import type { WorkingBufferAnalysis, WorkingBufferRecord } from "./working-buffer";
 import type { ConsumerEvidence, DeclaredConsumer } from "../consumer-impact/model";
 import {
   serializeProjectDocument,
@@ -69,7 +73,7 @@ function failure(...problems: readonly WorkspaceProblem[]): WorkspaceFailure {
 
 function persistenceFailure(
   error: unknown,
-  fallbackOperation: "list" | "load" | "save",
+  fallbackOperation: RepositoryOperation,
 ): WorkspaceFailure {
   return error instanceof RepositoryFailure
     ? failure({
@@ -247,6 +251,82 @@ function proposalSummary(
       };
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function workbenchBranches(
+  document: ProjectDocumentV1,
+): readonly { readonly id: BranchId; readonly name: string }[] {
+  return Object.values(document.branches)
+    .map((branch) => ({ id: branch.id, name: branch.name }))
+    .sort(
+      (left, right) =>
+        compareCodeUnits(left.name, right.name) ||
+        compareCodeUnits(left.id, right.id),
+    );
+}
+
+function recentRevisionsForBranch(
+  document: ProjectDocumentV1,
+  headRevisionId: RevisionId,
+): readonly {
+  readonly id: RevisionId;
+  readonly message: string;
+  readonly createdAt: string;
+  readonly parentCount: number;
+}[] {
+  const seen = new Set<RevisionId>();
+  const pending: RevisionId[] = [headRevisionId];
+  const revisions: SchemaRevision[] = [];
+  while (pending.length > 0) {
+    const id = pending.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const revision = ownValue(document.revisions, id);
+    if (!revision) continue;
+    revisions.push(revision);
+    pending.push(...revision.parentIds);
+  }
+  return revisions
+    .sort(
+      (left, right) =>
+        compareCodeUnits(right.createdAt, left.createdAt) ||
+        compareCodeUnits(right.id, left.id),
+    )
+    .map((revision) => ({
+      id: revision.id,
+      message: "",
+      createdAt: revision.createdAt,
+      parentCount: revision.parentIds.length,
+    }));
+}
+
+function workbenchView(
+  document: ProjectDocumentV1,
+  branch: Branch,
+  analysis: WorkingBufferAnalysis,
+): Extract<WorkspaceView, { kind: "workbench" }> {
+  return {
+    kind: "workbench",
+    projectId: document.id,
+    projectName: document.name,
+    branchId: branch.id,
+    branchName: branch.name,
+    defaultTargetBranchId: null,
+    defaultTargetBranchName: null,
+    aheadCount: null,
+    behindCount: null,
+    analysis,
+    branches: workbenchBranches(document),
+    validationLabel:
+      analysis.state === "clean" || analysis.state === "valid-working-changes"
+        ? "Schema valid"
+        : "Needs attention",
+    recentRevisions: recentRevisionsForBranch(document, branch.headRevisionId),
+  };
+}
+
 function finalizedProposalForRevision(
   document: ProjectDocumentV1,
   revisionId: RevisionId,
@@ -411,6 +491,10 @@ export function createProjectWorkspace(
     nextObjectId,
     consumerInventory = { kind: "unavailable" },
   } = input;
+  let workingObjectSequence = 0;
+  const objectIdFactory =
+    nextObjectId ??
+    (() => objectId(`working_${++workingObjectSequence}`));
 
   async function loadProject(
     projectId: ProjectId,
@@ -1162,6 +1246,73 @@ export function createProjectWorkspace(
             kind: "migration-rendering-failed",
             problems: rendered.problems,
           });
+    }
+
+    if (command.kind === "save-working-buffer" || command.kind === "open-workbench") {
+      const branch = branchById(document, command.branchId);
+      if (isFailure(branch)) return branch;
+      let stored: WorkingBufferRecord | null;
+      try {
+        stored = await repository.loadWorkingBuffer(document.id, branch.id);
+      } catch (error) {
+        return persistenceFailure(error, "load-working-buffer");
+      }
+
+      let buffer: WorkingBufferRecord;
+      if (command.kind === "save-working-buffer") {
+        buffer = {
+          projectId: document.id,
+          branchId: branch.id,
+          baseRevisionId: stored?.baseRevisionId ?? branch.headRevisionId,
+          sql: command.sql,
+          identityDecisions: command.identityDecisions,
+          editorSelection: command.editorSelection,
+          paneLayout: command.paneLayout,
+          updatedAt: command.updatedAt,
+        };
+        try {
+          await repository.saveWorkingBuffer(buffer);
+        } catch (error) {
+          return persistenceFailure(error, "save-working-buffer");
+        }
+      } else if (stored) {
+        buffer = stored;
+      } else {
+        const head = revisionById(document, branch.headRevisionId);
+        if (isFailure(head)) return head;
+        const rendered = postgresAdapter.renderSnapshot(head.snapshot);
+        if (!rendered.ok) {
+          return failure({
+            kind: "schema-rendering-failed",
+            problems: rendered.problems,
+          });
+        }
+        buffer = {
+          projectId: document.id,
+          branchId: branch.id,
+          baseRevisionId: head.id,
+          sql: rendered.value,
+          identityDecisions: [],
+          editorSelection: null,
+          paneLayout: null,
+          updatedAt: document.updatedAt,
+        };
+      }
+
+      const baseRevision = revisionById(document, buffer.baseRevisionId);
+      if (isFailure(baseRevision)) return baseRevision;
+      const analysis = await analyzeWorkingBuffer({
+        buffer,
+        branchHeadRevisionId: branch.headRevisionId,
+        baseSnapshot: baseRevision.snapshot,
+        importSql: postgresAdapter.importSql,
+        nextObjectId: objectIdFactory,
+        compareSnapshots: semanticEngine.compareSnapshots,
+      });
+      return {
+        ok: true,
+        view: workbenchView(document, branch, analysis),
+      };
     }
 
     return command satisfies never;
