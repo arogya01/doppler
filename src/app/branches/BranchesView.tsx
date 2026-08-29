@@ -78,7 +78,7 @@ function FinalizedExports({
     : proposal.rightRevisionId;
 
   return (
-    <div className="mt-4 flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-end">
+    <div className="mt-4 flex flex-col gap-3 border-t border-neutral-200 pt-4 sm:flex-row sm:items-end">
       <button
         type="button"
         className="secondary-button"
@@ -87,7 +87,7 @@ function FinalizedExports({
       >
         Export {proposal.resultBranchName} schema
       </button>
-      <label className="grid gap-2 text-sm font-medium text-slate-700">
+      <label className="field-label grid gap-2">
         Migration starting branch
         <select
           className="field"
@@ -231,14 +231,14 @@ export function BranchesView({
   }
 
   return (
-    <section aria-labelledby="branches-heading" className="mx-auto w-full max-w-5xl">
-      <p className="text-pretty text-sm font-semibold text-blue-700">Project</p>
-      <div className="mt-3 flex flex-col gap-5 border-b border-slate-200 pb-8 sm:flex-row sm:items-end sm:justify-between">
+    <section aria-labelledby="branches-heading" className="page-view">
+      <p className="page-eyebrow">Project</p>
+      <div className="mt-2 flex flex-col gap-5 border-b border-neutral-200 pb-8 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 id="branches-heading" className="text-balance text-3xl font-semibold sm:text-5xl">
+          <h1 id="branches-heading" className="page-title">
             {view.name}
           </h1>
-          <p className="mt-3 max-w-2xl text-pretty text-slate-600">
+          <p className="page-subtitle">
             Create branch intentions, apply guided object changes, then compare both sides from their shared base.
           </p>
         </div>
@@ -248,11 +248,11 @@ export function BranchesView({
       </div>
 
       <section aria-labelledby="create-branch-heading" className="mt-8">
-        <h2 id="create-branch-heading" className="text-balance text-xl font-semibold">
+        <h2 id="create-branch-heading" className="section-title">
           {view.branches.length === 1 ? "Create your first branch" : "Create a branch"}
         </h2>
         <form
-          className="mt-4 grid gap-4 border-y border-slate-200 py-5 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+          className="mt-4 grid gap-4 border-y border-neutral-200 py-5 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
           onSubmit={(event) => {
             event.preventDefault();
             if (newBranchName.trim() && sourceBranch) {
@@ -261,11 +261,11 @@ export function BranchesView({
             }
           }}
         >
-          <label className="grid gap-2 text-sm font-medium text-slate-700">
+          <label className="field-label grid gap-2">
             New branch name
             <input className="field" value={newBranchName} onChange={(event) => setNewBranchName(event.target.value)} />
           </label>
-          <label className="grid gap-2 text-sm font-medium text-slate-700">
+          <label className="field-label grid gap-2">
             Starting branch
             <select className="field" value={sourceBranch?.id ?? ""} onChange={(event) => setFromBranchId(event.target.value as BranchId)}>
               {view.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
@@ -279,15 +279,15 @@ export function BranchesView({
 
       {view.branches.length > 1 && operationBranch ? (
         <section aria-labelledby="guided-change-heading" className="mt-10">
-          <h2 id="guided-change-heading" className="text-balance text-xl font-semibold">Apply a guided change</h2>
-          <form className="mt-4 grid gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2 sm:p-6" onSubmit={(event) => { event.preventDefault(); submitOperation(); }}>
-            <label className="grid gap-2 text-sm font-medium text-slate-700">
+          <h2 id="guided-change-heading" className="section-title">Apply a guided change</h2>
+          <form className="geist-panel mt-4 grid gap-4 p-5 sm:grid-cols-2 sm:p-6" onSubmit={(event) => { event.preventDefault(); submitOperation(); }}>
+            <label className="field-label grid gap-2">
               Change branch
               <select className="field" value={operationBranch.name} onChange={(event) => setOperationBranchName(event.target.value)}>
                 {view.branches.map((branch) => <option key={branch.id} value={branch.name}>{branch.name}</option>)}
               </select>
             </label>
-            <label className="grid gap-2 text-sm font-medium text-slate-700">
+            <label className="field-label grid gap-2">
               Change type
               <select className="field" value={operationKind} onChange={(event) => setOperationKind(event.target.value as typeof operationKind)}>
                 <option value="rename-object">Rename object</option>
@@ -295,27 +295,27 @@ export function BranchesView({
                 <option value="remove-object">Remove object</option>
               </select>
             </label>
-            <label className="grid gap-2 text-sm font-medium text-slate-700 sm:col-span-2">
+            <label className="field-label grid gap-2 sm:col-span-2">
               Object to change
               <select className="field" value={selectedObject?.id ?? ""} onChange={(event) => setObjectId(event.target.value as ObjectId)}>
                 {availableObjects.map((object) => <option key={object.id} value={object.id}>{objectLabel(operationBranch.headSnapshot, object)}</option>)}
               </select>
             </label>
             {operationKind === "rename-object" ? (
-              <label className="grid gap-2 text-sm font-medium text-slate-700 sm:col-span-2">
+              <label className="field-label grid gap-2 sm:col-span-2">
                 New object name
                 <input className="field" value={newObjectName} onChange={(event) => setNewObjectName(event.target.value)} />
               </label>
             ) : null}
             {operationKind === "change-column" ? (
               <>
-                <label className="grid gap-2 text-sm font-medium text-slate-700">
+                <label className="field-label grid gap-2">
                   Data type
                   <select className="field" value={dataType} onChange={(event) => updateColumnEdit({ dataType: event.target.value as SupportedDataType })}>
                     {supportedDataTypes.map((value) => <option key={value} value={value}>{value}</option>)}
                   </select>
                 </label>
-                <label className="flex items-center gap-3 self-end pb-3 text-sm font-medium text-slate-700">
+                <label className="field-label flex items-center gap-3 self-end pb-3">
                   <input type="checkbox" checked={nullable} onChange={(event) => updateColumnEdit({ nullable: event.target.checked })} />
                   Nullable
                 </label>
@@ -330,7 +330,7 @@ export function BranchesView({
                 Apply change
               </button>
               {operationKind === "change-column" && selectedObject?.kind !== "column" ? (
-                <p className="mt-2 text-pretty text-sm text-amber-800">Choose a column for this change.</p>
+                <p className="warning-copy mt-2 text-pretty text-sm">Choose a column for this change.</p>
               ) : null}
             </div>
           </form>
@@ -339,20 +339,20 @@ export function BranchesView({
 
       {view.branches.length > 1 ? (
         <form
-          className="mt-10 grid gap-5 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-[1fr_auto_1fr] sm:items-end sm:p-7"
+          className="geist-panel mt-10 grid gap-5 p-5 sm:grid-cols-[1fr_auto_1fr] sm:items-end sm:p-7"
           onSubmit={(event) => {
             event.preventDefault();
             if (canCompare) onCompare(selectedLeft as BranchId, selectedRight as BranchId);
           }}
         >
-          <label className="grid gap-2 text-sm font-medium text-slate-700">
+          <label className="field-label grid gap-2">
             Left branch
             <select className="field" value={selectedLeft} onChange={(event) => setLeftId(event.target.value as BranchId)}>
               {view.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
           </label>
-          <span aria-hidden="true" className="hidden pb-3 text-slate-400 sm:block">+</span>
-          <label className="grid gap-2 text-sm font-medium text-slate-700">
+          <span aria-hidden="true" className="hidden pb-3 text-neutral-400 sm:block">+</span>
+          <label className="field-label grid gap-2">
             Right branch
             <select className="field" value={selectedRight} onChange={(event) => setRightId(event.target.value as BranchId)}>
               {view.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
@@ -360,21 +360,21 @@ export function BranchesView({
           </label>
           <div className="sm:col-span-3">
             <button type="submit" className="primary-button" disabled={!canCompare || pending}>Compare branches</button>
-            {!canCompare ? <p className="mt-2 text-pretty text-sm text-amber-800">Choose two different branches.</p> : null}
+            {!canCompare ? <p className="warning-copy mt-2 text-pretty text-sm">Choose two different branches.</p> : null}
           </div>
         </form>
       ) : null}
 
       {view.proposals.length > 0 ? (
         <section aria-labelledby="saved-reviews" className="mt-10">
-          <h2 id="saved-reviews" className="text-balance text-xl font-semibold">Pinned reviews</h2>
-          <ul className="mt-4 divide-y divide-slate-200 border-y border-slate-200">
+          <h2 id="saved-reviews" className="section-title">Pinned reviews</h2>
+          <ul className="geist-panel mt-4 divide-y divide-neutral-200 px-5">
             {view.proposals.map((proposal) => (
               <li key={proposal.id} className="py-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="font-medium">{proposal.leftBranchName} + {proposal.rightBranchName}</p>
-                    <p className="mt-1 text-pretty text-sm text-slate-600">
+                    <p className="muted-copy mt-1 text-pretty text-sm">
                       {proposal.status === "finalized" ? `Finalized as ${proposal.resultBranchName}` : proposal.ready ? "Ready to finalize" : `${proposal.unresolvedConflictCount ?? "Unknown"} decisions remain`}
                     </p>
                   </div>

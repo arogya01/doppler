@@ -16,20 +16,20 @@ export function ProjectListView({
   return (
     <section
       aria-labelledby="projects-heading"
-      className="mx-auto w-full max-w-4xl"
+      className="page-view page-view-narrow"
     >
-      <p className="text-pretty text-sm font-semibold text-blue-700">
+      <p className="page-eyebrow">
         Local workspace
       </p>
       <h1
         id="projects-heading"
-        className="mt-3 text-balance text-3xl font-semibold sm:text-5xl"
+        className="page-title"
       >
         Saved projects
       </h1>
       {view.projects.length === 0 ? (
-        <div className="mt-8 border-y border-slate-200 py-8">
-          <p className="text-pretty text-slate-600">
+        <div className="mt-8 border-y border-neutral-200 py-8">
+          <p className="muted-copy text-pretty text-sm">
             No projects are saved in this browser yet.
           </p>
           <button type="button" className="primary-button mt-5" onClick={onImport} disabled={pending}>
@@ -38,17 +38,17 @@ export function ProjectListView({
         </div>
       ) : (
         <>
-          <ul className="mt-8 divide-y divide-slate-200 border-y border-slate-200">
+          <ul className="geist-panel mt-8 divide-y divide-neutral-200 px-5">
             {view.projects.map((project) => (
               <li
                 key={project.id}
                 className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div>
-                  <h2 className="text-balance text-lg font-semibold">
+                  <h2 className="section-title">
                     {project.name}
                   </h2>
-                  <p className="mt-1 text-pretty text-sm text-slate-500">
+                  <p className="muted-copy mt-1 text-pretty text-xs">
                     Updated {project.updatedAt}
                   </p>
                 </div>

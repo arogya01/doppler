@@ -84,7 +84,7 @@ export function ProblemPanel({ problems, view, pending, onRetry, onReloadProposa
     }
   }
   return (
-    <aside role="alert" aria-labelledby="problem-heading" className="mx-auto mb-8 w-full max-w-5xl rounded-xl border border-red-200 bg-red-50 p-5 text-red-950">
+    <aside role="alert" aria-labelledby="problem-heading" className="problem-panel mx-auto mb-8 w-full max-w-5xl p-5">
       <h2 id="problem-heading" className="text-balance text-lg font-semibold">This action needs attention</h2>
       <ul className="mt-3 list-disc space-y-1 pl-5 text-pretty text-sm">{messages.map((message) => <li key={message}>{message}</li>)}</ul>
       <ul className="mt-4 space-y-3 border-t border-red-200 pt-4 text-sm">
@@ -92,7 +92,7 @@ export function ProblemPanel({ problems, view, pending, onRetry, onReloadProposa
           <li key={detail.key}>
             <code className="font-semibold">{detail.code}</code>
             {detail.facts.length > 0 ? (
-              <ul className="mt-1 space-y-1 text-pretty text-red-900">
+              <ul className="mt-1 space-y-1 text-pretty">
                 {detail.facts.map((fact) => <li key={fact}>{fact}</li>)}
               </ul>
             ) : null}

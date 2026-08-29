@@ -19,16 +19,13 @@ function Intention({
   const summary = counts(diff);
   return (
     <section aria-labelledby={`intent-${side}`} className="min-w-0">
-      <h2
-        id={`intent-${side}`}
-        className="text-balance text-xl font-semibold"
-      >
+      <h2 id={`intent-${side}`} className="section-title">
         Base → {branchName}
       </h2>
-      <dl className="mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200">
+      <dl className="mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-neutral-200 bg-neutral-200">
         {Object.entries(summary).map(([label, value]) => (
           <div key={label} className="bg-white p-4">
-            <dt className="text-xs font-medium capitalize text-slate-500">
+            <dt className="text-xs font-medium capitalize text-neutral-500">
               {label}
             </dt>
             <dd className="mt-2 text-xl font-semibold tabular-nums">{value}</dd>
@@ -49,21 +46,21 @@ export function CompareView({
   readonly onReview: () => void;
 }) {
   return (
-    <section aria-labelledby="compare-heading" className="mx-auto w-full max-w-5xl">
-      <p className="text-pretty text-sm font-semibold text-blue-700">
+    <section aria-labelledby="compare-heading" className="page-view">
+      <p className="page-eyebrow">
         Shared-base comparison
       </p>
       <h1
         id="compare-heading"
-        className="mt-3 text-balance text-3xl font-semibold sm:text-5xl"
+        className="page-title"
       >
         Two branch intentions
       </h1>
-      <p className="mt-4 max-w-2xl text-pretty text-slate-600">
+      <p className="page-subtitle">
         Each side is compared with the same base revision. Left is never treated
         as the baseline for Right.
       </p>
-      <div className="mt-8 grid gap-8 border-y border-slate-200 py-8 lg:grid-cols-2">
+      <div className="mt-8 grid gap-8 border-y border-neutral-200 py-8 lg:grid-cols-2">
         <Intention side="left" branchName={view.leftBranchName} diff={view.baseToLeftDiff} />
         <Intention side="right" branchName={view.rightBranchName} diff={view.baseToRightDiff} />
       </div>

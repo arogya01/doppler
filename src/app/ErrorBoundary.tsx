@@ -28,18 +28,18 @@ export function FatalRecovery({
   return (
     <section
       aria-labelledby="crash-heading"
-      className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-6 sm:p-10"
+      className="geist-panel page-view page-view-narrow p-6 sm:p-10"
     >
-      <p className="text-sm font-semibold text-red-700">
+      <p className="page-eyebrow" style={{ color: "var(--red)" }}>
         Local interface error
       </p>
       <h1
         id="crash-heading"
-        className="mt-3 text-balance text-3xl font-semibold"
+        className="page-title"
       >
         The review workspace stopped
       </h1>
-      <p className="mt-4 text-pretty text-slate-600">
+      <p className="page-subtitle">
         Your saved project remains in local storage. Reload the page, or
         download a small diagnostic that excludes project data, object names,
         SQL, error messages, and stack traces.
@@ -71,7 +71,7 @@ export class ErrorBoundary extends Component<{ readonly children: ReactNode }, E
   render() {
     if (!this.state.diagnostic) return this.props.children;
     return (
-      <main className="min-h-dvh bg-stone-50 px-4 py-16 text-slate-950 sm:px-8">
+      <main className="app-main min-h-dvh px-4 py-16 sm:px-8">
         <FatalRecovery diagnostic={this.state.diagnostic} />
       </main>
     );

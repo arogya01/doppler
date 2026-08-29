@@ -37,6 +37,9 @@
   --amber-border: #f0c36b;
   --green: #087a43;
   --green-surface: #edfcf4;
+  --red: #b42318;
+  --red-surface: #fff4f2;
+  --red-border: #f4b7b0;
 }
 
 @layer base {
@@ -80,11 +83,11 @@
 
 @layer components {
   .primary-button {
-    @apply rounded-md bg-neutral-950 px-4 py-2.5 text-sm font-medium text-white hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:bg-neutral-300 disabled:text-neutral-500;
+    @apply rounded-md bg-neutral-950 px-4 py-2.5 text-sm font-medium text-white hover:not-disabled:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:bg-neutral-300 disabled:text-neutral-500;
   }
 
   .secondary-button {
-    @apply rounded-md border border-neutral-300 bg-white px-4 py-2.5 text-sm font-medium text-neutral-800 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:text-neutral-400;
+    @apply rounded-md border border-neutral-300 bg-white px-4 py-2.5 text-sm font-medium text-neutral-800 hover:not-disabled:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:text-neutral-400;
   }
 
   .filter-button,
@@ -176,6 +179,80 @@
   height: 6px;
   border-radius: 999px;
   background: var(--text-tertiary);
+}
+
+.page-view {
+  width: min(100%, 1120px);
+  margin: 0 auto;
+}
+
+.page-view-narrow {
+  width: min(100%, 960px);
+}
+
+.page-eyebrow {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.page-title {
+  margin: 0.5rem 0 0;
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  font-weight: 600;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+
+.page-title-hero {
+  max-width: 48rem;
+  font-size: clamp(2rem, 5vw, 3rem);
+}
+
+.page-subtitle {
+  max-width: 42rem;
+  margin: 0.75rem 0 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+.geist-panel {
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.field-label {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 550;
+}
+
+.muted-copy {
+  color: var(--text-secondary);
+}
+
+.warning-copy {
+  color: var(--amber);
+}
+
+.problem-panel {
+  border: 1px solid var(--red-border);
+  border-radius: 8px;
+  background: var(--red-surface);
+  color: var(--red);
 }
 
 .merge-review {
