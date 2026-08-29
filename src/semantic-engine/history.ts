@@ -1,3 +1,4 @@
+import type { IdentityDecision } from "./identity-decision";
 import type { BranchId, ObjectId, ProposalId, RevisionId } from "./ids";
 import type { ValidatedSchemaSnapshot } from "./model";
 import type { SchemaOperation } from "./operations";
@@ -26,15 +27,23 @@ export interface IdentityPairingRevisionEvidence {
   readonly baseRevisionId: RevisionId;
 }
 
+export interface SqlRevisionEvidence {
+  readonly kind: "sql";
+  readonly sql: string;
+  readonly identityDecisions: readonly IdentityDecision[];
+}
+
 export type RevisionEvidence =
   | ImportRevisionEvidence
   | OperationRevisionEvidence
   | IdentityPairingRevisionEvidence
+  | SqlRevisionEvidence
   | MergeRevisionEvidence;
 
 interface RevisionFields {
   readonly id: RevisionId;
   readonly snapshot: ValidatedSchemaSnapshot;
+  readonly message: string;
   readonly createdAt: string;
 }
 
@@ -47,7 +56,8 @@ export type SchemaRevision =
       readonly parentIds: readonly [RevisionId];
       readonly evidence:
         | OperationRevisionEvidence
-        | IdentityPairingRevisionEvidence;
+        | IdentityPairingRevisionEvidence
+        | SqlRevisionEvidence;
     })
   | (RevisionFields & {
       readonly parentIds: readonly [RevisionId, RevisionId];
@@ -118,6 +128,11 @@ export interface BlankBranchNameProblem {
   readonly branchId: BranchId;
 }
 
+export interface BlankRevisionMessageProblem {
+  readonly kind: "blank-revision-message";
+  readonly revisionId: RevisionId;
+}
+
 export interface EmptyOperationRevisionProblem {
   readonly kind: "empty-operation-revision";
   readonly revisionId: RevisionId;
@@ -170,6 +185,7 @@ export type HistoryProblem =
   | DuplicateBranchNameProblem
   | BranchKeyMismatchProblem
   | BlankBranchNameProblem
+  | BlankRevisionMessageProblem
   | EmptyOperationRevisionProblem
   | MissingMergeEvidenceRevisionProblem
   | MergeParentOrderMismatchProblem
@@ -400,11 +416,19 @@ function validateHistoryStructure(
       });
     }
 
+    if (revision.message.trim().length === 0) {
+      problems.push({
+        kind: "blank-revision-message",
+        revisionId: revision.id,
+      });
+    }
+
     const expectedParentCount =
       revision.evidence.kind === "import"
         ? 0
         : revision.evidence.kind === "operation" ||
-            revision.evidence.kind === "identity-pairing"
+            revision.evidence.kind === "identity-pairing" ||
+            revision.evidence.kind === "sql"
           ? 1
           : 2;
     if (revision.parentIds.length !== expectedParentCount) {

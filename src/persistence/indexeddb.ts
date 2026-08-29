@@ -86,15 +86,15 @@ function dexieOptions(
     : { ...options, addons: dependencies.addons };
 }
 
-function validatedRow(
+async function validatedRow(
   row: unknown,
   operation: "list" | "load",
-): StoredProjectRow {
+): Promise<StoredProjectRow> {
   const candidate =
     row !== null && typeof row === "object"
       ? (row as Partial<StoredProjectRow>)
       : undefined;
-  const parsed = validateProjectDocumentIntegrity(candidate?.document);
+  const parsed = await validateProjectDocumentIntegrity(candidate?.document);
   if (!parsed.ok) {
     throw new RepositoryFailure(operation, "invalid-stored-project-document");
   }
@@ -181,15 +181,17 @@ export class IndexedDbProjectRepository implements ProjectRepository {
   async list(): Promise<readonly ProjectSummary[]> {
     return this.#withDatabase("list", async (_database, tables) => {
       const rows = await tables.projects.toArray();
-      return rows
-        .map((row) => {
-          const validated = validatedRow(row, "list");
+      const summaries = await Promise.all(
+        rows.map(async (row) => {
+          const validated = await validatedRow(row, "list");
           return {
             id: validated.id,
             name: validated.name,
             updatedAt: validated.updatedAt,
           };
-        })
+        }),
+      );
+      return summaries
         .sort(compareSummaries)
         .map((summary) => structuredClone(summary));
     });
@@ -201,12 +203,12 @@ export class IndexedDbProjectRepository implements ProjectRepository {
       if (row === undefined) {
         return null;
       }
-      return structuredClone(validatedRow(row, "load").document);
+      return structuredClone((await validatedRow(row, "load")).document);
     });
   }
 
   async save(document: ProjectDocumentV1): Promise<void> {
-    const parsed = validateProjectDocumentIntegrity(document);
+    const parsed = await validateProjectDocumentIntegrity(document);
     if (!parsed.ok) {
       throw new RepositoryFailure("save", "invalid-project-document");
     }

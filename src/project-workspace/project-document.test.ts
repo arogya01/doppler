@@ -17,6 +17,7 @@ function validProjectInput(): unknown {
         parentIds: [],
         snapshot: { formatVersion: 1, objects: {} },
         evidence: { kind: "import" },
+        message: "Import PostgreSQL schema",
         createdAt: "2026-08-25T00:00:00.000Z",
       },
     },
@@ -68,6 +69,7 @@ function validFinalizedProjectInput(): any {
       kind: "operation",
       operation: { kind: "remove-object", objectId: "unused_left" },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.revisions.right = {
@@ -89,6 +91,7 @@ function validFinalizedProjectInput(): any {
       kind: "operation",
       operation: { kind: "remove-object", objectId: "unused_right" },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.revisions.merge = {
@@ -102,6 +105,7 @@ function validFinalizedProjectInput(): any {
       leftRevisionId: "left",
       rightRevisionId: "right",
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   };
   input.branches.main.headRevisionId = "merge";
@@ -144,6 +148,65 @@ function defineOwnPrototypeField(target: object): void {
     writable: true,
   });
 }
+
+test("rejects a revision missing a message", () => {
+  const input = validProjectInput() as any;
+  delete input.revisions.root.message;
+  const parsed = parseProjectDocument(input);
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.problems).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "invalid-project-document",
+        path: ["revisions", "root", "message"],
+      }),
+    ]),
+  );
+});
+
+test("sql evidence round-trips through the project document", () => {
+  const input = validProjectInput() as any;
+  input.revisions.root.message = "Import PostgreSQL schema";
+  input.revisions.orders = {
+    id: "orders",
+    parentIds: ["root"],
+    snapshot: {
+      formatVersion: 1,
+      objects: {
+        orders: {
+          id: "orders",
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [],
+        },
+      },
+    },
+    evidence: {
+      kind: "sql",
+      sql: 'CREATE TABLE "public"."orders" ();',
+      identityDecisions: [],
+    },
+    message: "Add orders",
+    createdAt: "2026-08-29T00:00:00.000Z",
+  };
+  input.branches.main.headRevisionId = "orders";
+
+  const parsed = parseProjectDocument(input);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.value.revisions[parsed.value.branches.main.headRevisionId]).toMatchObject({
+    message: "Add orders",
+    evidence: {
+      kind: "sql",
+      sql: 'CREATE TABLE "public"."orders" ();',
+      identityDecisions: [],
+    },
+  });
+  const bytes = serializeProjectDocument(parsed.value);
+  expect(parseProjectDocument(bytes)).toEqual({ ok: true, value: parsed.value });
+});
 
 test("parses and byte-stably round trips a valid Project Document V1", () => {
   const parsed = parseProjectDocument(validProjectInput());
@@ -224,6 +287,7 @@ test("accepts explicit identity-pairing revision evidence", () => {
       kind: "operation",
       operation: { kind: "remove-object", objectId: "established" },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:00.500Z",
   };
   input.revisions.paired = {
@@ -247,6 +311,7 @@ test("accepts explicit identity-pairing revision evidence", () => {
       establishedObjectId: "established",
       baseRevisionId: "root",
     },
+    message: "Pair object identity",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.branches.main.headRevisionId = "paired";
@@ -277,6 +342,7 @@ test("rejects identity-pairing evidence that does not exactly replay", () => {
       establishedObjectId: "established",
       baseRevisionId: "root",
     },
+    message: "Pair object identity",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.branches.main.headRevisionId = "paired";

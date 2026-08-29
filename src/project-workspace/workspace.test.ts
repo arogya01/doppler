@@ -434,7 +434,7 @@ test("reset demo views cannot corrupt the reusable canonical demo snapshot", asy
   });
   const stored = await repository.load(commerceProjectIds.project);
   expect(stored).toEqual(commerceProjectDocument);
-  expect(validateProjectDocumentIntegrity(stored)).toMatchObject({ ok: true });
+  expect(await validateProjectDocumentIntegrity(stored)).toMatchObject({ ok: true });
 });
 
 test("compares branch intent from the exact merge base after a branch head moves without saving", async () => {
@@ -801,6 +801,7 @@ test("explicit identity pairing remaps the object, owners, and dependents and re
       parentIds: [parentRevisionId],
       snapshot: applied.value.snapshot,
       evidence: { kind: "operation", operation: applied.value.operation },
+      message: "Apply schema operation",
       createdAt: `2026-08-25T00:03:0${index}.000Z`,
     };
     parentRevisionId = id;

@@ -296,7 +296,7 @@ function recentRevisionsForBranch(
     )
     .map((revision) => ({
       id: revision.id,
-      message: "",
+      message: revision.message,
       createdAt: revision.createdAt,
       parentCount: revision.parentIds.length,
     }));
@@ -348,7 +348,7 @@ async function validatedSave(
   candidate: ProjectDocumentV1,
   viewForDocument: (savedDocument: ProjectDocumentV1) => WorkspaceView,
 ): Promise<WorkspaceResult> {
-  const parsed = validateProjectDocumentIntegrity(candidate);
+  const parsed = await validateProjectDocumentIntegrity(candidate);
   if (!parsed.ok) {
     return failure({
       kind: "invalid-project-transition",
@@ -458,6 +458,7 @@ async function importSqlProject(
     parentIds: [],
     snapshot: imported.value.snapshot,
     evidence: { kind: "import" },
+    message: "Import PostgreSQL schema",
     createdAt: command.createdAt,
   };
   const branch: Branch = {
@@ -502,7 +503,7 @@ export function createProjectWorkspace(
     try {
       const document = await repository.load(projectId);
       if (!document) return failure({ kind: "project-not-found", projectId });
-      const validated = validateProjectDocumentIntegrity(document);
+      const validated = await validateProjectDocumentIntegrity(document);
       return validated.ok
         ? validated.value
         : failure({
@@ -536,7 +537,7 @@ export function createProjectWorkspace(
     }
 
     if (command.kind === "import-project-json") {
-      const parsed = validateProjectDocumentIntegrity(command.json);
+      const parsed = await validateProjectDocumentIntegrity(command.json);
       if (!parsed.ok) {
         return failure({
           kind: "project-import-failed",
@@ -681,6 +682,7 @@ export function createProjectWorkspace(
         parentIds: [parent.id],
         snapshot: applied.value.snapshot,
         evidence: { kind: "operation", operation: applied.value.operation },
+        message: "Apply schema operation",
         createdAt: command.createdAt,
       };
       const next = withRevision(document, branch, revision, command.updatedAt);
@@ -943,6 +945,7 @@ export function createProjectWorkspace(
           establishedObjectId: command.establishedObjectId,
           baseRevisionId: command.baseRevisionId,
         },
+        message: "Pair object identity",
         createdAt: command.createdAt,
       };
       const next = withRevision(document, branch, revision, command.updatedAt);
@@ -1117,6 +1120,7 @@ export function createProjectWorkspace(
           leftRevisionId: proposal.leftRevisionId,
           rightRevisionId: proposal.rightRevisionId,
         },
+        message: "Merge schema",
         createdAt: command.createdAt,
       };
       const resultBranch: Branch = {

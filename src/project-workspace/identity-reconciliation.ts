@@ -109,7 +109,7 @@ function indexByAddress(
   return index;
 }
 
-function remapMatchingAddresses(
+export function remapMatchingAddresses(
   base: SchemaSnapshot,
   candidate: SchemaSnapshot,
 ): SchemaSnapshot {

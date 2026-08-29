@@ -1,11 +1,16 @@
 import { objectKindRegistry } from "../object-kinds/registry";
+import { postgresSchema } from "../postgres-schema";
 import {
+  branchId,
   createSemanticEngine,
+  objectId,
   type ConflictId,
   type ProposalId,
   type RevisionId,
   type SemanticProblem,
 } from "../semantic-engine";
+import { analyzeWorkingBuffer } from "./analyze-working-buffer";
+import { remapMatchingAddresses } from "./identity-reconciliation";
 import {
   parseProjectDocument,
   type ProjectDocumentV1,
@@ -31,10 +36,21 @@ export interface InvalidStoredOperationRevisionProblem {
   readonly problems?: readonly SemanticProblem[];
 }
 
+export interface InvalidStoredSqlRevisionProblem {
+  readonly kind: "invalid-stored-sql-revision";
+  readonly revisionId: RevisionId;
+  readonly reason:
+    | "analyze-failed"
+    | "snapshot-mismatch"
+    | "unresolved-identity-question"
+    | "empty-diff";
+}
+
 export type ProjectIntegrityProblem =
   | ProjectFormatProblem
   | InvalidStoredProposalProblem
-  | InvalidStoredOperationRevisionProblem;
+  | InvalidStoredOperationRevisionProblem
+  | InvalidStoredSqlRevisionProblem;
 
 export type ProjectIntegrityResult =
   | { readonly ok: true; readonly value: ProjectDocumentV1 }
@@ -63,12 +79,9 @@ function canonicallyEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(canonicalValue(left)) === JSON.stringify(canonicalValue(right));
 }
 
-export function validateProjectDocumentIntegrity(
-  input: unknown,
+function validateReplayableEvidence(
+  document: ProjectDocumentV1,
 ): ProjectIntegrityResult {
-  const parsed = parseProjectDocument(input);
-  if (!parsed.ok) return parsed;
-  const document = parsed.value;
   const problems: (
     | InvalidStoredProposalProblem
     | InvalidStoredOperationRevisionProblem
@@ -162,4 +175,97 @@ export function validateProjectDocumentIntegrity(
   return problems.length > 0
     ? { ok: false, problems }
     : { ok: true, value: document };
+}
+
+async function validateStoredSqlRevisions(
+  document: ProjectDocumentV1,
+): Promise<readonly InvalidStoredSqlRevisionProblem[]> {
+  const problems: InvalidStoredSqlRevisionProblem[] = [];
+  let replaySequence = 0;
+  for (const revision of Object.values(document.revisions).sort((left, right) =>
+    compareCodeUnits(left.id, right.id),
+  )) {
+    if (revision.evidence.kind !== "sql") continue;
+    const parent = document.revisions[revision.parentIds[0]!];
+    if (!parent) {
+      problems.push({
+        kind: "invalid-stored-sql-revision",
+        revisionId: revision.id,
+        reason: "analyze-failed",
+      });
+      continue;
+    }
+    const analysis = await analyzeWorkingBuffer({
+      buffer: {
+        projectId: document.id,
+        branchId: branchId("integrity"),
+        baseRevisionId: parent.id,
+        sql: revision.evidence.sql,
+        identityDecisions: revision.evidence.identityDecisions,
+        editorSelection: null,
+        paneLayout: null,
+        updatedAt: revision.createdAt,
+      },
+      branchHeadRevisionId: parent.id,
+      baseSnapshot: parent.snapshot,
+      importSql: postgresSchema.importSql,
+      nextObjectId: () => objectId(`sql_integrity_${++replaySequence}`),
+      compareSnapshots: semanticEngine.compareSnapshots,
+    });
+    if (analysis.candidateSnapshot === null) {
+      problems.push({
+        kind: "invalid-stored-sql-revision",
+        revisionId: revision.id,
+        reason: "analyze-failed",
+      });
+      continue;
+    }
+    if (analysis.identityQuestions.length > 0) {
+      problems.push({
+        kind: "invalid-stored-sql-revision",
+        revisionId: revision.id,
+        reason: "unresolved-identity-question",
+      });
+      continue;
+    }
+    if (analysis.changeCount === 0) {
+      problems.push({
+        kind: "invalid-stored-sql-revision",
+        revisionId: revision.id,
+        reason: "empty-diff",
+      });
+      continue;
+    }
+    const remapped = remapMatchingAddresses(
+      revision.snapshot,
+      analysis.candidateSnapshot,
+    );
+    if (!canonicallyEqual(remapped, revision.snapshot)) {
+      problems.push({
+        kind: "invalid-stored-sql-revision",
+        revisionId: revision.id,
+        reason: "snapshot-mismatch",
+      });
+    }
+  }
+  return problems;
+}
+
+export function validateProjectDocumentIntegritySync(
+  input: unknown,
+): ProjectIntegrityResult {
+  const parsed = parseProjectDocument(input);
+  if (!parsed.ok) return parsed;
+  return validateReplayableEvidence(parsed.value);
+}
+
+export async function validateProjectDocumentIntegrity(
+  input: unknown,
+): Promise<ProjectIntegrityResult> {
+  const parsed = validateProjectDocumentIntegritySync(input);
+  if (!parsed.ok) return parsed;
+  const sqlProblems = await validateStoredSqlRevisions(parsed.value);
+  return sqlProblems.length > 0
+    ? { ok: false, problems: sqlProblems }
+    : parsed;
 }

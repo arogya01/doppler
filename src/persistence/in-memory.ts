@@ -1,5 +1,8 @@
 import type { ProjectDocumentV1 } from "../project-workspace/project-document";
-import { validateProjectDocumentIntegrity } from "../project-workspace/project-integrity";
+import {
+  validateProjectDocumentIntegrity,
+  validateProjectDocumentIntegritySync,
+} from "../project-workspace/project-integrity";
 import {
   parseWorkingBuffer,
   workingBufferKey,
@@ -59,7 +62,7 @@ export class InMemoryProjectRepository implements ProjectRepository {
   constructor(options: InMemoryProjectRepositoryOptions = {}) {
     this.#failures = [...(options.failures ?? [])];
     for (const document of options.documents ?? []) {
-      const parsed = validateProjectDocumentIntegrity(document);
+      const parsed = validateProjectDocumentIntegritySync(document);
       if (!parsed.ok) {
         throw new RepositoryFailure("save", "invalid-initial-document");
       }
@@ -93,7 +96,7 @@ export class InMemoryProjectRepository implements ProjectRepository {
 
   async save(document: ProjectDocumentV1): Promise<void> {
     this.#before("save");
-    const parsed = validateProjectDocumentIntegrity(document);
+    const parsed = await validateProjectDocumentIntegrity(document);
     if (!parsed.ok) {
       throw new RepositoryFailure("save", "invalid-project-document");
     }

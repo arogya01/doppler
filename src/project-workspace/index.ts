@@ -38,6 +38,7 @@ export {
   validateProjectDocumentIntegrity,
   type InvalidStoredOperationRevisionProblem,
   type InvalidStoredProposalProblem,
+  type InvalidStoredSqlRevisionProblem,
   type ProjectIntegrityProblem,
   type ProjectIntegrityResult,
 } from "./project-integrity";

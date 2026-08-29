@@ -363,6 +363,28 @@ const operationSchema = z.discriminatedUnion("kind", [
     .object({ kind: z.literal("remove-object"), objectId: objectIdSchema })
     .strict(),
 ]);
+const objectKindSchema = z.enum([
+  "table",
+  "column",
+  "primary-key",
+  "unique-constraint",
+  "foreign-key",
+  "index",
+]);
+const identityPairFields = {
+  establishedObjectId: objectIdSchema,
+  establishedAddress: z.array(z.string()),
+  candidateAddress: z.array(z.string()),
+  objectKind: objectKindSchema,
+};
+const identityDecisionSchema = z.discriminatedUnion("kind", [
+  z
+    .object({ kind: z.literal("keep-delete-and-add"), ...identityPairFields })
+    .strict(),
+  z
+    .object({ kind: z.literal("pair-as-rename"), ...identityPairFields })
+    .strict(),
+]);
 const evidenceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("import") }).strict(),
   z
@@ -374,6 +396,13 @@ const evidenceSchema = z.discriminatedUnion("kind", [
       candidateObjectId: objectIdSchema,
       establishedObjectId: objectIdSchema,
       baseRevisionId: revisionIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("sql"),
+      sql: z.string(),
+      identityDecisions: z.array(identityDecisionSchema),
     })
     .strict(),
   z
@@ -392,6 +421,7 @@ const revisionSchema = z
     parentIds: z.array(revisionIdSchema),
     snapshot: snapshotSchema,
     evidence: evidenceSchema,
+    message: nonblankString,
     createdAt: instant,
   })
   .strict();
