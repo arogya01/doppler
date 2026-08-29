@@ -62,11 +62,15 @@ export type WorkspaceCommand =
       readonly updatedAt: string;
     })
   | (ProjectCommand & {
-      readonly kind: "apply-operation";
+      readonly kind: "apply-schema-action";
       readonly branchId: BranchId;
       readonly operation: SchemaOperation;
-      readonly revisionId: RevisionId;
-      readonly createdAt: string;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "resolve-identity-question";
+      readonly branchId: BranchId;
+      readonly decision: IdentityDecision;
       readonly updatedAt: string;
     })
   | (ProjectCommand & {
@@ -86,16 +90,7 @@ export type WorkspaceCommand =
       readonly rightBranchId: BranchId;
       readonly updatedAt: string;
     })
-  | (ProjectCommand & {
-      readonly kind: "pair-identity";
-      readonly branchId: BranchId;
-      readonly baseRevisionId: RevisionId;
-      readonly candidateObjectId: ObjectId;
-      readonly establishedObjectId: ObjectId;
-      readonly revisionId: RevisionId;
-      readonly createdAt: string;
-      readonly updatedAt: string;
-    })
+
   | (ProjectCommand & {
       readonly kind: "resolve-conflict";
       readonly proposalId: ProposalId;

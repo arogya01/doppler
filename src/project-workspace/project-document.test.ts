@@ -196,7 +196,11 @@ test("sql evidence round-trips through the project document", () => {
   const parsed = parseProjectDocument(input);
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) return;
-  expect(parsed.value.revisions[parsed.value.branches.main.headRevisionId]).toMatchObject({
+  expect(
+    Object.values(parsed.value.revisions).find(
+      (revision) => revision.message === "Add orders",
+    ),
+  ).toMatchObject({
     message: "Add orders",
     evidence: {
       kind: "sql",

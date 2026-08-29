@@ -1,5 +1,4 @@
 import {
-  identityCandidateEvidence,
   objectKindRegistry,
 } from "../object-kinds/registry";
 import {
@@ -14,9 +13,8 @@ import {
 import {
   analyzeHistory,
   createSemanticEngine,
-  findMergeBase,
+  objectAddress,
   objectId,
-  pairObjectIdentity,
   type Branch,
   type BranchId,
   type MergeProposalContent,
@@ -28,6 +26,7 @@ import {
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import { analyzeWorkingBuffer } from "./analyze-working-buffer";
+import type { IdentityDecision } from "../semantic-engine/identity-decision";
 import type {
   RevisionBlocker,
   WorkingBufferAnalysis,
@@ -664,15 +663,21 @@ export function createProjectWorkspace(
       );
     }
 
-    if (command.kind === "apply-operation") {
-      const duplicate = duplicateRevision(document, command.revisionId);
-      if (duplicate) return duplicate;
+    if (command.kind === "apply-schema-action") {
       const branch = branchById(document, command.branchId);
       if (isFailure(branch)) return branch;
-      const parent = revisionById(document, branch.headRevisionId);
-      if (isFailure(parent)) return parent;
+      const loaded = await loadOrSynthesizeBuffer(document, branch);
+      if (isFailure(loaded)) return loaded;
+      const analysis = await analyzeBuffer(document, branch, loaded.buffer);
+      if (isFailure(analysis)) return analysis;
+      if (analysis.candidateSnapshot === null) {
+        return failure({
+          kind: "revision-blocked",
+          blockers: analysis.revisionBlockers,
+        });
+      }
       const applied = semanticEngine.applyOperation({
-        snapshot: parent.snapshot,
+        snapshot: analysis.candidateSnapshot,
         operation: command.operation,
       });
       if (!applied.ok) {
@@ -681,20 +686,66 @@ export function createProjectWorkspace(
           problems: applied.problems,
         });
       }
-      const revision: SchemaRevision = {
-        id: command.revisionId,
-        parentIds: [parent.id],
-        snapshot: applied.value.snapshot,
-        evidence: { kind: "operation", operation: applied.value.operation },
-        message: "Apply schema operation",
-        createdAt: command.createdAt,
+      const rendered = postgresAdapter.renderSnapshot(applied.value.snapshot);
+      if (!rendered.ok) {
+        return failure({
+          kind: "schema-rendering-failed",
+          problems: rendered.problems,
+        });
+      }
+      let identityDecisions = loaded.buffer.identityDecisions;
+      if (command.operation.kind === "rename-object") {
+        const establishedAddress = objectAddress(
+          analysis.candidateSnapshot,
+          command.operation.objectId,
+        );
+        const candidateAddress = objectAddress(
+          applied.value.snapshot,
+          command.operation.objectId,
+        );
+        const renamed = ownValue(
+          applied.value.snapshot.objects,
+          command.operation.objectId,
+        );
+        if (establishedAddress.ok && candidateAddress.ok && renamed) {
+          const decision: IdentityDecision = {
+            kind: "pair-as-rename",
+            establishedObjectId: command.operation.objectId,
+            establishedAddress: establishedAddress.value,
+            candidateAddress: candidateAddress.value,
+            objectKind: renamed.kind,
+          };
+          identityDecisions = [
+            ...identityDecisions.filter(
+              (existing) =>
+                existing.establishedObjectId !== decision.establishedObjectId ||
+                existing.candidateAddress.length !==
+                  decision.candidateAddress.length ||
+                existing.candidateAddress.some(
+                  (part, index) => part !== decision.candidateAddress[index],
+                ),
+            ),
+            decision,
+          ];
+        }
+      }
+      const buffer: WorkingBufferRecord = {
+        ...loaded.buffer,
+        sql: rendered.value,
+        identityDecisions,
+        updatedAt: command.updatedAt,
       };
-      const next = withRevision(document, branch, revision, command.updatedAt);
-      return validatedSave(
-        repository,
-        next,
-        (saved) => reviewerProjectView(semanticEngine, saved),
-      );
+      try {
+        await repository.saveWorkingBuffer(buffer);
+      } catch (error) {
+        return persistenceFailure(error, "save-working-buffer");
+      }
+      const nextAnalysis = await analyzeBuffer(document, branch, buffer);
+      if (isFailure(nextAnalysis)) return nextAnalysis;
+      return {
+        ok: true,
+        view: workbenchView(document, branch, nextAnalysis),
+      };
     }
 
     if (command.kind === "compare") {
@@ -859,105 +910,39 @@ export function createProjectWorkspace(
       );
     }
 
-    if (command.kind === "pair-identity") {
-      const duplicate = duplicateRevision(document, command.revisionId);
-      if (duplicate) return duplicate;
+    if (command.kind === "resolve-identity-question") {
       const branch = branchById(document, command.branchId);
-      const baseRevision = revisionById(document, command.baseRevisionId);
       if (isFailure(branch)) return branch;
-      if (isFailure(baseRevision)) return baseRevision;
-      const parent = revisionById(document, branch.headRevisionId);
-      if (isFailure(parent)) return parent;
-      const ancestry = findMergeBase(
-        document.revisions,
-        command.baseRevisionId,
-        parent.id,
-      );
-      if (!ancestry.ok || ancestry.value !== command.baseRevisionId) {
-        return failure({
-          kind: "invalid-identity-pairing",
-          reason: "base-not-ancestor",
-          candidateObjectId: command.candidateObjectId,
-          establishedObjectId: command.establishedObjectId,
-        });
-      }
-      const candidate = ownValue(
-        parent.snapshot.objects,
-        command.candidateObjectId,
-      );
-      const established = ownValue(
-        baseRevision.snapshot.objects,
-        command.establishedObjectId,
-      );
-      if (!candidate || !established) {
-        return failure({
-          kind: "invalid-identity-pairing",
-          reason: candidate ? "established-missing" : "candidate-missing",
-          candidateObjectId: command.candidateObjectId,
-          establishedObjectId: command.establishedObjectId,
-        });
-      }
-      if (ownValue(parent.snapshot.objects, command.establishedObjectId)) {
-        return failure({
-          kind: "invalid-identity-pairing",
-          reason: "established-already-present",
-          candidateObjectId: command.candidateObjectId,
-          establishedObjectId: command.establishedObjectId,
-        });
-      }
-      if (candidate.kind !== established.kind) {
-        return failure({
-          kind: "invalid-identity-pairing",
-          reason: "kind-mismatch",
-          candidateObjectId: command.candidateObjectId,
-          establishedObjectId: command.establishedObjectId,
-        });
-      }
-      const evidence = identityCandidateEvidence(
-        objectKindRegistry,
-        established,
-        candidate,
-        baseRevision.snapshot,
-        parent.snapshot,
-      );
-      if (!evidence?.eligible) {
-        return failure({
-          kind: "invalid-identity-pairing",
-          reason: "not-an-eligible-candidate",
-          candidateObjectId: command.candidateObjectId,
-          establishedObjectId: command.establishedObjectId,
-        });
-      }
-      const paired = pairObjectIdentity(objectKindRegistry, {
-        snapshot: parent.snapshot,
-        candidateObjectId: command.candidateObjectId,
-        establishedObjectId: command.establishedObjectId,
-      });
-      if (!paired.ok) {
-        return failure({
-          kind: "semantic-calculation-failed",
-          problems: paired.problems,
-        });
-      }
-      const revision: SchemaRevision = {
-        id: command.revisionId,
-        parentIds: [parent.id],
-        snapshot: paired.value,
-        evidence: {
-          kind: "identity-pairing",
-          candidateObjectId: command.candidateObjectId,
-          establishedObjectId: command.establishedObjectId,
-          baseRevisionId: command.baseRevisionId,
-        },
-        message: "Pair object identity",
-        createdAt: command.createdAt,
+      const loaded = await loadOrSynthesizeBuffer(document, branch);
+      if (isFailure(loaded)) return loaded;
+      const identityDecisions = [
+        ...loaded.buffer.identityDecisions.filter(
+          (decision) =>
+            decision.establishedObjectId !== command.decision.establishedObjectId ||
+            decision.candidateAddress.length !==
+              command.decision.candidateAddress.length ||
+            decision.candidateAddress.some(
+              (part, index) => part !== command.decision.candidateAddress[index],
+            ),
+        ),
+        command.decision,
+      ];
+      const buffer: WorkingBufferRecord = {
+        ...loaded.buffer,
+        identityDecisions,
+        updatedAt: command.updatedAt,
       };
-      const next = withRevision(document, branch, revision, command.updatedAt);
-      return validatedSave(
-        repository,
-        next,
-        (saved) => reviewerProjectView(semanticEngine, saved),
-      );
+      try {
+        await repository.saveWorkingBuffer(buffer);
+      } catch (error) {
+        return persistenceFailure(error, "save-working-buffer");
+      }
+      const analysis = await analyzeBuffer(document, branch, buffer);
+      if (isFailure(analysis)) return analysis;
+      return {
+        ok: true,
+        view: workbenchView(document, branch, analysis),
+      };
     }
 
     if (command.kind === "resolve-conflict") {

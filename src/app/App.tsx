@@ -126,15 +126,12 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
             })
           }
           onApplyOperation={(branchId, operation) => {
-            const timestamp = runtime.now();
             void state.run({
-              kind: "apply-operation",
+              kind: "apply-schema-action",
               projectId: view.projectId,
               branchId,
               operation,
-              revisionId: runtime.revisionId(),
-              createdAt: timestamp,
-              updatedAt: timestamp,
+              updatedAt: runtime.now(),
             });
           }}
           onCompare={(leftBranchId, rightBranchId) =>

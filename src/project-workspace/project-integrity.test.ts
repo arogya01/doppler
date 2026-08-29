@@ -174,20 +174,31 @@ async function sqlRevisionDocument(
 ): Promise<ProjectDocumentV1> {
   const sqlRevisionId = revisionId("revision_sql_integrity");
   const document = structuredClone(commerceProjectDocument);
-  document.revisions[sqlRevisionId] = {
-    id: sqlRevisionId,
-    parentIds: [commerceProjectIds.baseRevision],
-    snapshot,
-    evidence: {
-      kind: "sql",
-      sql: evidenceSql,
-      identityDecisions: [],
+  return {
+    ...document,
+    revisions: {
+      ...document.revisions,
+      [sqlRevisionId]: {
+        id: sqlRevisionId,
+        parentIds: [commerceProjectIds.baseRevision],
+        snapshot,
+        evidence: {
+          kind: "sql",
+          sql: evidenceSql,
+          identityDecisions: [],
+        },
+        message: "Add checkout index",
+        createdAt: "2026-08-29T06:00:00.000Z",
+      },
     },
-    message: "Add checkout index",
-    createdAt: "2026-08-29T06:00:00.000Z",
+    branches: {
+      ...document.branches,
+      [commerceProjectIds.mainBranch]: {
+        ...document.branches[commerceProjectIds.mainBranch]!,
+        headRevisionId: sqlRevisionId,
+      },
+    },
   };
-  document.branches[commerceProjectIds.mainBranch]!.headRevisionId = sqlRevisionId;
-  return document;
 }
 
 test("rejects stored sql evidence that cannot be analyzed", async () => {

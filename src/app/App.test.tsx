@@ -650,21 +650,9 @@ test("submits supported SQL without duplicating the engine's identity allocation
 
 test("creates a branch from the selected branch's latest head", async () => {
   const user = userEvent.setup();
-  const advancedHead = revisionId("revision_checkout_advanced");
-  let currentProject = projectView;
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
-    if (command.kind === "reset-demo") return { ok: true, view: currentProject };
-    if (command.kind === "apply-operation") {
-      currentProject = {
-        ...currentProject,
-        branches: currentProject.branches.map((branch) =>
-          branch.id === conflictScenario.pins.left.branchId
-            ? { ...branch, headRevisionId: advancedHead }
-            : branch,
-        ),
-      };
-    }
-    return { ok: true, view: currentProject };
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    return { ok: true, view: projectView };
   });
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
@@ -677,10 +665,16 @@ test("creates a branch from the selected branch's latest head", async () => {
   await user.click(screen.getByRole("button", { name: "Create branch" }));
 
   expect(
+    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
+  ).toMatchObject({
+    kind: "apply-schema-action",
+    operation: { kind: "rename-object", name: "renamed_object" },
+  });
+  expect(
     execute.mock.calls.find(([command]) => command.kind === "create-branch")?.[0],
   ).toMatchObject({
     kind: "create-branch",
-    fromRevisionId: advancedHead,
+    fromRevisionId: conflictScenario.pins.left.revisionId,
   });
 });
 
@@ -703,9 +697,9 @@ test("changing column nullability preserves its current data type", async () => 
   await user.click(screen.getByLabelText("Nullable"));
   await user.click(screen.getByRole("button", { name: "Apply change" }));
   expect(
-    execute.mock.calls.find(([command]) => command.kind === "apply-operation")?.[0],
+    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
   ).toMatchObject({
-    kind: "apply-operation",
+    kind: "apply-schema-action",
     operation: {
       kind: "change-column",
       objectId: objectId("column_order_customer_id"),
@@ -713,7 +707,7 @@ test("changing column nullability preserves its current data type", async () => 
     },
   });
   expect(
-    execute.mock.calls.find(([command]) => command.kind === "apply-operation")?.[0],
+    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
   ).not.toHaveProperty("operation.dataType");
 });
 
@@ -739,9 +733,9 @@ test("uses canonical addresses to distinguish duplicate object names", async () 
   await user.type(screen.getByLabelText("New object name"), "order_key");
   await user.click(screen.getByRole("button", { name: "Apply change" }));
   expect(
-    execute.mock.calls.find(([command]) => command.kind === "apply-operation")?.[0],
+    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
   ).toMatchObject({
-    kind: "apply-operation",
+    kind: "apply-schema-action",
     operation: {
       kind: "rename-object",
       objectId: objectId("column_order_id"),
@@ -931,7 +925,7 @@ test("imports SQL, creates two branches, applies guided changes, and compares bo
       ];
       return { ok: true, view: project() };
     }
-    if (command.kind === "apply-operation") return { ok: true, view: project() };
+    if (command.kind === "apply-schema-action") return { ok: true, view: project() };
     if (command.kind === "compare-branches") {
       const left = branches.find(({ id }) => id === command.leftBranchId)!;
       const right = branches.find(({ id }) => id === command.rightBranchId)!;
@@ -982,7 +976,7 @@ test("imports SQL, creates two branches, applies guided changes, and compares bo
   await user.click(screen.getByRole("button", { name: "Review merge" }));
   expect(screen.getByRole("heading", { name: /checkout \+ reporting/i })).toBeVisible();
   expect(execute.mock.calls.filter(([command]) => command.kind === "create-branch")).toHaveLength(2);
-  expect(execute.mock.calls.filter(([command]) => command.kind === "apply-operation")).toHaveLength(2);
+  expect(execute.mock.calls.filter(([command]) => command.kind === "apply-schema-action")).toHaveLength(2);
   expect(execute.mock.calls.at(-2)?.[0]).toMatchObject({ kind: "compare-branches" });
 });
 

@@ -23,7 +23,6 @@ import {
   type BranchId,
   type ProjectId,
   type SchemaOperation,
-  type SchemaRevision,
   type SemanticEngine,
 } from "../semantic-engine";
 import { InMemoryProjectRepository } from "../persistence/in-memory";
@@ -57,6 +56,37 @@ const commerceDemoConflict = {
   kind: "use-right",
   conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
 } as const;
+
+async function commitSchemaAction(
+  workspace: ProjectWorkspace,
+  input: {
+    readonly projectId: ProjectId;
+    readonly branchId: BranchId;
+    readonly operation: SchemaOperation;
+    readonly revisionId: ReturnType<typeof revisionId>;
+    readonly message: string;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+  },
+) {
+  const applied = await workspace.execute({
+    kind: "apply-schema-action",
+    projectId: input.projectId,
+    branchId: input.branchId,
+    operation: input.operation,
+    updatedAt: input.updatedAt,
+  });
+  if (!applied.ok) return applied;
+  return workspace.execute({
+    kind: "create-revision",
+    projectId: input.projectId,
+    branchId: input.branchId,
+    revisionId: input.revisionId,
+    message: input.message,
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+  });
+}
 
 async function resolveCommerceDemoConflict(
   workspace: ProjectWorkspace,
@@ -278,12 +308,12 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     rightBranchId: commerceProjectIds.rightBranch,
     updatedAt: "2026-08-25T00:03:00.000Z",
   });
-  await workspace.execute({
-    kind: "apply-operation",
+  await commitSchemaAction(workspace, {
     projectId: commerceProjectIds.project,
     branchId: commerceProjectIds.leftBranch,
     operation: { kind: "rename-object", objectId: commerceIds.customerName, name: "full_name" },
     revisionId: revisionId("revision_left_moved"),
+    message: "Rename customer name to full_name",
     createdAt: "2026-08-25T00:04:00.000Z",
     updatedAt: "2026-08-25T00:04:00.000Z",
   });
@@ -443,8 +473,7 @@ test("compares branch intent from the exact merge base after a branch head moves
   );
   const workspace = createProjectWorkspace({ repository });
   const movedRevisionId = revisionId("revision_compare_left_moved");
-  await workspace.execute({
-    kind: "apply-operation",
+  await commitSchemaAction(workspace, {
     projectId: commerceProjectIds.project,
     branchId: commerceProjectIds.leftBranch,
     operation: {
@@ -453,6 +482,7 @@ test("compares branch intent from the exact merge base after a branch head moves
       name: "full_name",
     },
     revisionId: movedRevisionId,
+    message: "Rename customer name to full_name",
     createdAt: "2026-08-25T00:04:00.000Z",
     updatedAt: "2026-08-25T00:04:00.000Z",
   });
@@ -755,100 +785,63 @@ test("exports canonical project JSON and imports it with identical history and i
   );
 });
 
-test("explicit identity pairing remaps the object, owners, and dependents and records evidence", async () => {
-  const candidateId = objectId("column_customer_contact_name");
-  const engine = createSemanticEngine(objectKindRegistry);
-  const candidateOperations: readonly SchemaOperation[] = [
-    { kind: "remove-object", objectId: commerceIds.customersNameIndex },
-    { kind: "remove-object", objectId: commerceIds.customerName },
-    {
-      kind: "add-column",
-      tableId: commerceIds.customers,
-      column: {
-        id: candidateId,
-        kind: "column",
-        namespace: "public",
-        name: "contact_name",
-        parentId: commerceIds.customers,
-        dataType: "text",
-        nullable: false,
-        position: 2,
-      },
-    },
-    {
-      kind: "add-index",
-      tableId: commerceIds.customers,
-      index: {
-        id: commerceIds.customersNameIndex,
-        kind: "index",
-        namespace: "public",
-        name: "customers_name_idx",
-        parentId: commerceIds.customers,
-        columnIds: [candidateId],
-        unique: false,
-      },
-    },
-  ];
-  const candidateRevisions: Record<string, SchemaRevision> = {};
-  let parentRevisionId = commerceProjectIds.baseRevision;
-  let snapshot = commerceProjectDocument.revisions[parentRevisionId]!.snapshot;
-  for (const [index, operation] of candidateOperations.entries()) {
-    const applied = engine.applyOperation({ snapshot, operation });
-    if (!applied.ok) throw new Error("Candidate history operation failed");
-    const id = revisionId(`revision_candidate_identity_${index}`);
-    candidateRevisions[id] = {
-      id,
-      parentIds: [parentRevisionId],
-      snapshot: applied.value.snapshot,
-      evidence: { kind: "operation", operation: applied.value.operation },
-      message: "Apply schema operation",
-      createdAt: `2026-08-25T00:03:0${index}.000Z`,
-    };
-    parentRevisionId = id;
-    snapshot = applied.value.snapshot;
-  }
-  const candidateRevisionId = parentRevisionId;
-  const candidateBranchId = branchId("branch_candidate_identity");
-  const identityProject: ProjectDocumentV1 = {
-    ...commerceProjectDocument,
-    revisions: {
-      ...commerceProjectDocument.revisions,
-      ...candidateRevisions,
-    },
-    branches: {
-      ...commerceProjectDocument.branches,
-      [candidateBranchId]: {
-        id: candidateBranchId,
-        name: "candidate-identity",
-        headRevisionId: candidateRevisionId,
-      },
-    },
-  };
-  const repository = new InMemoryProjectRepository({ documents: [identityProject] });
+test("resolve-identity-question records a pairing in the buffer without creating a revision", async () => {
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
   const workspace = createProjectWorkspace({ repository });
-  const pairedRevisionId = revisionId("revision_paired_identity");
-  expect(await workspace.execute({
-    kind: "pair-identity",
+  const sql = (await checkoutWorkingSql()).replaceAll('"customers"', '"clients"');
+  await workspace.execute({
+    kind: "save-working-buffer",
     projectId: commerceProjectIds.project,
-    branchId: candidateBranchId,
-    baseRevisionId: commerceProjectIds.baseRevision,
-    candidateObjectId: candidateId,
-    establishedObjectId: commerceIds.customerName,
-    revisionId: pairedRevisionId,
-    createdAt: "2026-08-25T00:04:00.000Z",
-    updatedAt: "2026-08-25T00:04:00.000Z",
-  })).toMatchObject({ ok: true });
-  const stored = await repository.load(commerceProjectIds.project);
-  expect(stored?.revisions[pairedRevisionId]?.evidence).toEqual({
-    kind: "identity-pairing",
-    candidateObjectId: candidateId,
-    establishedObjectId: commerceIds.customerName,
-    baseRevisionId: commerceProjectIds.baseRevision,
+    branchId: commerceProjectIds.leftBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T04:10:00.000Z",
   });
-  expect(stored?.revisions[pairedRevisionId]?.snapshot.objects[candidateId]).toBeUndefined();
-  expect(stored?.revisions[pairedRevisionId]?.snapshot.objects[commerceIds.customersNameIndex]).toMatchObject({
-    columnIds: [commerceIds.customerName],
+  const decision = {
+    kind: "pair-as-rename" as const,
+    establishedObjectId: commerceIds.customers,
+    establishedAddress: ["public", "customers"],
+    candidateAddress: ["public", "clients"],
+    objectKind: "table" as const,
+  };
+  const resolved = await workspace.execute({
+    kind: "resolve-identity-question",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    decision,
+    updatedAt: "2026-08-29T04:10:01.000Z",
   });
+  expect(resolved).toMatchObject({
+    ok: true,
+    view: {
+      kind: "workbench",
+      analysis: {
+        state: "valid-working-changes",
+        identityQuestions: [],
+        workingChanges: {
+          changes: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "renamed",
+              objectId: commerceIds.customers,
+            }),
+          ]),
+        },
+      },
+    },
+  });
+  expect(
+    Object.keys((await repository.load(commerceProjectIds.project))!.revisions),
+  ).toEqual(Object.keys(commerceProjectDocument.revisions));
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toMatchObject({ sql, identityDecisions: [decision] });
 });
 
 test("runs the import, branch, operation, compare, merge, finalize, and SQL export journey", async () => {
@@ -904,8 +897,7 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
   });
   const leftRevision = revisionId("journey_left_revision");
   const rightRevision = revisionId("journey_right_revision");
-  await workspace.execute({
-    kind: "apply-operation",
+  await commitSchemaAction(workspace, {
     projectId: project,
     branchId: leftBranch,
     operation: {
@@ -914,11 +906,11 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
       name: "display_name",
     },
     revisionId: leftRevision,
+    message: "Rename items.name to display_name",
     createdAt: "2026-08-25T02:03:00.000Z",
     updatedAt: "2026-08-25T02:03:00.000Z",
   });
-  await workspace.execute({
-    kind: "apply-operation",
+  await commitSchemaAction(workspace, {
     projectId: project,
     branchId: rightBranch,
     operation: {
@@ -935,6 +927,7 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
       },
     },
     revisionId: rightRevision,
+    message: "Add items_name_idx",
     createdAt: "2026-08-25T02:04:00.000Z",
     updatedAt: "2026-08-25T02:04:00.000Z",
   });
@@ -1946,5 +1939,93 @@ test("create-revision is blocked when the working buffer is out of date", async 
       commerceProjectIds.leftBranch,
     ),
   ).toMatchObject({ sql, baseRevisionId: commerceProjectIds.baseRevision });
+});
+
+test("apply-schema-action edits working SQL and retains identity without creating a revision", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const applied = await workspace.execute({
+    kind: "apply-schema-action",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    operation: {
+      kind: "rename-object",
+      objectId: commerceIds.customers,
+      name: "clients",
+    },
+    updatedAt: "2026-08-29T04:20:00.000Z",
+  });
+  expect(applied).toMatchObject({
+    ok: true,
+    view: {
+      kind: "workbench",
+      analysis: {
+        state: "valid-working-changes",
+        workingChanges: {
+          changes: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "renamed",
+              objectId: commerceIds.customers,
+            }),
+          ]),
+        },
+      },
+    },
+  });
+  if (!applied.ok || applied.view.kind !== "workbench") {
+    throw new Error("Expected workbench view");
+  }
+  expect(applied.view.analysis.buffer.sql).toContain('"clients"');
+  expect(applied.view.analysis.buffer.sql).not.toContain('"customers"');
+  expect(repository.saveCount).toBe(0);
+  expect(
+    Object.keys((await repository.load(commerceProjectIds.project))!.revisions),
+  ).toEqual(Object.keys(commerceProjectDocument.revisions));
+});
+
+test("apply-schema-action is blocked when working SQL cannot be parsed", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const sql = "CREATE TABLE public.broken (;";
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T04:21:00.000Z",
+  });
+  expect(await workspace.execute({
+    kind: "apply-schema-action",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    operation: {
+      kind: "rename-object",
+      objectId: commerceIds.customers,
+      name: "clients",
+    },
+    updatedAt: "2026-08-29T04:21:01.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "revision-blocked",
+      blockers: [{ kind: "sql-parse-failed" }],
+    }],
+  });
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toMatchObject({ sql });
+  expect(
+    Object.keys((await repository.load(commerceProjectIds.project))!.revisions),
+  ).toEqual(Object.keys(commerceProjectDocument.revisions));
 });
 
