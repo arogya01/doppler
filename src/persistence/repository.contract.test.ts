@@ -21,6 +21,7 @@ import {
   type IndexedDbDependencies,
 } from "./indexeddb";
 import type { ProjectRepository } from "./project-repository";
+import type { WorkingBufferRecord } from "../project-workspace/working-buffer";
 
 interface RepositoryHarness {
   readonly repository: ProjectRepository;
@@ -158,7 +159,7 @@ function forgeOperationEvidence(document: ProjectDocumentV1): ProjectDocumentV1 
 describe.each([
   ["memory", memoryHarness],
   ["indexeddb", indexedDbHarness],
-] as const)("%s repository", (_name, createHarness) => {
+] as const)("%s repository", (label, createHarness) => {
   test("saves and loads an isolated validated document", async () => {
     const repository = track(createHarness());
     const input = structuredClone(commerceProjectDocument);
@@ -244,6 +245,37 @@ describe.each([
     const repository = track(createHarness());
 
     await expect(repository.load(projectId("missing"))).resolves.toBeNull();
+  });
+
+  test(`${label} round-trips invalid working SQL without writing a revision`, async () => {
+    const repository = track(createHarness());
+    await repository.save(commerceProjectDocument);
+    const buffer: WorkingBufferRecord = {
+      projectId: commerceProjectIds.project,
+      branchId: commerceProjectIds.leftBranch,
+      baseRevisionId: commerceProjectIds.leftRevision,
+      sql: "CREATE TABLE public.broken (;",
+      identityDecisions: [],
+      editorSelection: { from: 3, to: 9, scrollTop: 40 },
+      paneLayout: {
+        profile: "desktop",
+        explorerWidthPx: 240,
+        inspectorWidthPx: 320,
+        explorerCollapsed: false,
+        inspectorCollapsed: false,
+        mobileTab: "editor",
+      },
+      updatedAt: "2026-08-29T00:00:00.000Z",
+    };
+    await repository.saveWorkingBuffer(buffer);
+    expect(await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    )).toEqual(buffer);
+    const reloaded = await repository.load(commerceProjectIds.project);
+    expect(Object.keys(reloaded!.revisions)).toEqual(
+      Object.keys(commerceProjectDocument.revisions),
+    );
   });
 
   test("lists updated projects first and breaks ties by code-unit id order", async () => {

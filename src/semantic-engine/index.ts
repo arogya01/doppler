@@ -94,6 +94,10 @@ export {
   type PairObjectIdentityInput,
 } from "./identity-pairing";
 export {
+  type IdentityDecision,
+  type IdentityPairRef,
+} from "./identity-decision";
+export {
   buildSemanticInvariantProof,
   validateSemanticInvariants,
   type SemanticInvariantProof,

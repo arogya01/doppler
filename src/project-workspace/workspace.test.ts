@@ -9,6 +9,7 @@ import {
   proofScenarios,
 } from "../fixtures/proof-scenarios";
 import type { ProjectRepository } from "../persistence/project-repository";
+import type { WorkingBufferRecord } from "./working-buffer";
 import { objectKindRegistry } from "../object-kinds/registry";
 import { postgresSchema } from "../postgres-schema";
 import {
@@ -19,6 +20,7 @@ import {
   projectId,
   proposalId,
   revisionId,
+  type BranchId,
   type ProjectId,
   type SchemaOperation,
   type SchemaRevision,
@@ -39,6 +41,15 @@ class CountingRepository implements ProjectRepository {
   save(document: ProjectDocumentV1) {
     this.saveCount += 1;
     return this.inner.save(document);
+  }
+  loadWorkingBuffer(projectId: ProjectId, branchId: BranchId) {
+    return this.inner.loadWorkingBuffer(projectId, branchId);
+  }
+  saveWorkingBuffer(buffer: WorkingBufferRecord) {
+    return this.inner.saveWorkingBuffer(buffer);
+  }
+  deleteWorkingBuffer(projectId: ProjectId, branchId: BranchId) {
+    return this.inner.deleteWorkingBuffer(projectId, branchId);
   }
 }
 
