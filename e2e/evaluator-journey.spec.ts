@@ -1,11 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
 
 async function expectNoHorizontalOverflow(page: Page) {
-  const dimensions = await page.evaluate(() => ({
-    clientWidth: document.documentElement.clientWidth,
-    scrollWidth: document.documentElement.scrollWidth,
-  }));
-  expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.clientWidth);
+  const dimensions = await page.evaluate(() => {
+    const clientWidth = document.documentElement.clientWidth;
+    const offenders = [...document.body.querySelectorAll<HTMLElement>("*")]
+      .filter((element) => element.getBoundingClientRect().right > clientWidth + 1)
+      .slice(0, 8)
+      .map((element) => ({
+        className: element.className,
+        right: Math.round(element.getBoundingClientRect().right),
+        tagName: element.tagName,
+      }));
+    return {
+      clientWidth,
+      offenders,
+      scrollWidth: document.documentElement.scrollWidth,
+    };
+  });
+  expect(
+    dimensions.scrollWidth,
+    JSON.stringify(dimensions.offenders),
+  ).toBeLessThanOrEqual(dimensions.clientWidth);
 }
 
 test("desktop evaluator completes the proof-based demo journey @desktop", async ({
@@ -29,6 +44,9 @@ test("desktop evaluator completes the proof-based demo journey @desktop", async 
   await expect(
     page.getByText("One branch drops an identity required by a new dependency."),
   ).toBeVisible();
+  await expect(page.getByText("Coverage is incomplete.")).toBeVisible();
+  await expect(page.getByText("Checkout API")).toBeVisible();
+  await expect(page.getByText("Reporting worker")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Finalize merge" }),
   ).toBeDisabled();
@@ -61,6 +79,7 @@ test("mobile review keeps proof controls readable without horizontal overflow @m
   await expect(
     page.getByText("One branch drops an identity required by a new dependency."),
   ).toBeVisible();
+  await expect(page.getByText("Coverage is incomplete.")).toBeVisible();
   const proofToggle = page.getByRole("button", { name: "Why is this blocked?" });
   await expect(proofToggle).toBeVisible();
   await proofToggle.click();
