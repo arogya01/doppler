@@ -16,6 +16,7 @@ import type {
 import type { IdentityDecision } from "../semantic-engine/identity-decision";
 import type {
   EditorSelection,
+  RevisionBlocker,
   WorkbenchPaneLayout,
   WorkingBufferAnalysis,
 } from "./working-buffer";
@@ -133,6 +134,14 @@ export type WorkspaceCommand =
   | (ProjectCommand & {
       readonly kind: "open-workbench";
       readonly branchId: BranchId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "create-revision";
+      readonly branchId: BranchId;
+      readonly revisionId: RevisionId;
+      readonly message: string;
+      readonly createdAt: string;
+      readonly updatedAt: string;
     });
 
 export type WorkspaceView =
@@ -360,6 +369,10 @@ export type WorkspaceProblem =
       readonly fromRevisionId: RevisionId;
       readonly toRevisionId: RevisionId;
       readonly allowedRevisionIds: readonly [RevisionId, RevisionId];
+    }
+  | {
+      readonly kind: "revision-blocked";
+      readonly blockers: readonly RevisionBlocker[];
     };
 
 export type WorkspaceResult<View extends WorkspaceView = WorkspaceView> =

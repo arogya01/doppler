@@ -28,7 +28,11 @@ import {
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import { analyzeWorkingBuffer } from "./analyze-working-buffer";
-import type { WorkingBufferAnalysis, WorkingBufferRecord } from "./working-buffer";
+import type {
+  RevisionBlocker,
+  WorkingBufferAnalysis,
+  WorkingBufferRecord,
+} from "./working-buffer";
 import type { ConsumerEvidence, DeclaredConsumer } from "../consumer-impact/model";
 import {
   serializeProjectDocument,
@@ -1252,18 +1256,148 @@ export function createProjectWorkspace(
           });
     }
 
-    if (command.kind === "save-working-buffer" || command.kind === "open-workbench") {
-      const branch = branchById(document, command.branchId);
-      if (isFailure(branch)) return branch;
+    async function synthesizeCleanBuffer(
+      currentDocument: ProjectDocumentV1,
+      branch: Branch,
+    ): Promise<WorkingBufferRecord | WorkspaceFailure> {
+      const head = revisionById(currentDocument, branch.headRevisionId);
+      if (isFailure(head)) return head;
+      const rendered = postgresAdapter.renderSnapshot(head.snapshot);
+      if (!rendered.ok) {
+        return failure({
+          kind: "schema-rendering-failed",
+          problems: rendered.problems,
+        });
+      }
+      return {
+        projectId: currentDocument.id,
+        branchId: branch.id,
+        baseRevisionId: head.id,
+        sql: rendered.value,
+        identityDecisions: [],
+        editorSelection: null,
+        paneLayout: null,
+        updatedAt: currentDocument.updatedAt,
+      };
+    }
+
+    async function loadOrSynthesizeBuffer(
+      currentDocument: ProjectDocumentV1,
+      branch: Branch,
+    ): Promise<
+      | { readonly buffer: WorkingBufferRecord; readonly stored: boolean }
+      | WorkspaceFailure
+    > {
       let stored: WorkingBufferRecord | null;
       try {
-        stored = await repository.loadWorkingBuffer(document.id, branch.id);
+        stored = await repository.loadWorkingBuffer(
+          currentDocument.id,
+          branch.id,
+        );
       } catch (error) {
         return persistenceFailure(error, "load-working-buffer");
       }
+      if (stored) return { buffer: stored, stored: true };
+      const synthesized = await synthesizeCleanBuffer(currentDocument, branch);
+      if (isFailure(synthesized)) return synthesized;
+      return { buffer: synthesized, stored: false };
+    }
 
+    async function analyzeBuffer(
+      currentDocument: ProjectDocumentV1,
+      branch: Branch,
+      buffer: WorkingBufferRecord,
+    ): Promise<WorkingBufferAnalysis | WorkspaceFailure> {
+      const baseRevision = revisionById(currentDocument, buffer.baseRevisionId);
+      if (isFailure(baseRevision)) return baseRevision;
+      return analyzeWorkingBuffer({
+        buffer,
+        branchHeadRevisionId: branch.headRevisionId,
+        baseSnapshot: baseRevision.snapshot,
+        importSql: postgresAdapter.importSql,
+        nextObjectId: objectIdFactory,
+        compareSnapshots: semanticEngine.compareSnapshots,
+      });
+    }
+
+    if (command.kind === "create-revision") {
+      const duplicate = duplicateRevision(document, command.revisionId);
+      if (duplicate) return duplicate;
+      const branch = branchById(document, command.branchId);
+      if (isFailure(branch)) return branch;
+      const loaded = await loadOrSynthesizeBuffer(document, branch);
+      if (isFailure(loaded)) return loaded;
+      const analysis = await analyzeBuffer(document, branch, loaded.buffer);
+      if (isFailure(analysis)) return analysis;
+      const blockers: RevisionBlocker[] = [...analysis.revisionBlockers];
+      if (command.message.trim().length === 0) {
+        blockers.push({ kind: "empty-revision-message" });
+      }
+      if (blockers.length > 0 || analysis.candidateSnapshot === null) {
+        return failure({
+          kind: "revision-blocked",
+          blockers:
+            blockers.length > 0
+              ? blockers
+              : analysis.revisionBlockers,
+        });
+      }
+      const revision: SchemaRevision = {
+        id: command.revisionId,
+        parentIds: [branch.headRevisionId],
+        snapshot: analysis.candidateSnapshot,
+        evidence: {
+          kind: "sql",
+          sql: loaded.buffer.sql,
+          identityDecisions: loaded.buffer.identityDecisions,
+        },
+        message: command.message.trim(),
+        createdAt: command.createdAt,
+      };
+      const next = withRevision(document, branch, revision, command.updatedAt);
+      const parsed = await validateProjectDocumentIntegrity(next);
+      if (!parsed.ok) {
+        return failure({
+          kind: "invalid-project-transition",
+          problems: parsed.problems,
+        });
+      }
+      try {
+        await repository.save(parsed.value);
+      } catch (error) {
+        return persistenceFailure(error, "save");
+      }
+      try {
+        await repository.deleteWorkingBuffer(parsed.value.id, branch.id);
+      } catch (error) {
+        return persistenceFailure(error, "delete-working-buffer");
+      }
+      const savedBranch = parsed.value.branches[branch.id]!;
+      const cleanBuffer = await synthesizeCleanBuffer(parsed.value, savedBranch);
+      if (isFailure(cleanBuffer)) return cleanBuffer;
+      const cleanAnalysis = await analyzeBuffer(
+        parsed.value,
+        savedBranch,
+        cleanBuffer,
+      );
+      if (isFailure(cleanAnalysis)) return cleanAnalysis;
+      return {
+        ok: true,
+        view: workbenchView(parsed.value, savedBranch, cleanAnalysis),
+      };
+    }
+
+    if (command.kind === "save-working-buffer" || command.kind === "open-workbench") {
+      const branch = branchById(document, command.branchId);
+      if (isFailure(branch)) return branch;
       let buffer: WorkingBufferRecord;
       if (command.kind === "save-working-buffer") {
+        let stored: WorkingBufferRecord | null;
+        try {
+          stored = await repository.loadWorkingBuffer(document.id, branch.id);
+        } catch (error) {
+          return persistenceFailure(error, "load-working-buffer");
+        }
         buffer = {
           projectId: document.id,
           branchId: branch.id,
@@ -1279,40 +1413,14 @@ export function createProjectWorkspace(
         } catch (error) {
           return persistenceFailure(error, "save-working-buffer");
         }
-      } else if (stored) {
-        buffer = stored;
       } else {
-        const head = revisionById(document, branch.headRevisionId);
-        if (isFailure(head)) return head;
-        const rendered = postgresAdapter.renderSnapshot(head.snapshot);
-        if (!rendered.ok) {
-          return failure({
-            kind: "schema-rendering-failed",
-            problems: rendered.problems,
-          });
-        }
-        buffer = {
-          projectId: document.id,
-          branchId: branch.id,
-          baseRevisionId: head.id,
-          sql: rendered.value,
-          identityDecisions: [],
-          editorSelection: null,
-          paneLayout: null,
-          updatedAt: document.updatedAt,
-        };
+        const loaded = await loadOrSynthesizeBuffer(document, branch);
+        if (isFailure(loaded)) return loaded;
+        buffer = loaded.buffer;
       }
 
-      const baseRevision = revisionById(document, buffer.baseRevisionId);
-      if (isFailure(baseRevision)) return baseRevision;
-      const analysis = await analyzeWorkingBuffer({
-        buffer,
-        branchHeadRevisionId: branch.headRevisionId,
-        baseSnapshot: baseRevision.snapshot,
-        importSql: postgresAdapter.importSql,
-        nextObjectId: objectIdFactory,
-        compareSnapshots: semanticEngine.compareSnapshots,
-      });
+      const analysis = await analyzeBuffer(document, branch, buffer);
+      if (isFailure(analysis)) return analysis;
       return {
         ok: true,
         view: workbenchView(document, branch, analysis),

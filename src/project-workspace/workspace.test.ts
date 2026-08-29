@@ -1680,3 +1680,271 @@ test("open-workbench restores invalid SQL after reload", async () => {
   });
 });
 
+async function checkoutWorkingSql(): Promise<string> {
+  const rendered = postgresSchema.renderSnapshot(
+    commerceProjectDocument.revisions[commerceProjectIds.leftRevision]!.snapshot,
+  );
+  if (!rendered.ok) throw new Error("Expected checkout snapshot to render");
+  return rendered.value;
+}
+
+test("create-revision advances only the source branch and clears the buffer", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({
+    repository,
+    nextObjectId: (() => { let n = 0; return () => objectId(`rev_${++n}`); })(),
+  });
+  const sql = `${await checkoutWorkingSql()}\nCREATE INDEX "orders_checkout_idx" ON "public"."orders" ("id");`;
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T04:00:00.000Z",
+  });
+  const created = await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    revisionId: revisionId("revision_checkout_index"),
+    message: "Index orders by id",
+    createdAt: "2026-08-29T04:01:00.000Z",
+    updatedAt: "2026-08-29T04:01:00.000Z",
+  });
+  expect(created).toMatchObject({
+    ok: true,
+    view: {
+      kind: "workbench",
+      analysis: { state: "clean", changeCount: 0 },
+    },
+  });
+  const document = await repository.load(commerceProjectIds.project);
+  const revision = document!.revisions[revisionId("revision_checkout_index")];
+  expect(revision).toMatchObject({
+    parentIds: [commerceProjectIds.leftRevision],
+    message: "Index orders by id",
+    evidence: { kind: "sql", sql },
+  });
+  expect(document!.branches[commerceProjectIds.leftBranch]!.headRevisionId).toBe(
+    revisionId("revision_checkout_index"),
+  );
+  expect(document!.branches[commerceProjectIds.mainBranch]!.headRevisionId).toBe(
+    commerceProjectIds.baseRevision,
+  );
+  expect(document!.branches[commerceProjectIds.rightBranch]!.headRevisionId).toBe(
+    commerceProjectIds.rightRevision,
+  );
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toBeNull();
+});
+
+test("create-revision is blocked by invalid SQL and leaves the buffer untouched", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const sql = "CREATE TABLE public.broken (;";
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T04:02:00.000Z",
+  });
+  const saveCount = repository.saveCount;
+  expect(await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    revisionId: revisionId("revision_blocked_invalid_sql"),
+    message: "Index orders",
+    createdAt: "2026-08-29T04:02:01.000Z",
+    updatedAt: "2026-08-29T04:02:01.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "revision-blocked",
+      blockers: [{ kind: "sql-parse-failed" }],
+    }],
+  });
+  expect(repository.saveCount).toBe(saveCount);
+  const document = await repository.load(commerceProjectIds.project);
+  expect(Object.keys(document!.revisions)).toEqual(
+    Object.keys(commerceProjectDocument.revisions),
+  );
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toMatchObject({ sql });
+});
+
+test("create-revision is blocked by an unresolved identity question", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const sql = (await checkoutWorkingSql()).replaceAll('"customers"', '"clients"');
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T04:03:00.000Z",
+  });
+  const saveCount = repository.saveCount;
+  expect(await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    revisionId: revisionId("revision_blocked_identity"),
+    message: "Index orders",
+    createdAt: "2026-08-29T04:03:01.000Z",
+    updatedAt: "2026-08-29T04:03:01.000Z",
+  })).toMatchObject({
+    ok: false,
+    problems: [{
+      kind: "revision-blocked",
+      blockers: expect.arrayContaining([{ kind: "unresolved-identity-question" }]),
+    }],
+  });
+  expect(repository.saveCount).toBe(saveCount);
+  expect(
+    Object.keys((await repository.load(commerceProjectIds.project))!.revisions),
+  ).toEqual(Object.keys(commerceProjectDocument.revisions));
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toMatchObject({ sql });
+});
+
+test("create-revision is blocked by an empty revision message", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const sql = `${await checkoutWorkingSql()}\nCREATE INDEX "orders_checkout_idx" ON "public"."orders" ("id");`;
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T04:04:00.000Z",
+  });
+  const saveCount = repository.saveCount;
+  expect(await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    revisionId: revisionId("revision_blocked_empty_message"),
+    message: "   ",
+    createdAt: "2026-08-29T04:04:01.000Z",
+    updatedAt: "2026-08-29T04:04:01.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "revision-blocked",
+      blockers: [{ kind: "empty-revision-message" }],
+    }],
+  });
+  expect(repository.saveCount).toBe(saveCount);
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toMatchObject({ sql });
+});
+
+test("create-revision is blocked when the working buffer is clean", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const saveCount = repository.saveCount;
+  expect(await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    revisionId: revisionId("revision_blocked_clean"),
+    message: "Index orders",
+    createdAt: "2026-08-29T04:05:00.000Z",
+    updatedAt: "2026-08-29T04:05:00.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "revision-blocked",
+      blockers: [{ kind: "no-working-changes" }],
+    }],
+  });
+  expect(repository.saveCount).toBe(saveCount);
+  expect(
+    Object.keys((await repository.load(commerceProjectIds.project))!.revisions),
+  ).toEqual(Object.keys(commerceProjectDocument.revisions));
+});
+
+test("create-revision is blocked when the working buffer is out of date", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  const sql = `${await checkoutWorkingSql()}\nCREATE INDEX "orders_checkout_idx" ON "public"."orders" ("id");`;
+  await repository.saveWorkingBuffer({
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    baseRevisionId: commerceProjectIds.baseRevision,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T04:06:00.000Z",
+  });
+  const saveCount = repository.saveCount;
+  expect(await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    revisionId: revisionId("revision_blocked_out_of_date"),
+    message: "Index orders",
+    createdAt: "2026-08-29T04:06:01.000Z",
+    updatedAt: "2026-08-29T04:06:01.000Z",
+  })).toMatchObject({
+    ok: false,
+    problems: [{
+      kind: "revision-blocked",
+      blockers: expect.arrayContaining([{ kind: "out-of-date" }]),
+    }],
+  });
+  expect(repository.saveCount).toBe(saveCount);
+  expect(
+    Object.keys((await repository.load(commerceProjectIds.project))!.revisions),
+  ).toEqual(Object.keys(commerceProjectDocument.revisions));
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toMatchObject({ sql, baseRevisionId: commerceProjectIds.baseRevision });
+});
+
