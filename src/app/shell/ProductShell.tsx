@@ -27,7 +27,13 @@ export function ProductShell({
 }: ProductShellProps) {
   const projectOpen = projectName !== null && projectName.length > 0;
   return (
-    <>
+    <div
+      className={
+        surface === "workbench"
+          ? "product-shell product-shell-workbench"
+          : "product-shell"
+      }
+    >
       <AppHeader
         projectName={projectName}
         defaultTargetBranchName={defaultTargetBranchName}
@@ -39,7 +45,7 @@ export function ProductShell({
       <main
         className={
           surface === "workbench"
-            ? "app-main workbench-main min-h-dvh"
+            ? "app-main workbench-main"
             : "app-main min-h-dvh px-4 py-10 sm:px-8 sm:py-14 lg:px-12"
         }
         data-surface={surface}
@@ -49,6 +55,6 @@ export function ProductShell({
           {announcement}
         </div>
       </main>
-    </>
+    </div>
   );
 }

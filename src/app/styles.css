@@ -192,6 +192,14 @@
   padding-bottom: calc(8.5rem + env(safe-area-inset-bottom));
 }
 
+.product-shell-workbench {
+  height: 100dvh;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+
 .app-header {
   position: sticky;
   top: 0;
@@ -1513,12 +1521,12 @@ g[data-selected="true"] .schema-studio-row-fill {
 
 .workbench-main {
   padding: 0;
-  height: calc(100dvh - var(--app-header-height));
   min-height: 0;
   overflow: hidden;
 }
 
 .workbench-frame {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -1941,9 +1949,9 @@ g[data-selected="true"] .schema-studio-row-fill {
 
   .workbench-explorer,
   .workbench-inspector {
-    position: fixed;
+    position: absolute;
     z-index: 40;
-    top: var(--app-header-height);
+    top: 0;
     bottom: 0;
     overflow: auto;
     transition: transform var(--motion-pane) var(--motion-ease);
@@ -1969,9 +1977,9 @@ g[data-selected="true"] .schema-studio-row-fill {
 
   .workbench-frame[data-inspector-open="true"]
     .workbench-separator[aria-label="Resize inspector"] {
-    position: fixed;
+    position: absolute;
     z-index: 41;
-    top: var(--app-header-height);
+    top: 0;
     right: min(var(--workbench-inspector-width), 80vw);
     bottom: 0;
     display: block;
