@@ -9,6 +9,7 @@ import {
   commerceValidatedSnapshot,
 } from "../../fixtures/commerce-project";
 import type { WorkspaceView } from "../../project-workspace/commands";
+import type { IdentityQuestion } from "../../project-workspace/identity-reconciliation";
 import type {
   WorkingBufferAnalysis,
   WorkingDiagnostic,
@@ -31,6 +32,25 @@ const sql = [
   'CREATE TABLE "public"."orders" ("id" bigint);',
 ].join("\n");
 
+const establishedClientsId = objectId("table_established_clients");
+const identityQuestion: IdentityQuestion = {
+  establishedObjectId: establishedClientsId,
+  establishedAddress: ["public", "clients"],
+  candidateAddress: ["public", "customers"],
+  objectKind: "table",
+  evidence: {
+    eligible: true,
+    codes: ["same-object-kind", "shared-name-token"],
+    baseObjectId: establishedClientsId,
+    candidateObjectId: commerceIds.customers,
+    baseNameTokens: ["clients"],
+    candidateNameTokens: ["customers"],
+    sharedNameTokens: [],
+    baseStructuralSignature: "table",
+    candidateStructuralSignature: "table",
+  },
+};
+
 function workingAnalysis(
   diagnostics: readonly WorkingDiagnostic[] = [],
 ): WorkingBufferAnalysis {
@@ -42,6 +62,9 @@ function workingAnalysis(
   );
   const unsupportedSql = diagnostics.some(
     (diagnostic) => diagnostic.kind === "unsupported-sql",
+  );
+  const identityDiagnostic = diagnostics.find(
+    (diagnostic) => diagnostic.kind === "identity-question",
   );
   const shared = {
     buffer: {
@@ -94,6 +117,22 @@ function workingAnalysis(
       migrationSql: null,
       migrationBlocker: "Unsupported SQL.",
       revisionBlockers: [{ kind: "unsupported-sql" }],
+    };
+  }
+  if (identityDiagnostic?.kind === "identity-question") {
+    return {
+      ...shared,
+      state: "unresolved-identity-question",
+      candidateSnapshot: commerceValidatedSnapshot,
+      workingChanges: {
+        base: commerceValidatedSnapshot,
+        target: commerceValidatedSnapshot,
+        changes: [],
+      },
+      identityQuestions: [identityDiagnostic.question],
+      migrationSql: null,
+      migrationBlocker: "Unresolved identity question.",
+      revisionBlockers: [{ kind: "unresolved-identity-question" }],
     };
   }
   return {
@@ -365,6 +404,25 @@ test("object diagnostics focus CodeMirror and select the object's SQL", async ()
 
   expect(editorView().state.selection.main.from).toBe(49);
   expect(editorView().state.selection.main.to).toBe(sql.length);
+  expect(screen.getByRole("textbox", { name: "schema.sql" })).toHaveFocus();
+});
+
+test("identity-question diagnostics select the candidate object's SQL", async () => {
+  const user = userEvent.setup();
+  render(
+    <WorkbenchHarness
+      diagnostics={[{ kind: "identity-question", question: identityQuestion }]}
+    />,
+  );
+  await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
+  await user.click(
+    screen.getByRole("button", {
+      name: "Jump to SQL for Unresolved identity question.",
+    }),
+  );
+
+  expect(editorView().state.selection.main.from).toBe(0);
+  expect(editorView().state.selection.main.to).toBe(48);
   expect(screen.getByRole("textbox", { name: "schema.sql" })).toHaveFocus();
 });
 

@@ -135,7 +135,7 @@ function diagnosticLocation(
     case "identity-question":
       return {
         kind: "object",
-        objectId: diagnostic.question.establishedObjectId,
+        objectId: diagnostic.question.evidence.candidateObjectId,
       };
     case "unsupported-sql":
     case "out-of-date":
