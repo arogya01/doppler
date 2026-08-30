@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ProjectWorkspace, WorkspaceView } from "../project-workspace/commands";
 import type { BranchId, RevisionId } from "../semantic-engine";
 import { CompareView } from "./compare/CompareView";
@@ -155,13 +155,15 @@ interface AppProps {
 export function App({ workspace, runtime = defaultRuntime }: AppProps) {
   const state = useWorkspace(workspace);
   const view = state.view;
-  const rememberedHome = useRef<ProjectHome | null>(null);
-  if (view?.kind === "project-home") rememberedHome.current = view;
-  const home = view?.kind === "project-home" ? view : rememberedHome.current;
+  const [rememberedHome, setRememberedHome] = useState<ProjectHome | null>(null);
+  useEffect(() => {
+    if (view?.kind === "project-home") setRememberedHome(view);
+  }, [view]);
+  const home = view?.kind === "project-home" ? view : rememberedHome;
   const [newBranchOpen, setNewBranchOpen] = useState(false);
   const projectIdForRecovery =
     (view && "projectId" in view ? view.projectId : null) ??
-    rememberedHome.current?.projectId ??
+    rememberedHome?.projectId ??
     null;
   const reviewForRecovery = view?.kind === "merge-request" ? view : null;
   const saveState: SaveState = state.pending
@@ -170,10 +172,10 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
       ? "offline"
       : "saved";
   const shell = {
-    projectName: projectNameFor(view, rememberedHome.current),
+    projectName: projectNameFor(view, rememberedHome),
     defaultTargetBranchName: defaultTargetBranchNameFor(
       view,
-      rememberedHome.current,
+      rememberedHome,
     ),
     saveState,
     surface: surfaceForView(view),

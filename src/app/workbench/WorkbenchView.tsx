@@ -1,9 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { WorkspaceView } from "../../project-workspace/commands";
-import type {
-  EditorSelection,
-  WorkbenchPaneLayout,
-} from "../../project-workspace/working-buffer";
 import type {
   BranchId,
   IdentityDecision,
@@ -12,49 +8,27 @@ import type {
   SchemaOperation,
 } from "../../semantic-engine";
 import { Explorer } from "./Explorer";
-import { Inspector, type InspectorTab } from "./Inspector";
+import { Inspector } from "./Inspector";
+import type { InspectorTab } from "./inspector-tabs";
 import { RevisionBar } from "./RevisionBar";
 import { changeObjectLabel, changeTypeLabel } from "./schema-tree";
-import { SqlEditor } from "./SqlEditor";
+import {
+  SqlEditor,
+  type SqlEditorHandle,
+  type SqlEditorLocation,
+} from "./SqlEditor";
+import {
+  mobileTabLabel,
+  mobileTabs,
+  useWorkbenchLayout,
+} from "./use-workbench-layout";
+import {
+  type SaveWorkingBufferInput,
+  useWorkbenchAutosave,
+} from "./use-workbench-autosave";
+import { useWorkbenchOverlays } from "./use-workbench-overlays";
 
 type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
-const mobileTabs = ["explorer", "editor", "inspector"] as const;
-type MobileTab = (typeof mobileTabs)[number];
-
-function layoutProfile(): WorkbenchPaneLayout["profile"] {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return "desktop";
-  }
-  if (window.matchMedia("(min-width: 1180px)").matches) return "desktop";
-  if (window.matchMedia("(min-width: 640px)").matches) return "tablet";
-  return "mobile";
-}
-
-function useLayoutProfile(): WorkbenchPaneLayout["profile"] {
-  const [profile, setProfile] = useState<WorkbenchPaneLayout["profile"]>(layoutProfile);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const desktop = window.matchMedia("(min-width: 1180px)");
-    const tablet = window.matchMedia("(min-width: 640px)");
-    const update = () => {
-      setProfile(desktop.matches ? "desktop" : tablet.matches ? "tablet" : "mobile");
-    };
-    update();
-    desktop.addEventListener("change", update);
-    tablet.addEventListener("change", update);
-    return () => {
-      desktop.removeEventListener("change", update);
-      tablet.removeEventListener("change", update);
-    };
-  }, []);
-  return profile;
-}
-
-function mobileTabLabel(tab: MobileTab): "Explorer" | "Editor" | "Inspector" {
-  if (tab === "explorer") return "Explorer";
-  if (tab === "editor") return "Editor";
-  return "Inspector";
-}
 
 function relationText(ahead: number | null, behind: number | null): string {
   const parts: string[] = [];
@@ -71,12 +45,7 @@ interface WorkbenchViewProps {
   readonly view: Workbench;
   readonly pending: boolean;
   readonly creatingRevision: boolean;
-  readonly onSaveWorkingBuffer: (input: {
-    readonly sql: string;
-    readonly identityDecisions: Workbench["analysis"]["buffer"]["identityDecisions"];
-    readonly editorSelection: EditorSelection | null;
-    readonly paneLayout: WorkbenchPaneLayout | null;
-  }) => void;
+  readonly onSaveWorkingBuffer: (input: SaveWorkingBufferInput) => void;
   readonly onCreateRevision: (message: string) => void;
   readonly onOpenWorkbench: (branchId: BranchId) => void;
   readonly onApplySchemaAction: (operation: SchemaOperation) => void;
@@ -105,137 +74,68 @@ export function WorkbenchView({
   onBranchFromWorkingBuffer,
   nextObjectId,
 }: WorkbenchViewProps) {
-  const profile = useLayoutProfile();
   const storedLayout = view.analysis.buffer.paneLayout;
-  const [sql, setSql] = useState(view.analysis.buffer.sql);
   const [message, setMessage] = useState("");
   const [selectedObjectId, setSelectedObjectId] = useState<ObjectId | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedRevisionId, setSelectedRevisionId] = useState<RevisionId | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("Changes");
-  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
-  const [mergeOpen, setMergeOpen] = useState(false);
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [branchFromOpen, setBranchFromOpen] = useState(false);
-  const [branchFromName, setBranchFromName] = useState("");
-  const [mergeTargetId, setMergeTargetId] = useState<BranchId>(
-    view.defaultTargetBranchId ?? view.branchId,
-  );
-  const [mobileTab, setMobileTab] = useState<MobileTab>(
-    storedLayout?.mobileTab ?? "editor",
-  );
-  const [explorerOpen, setExplorerOpen] = useState(
-    storedLayout ? !storedLayout.explorerCollapsed : false,
-  );
-  const [inspectorOpen, setInspectorOpen] = useState(
-    storedLayout ? !storedLayout.inspectorCollapsed : false,
-  );
-  const [explorerWidthPx, setExplorerWidthPx] = useState(
-    storedLayout?.explorerWidthPx ?? 240,
-  );
-  const [inspectorWidthPx, setInspectorWidthPx] = useState(
-    storedLayout?.inspectorWidthPx ?? 320,
-  );
-  const [explorerCollapsed, setExplorerCollapsed] = useState(
-    storedLayout?.explorerCollapsed ?? false,
-  );
-  const [inspectorCollapsed, setInspectorCollapsed] = useState(
-    storedLayout?.inspectorCollapsed ?? false,
-  );
-  const [editorSelection, setEditorSelection] = useState<EditorSelection | null>(
-    view.analysis.buffer.editorSelection,
-  );
-  const saveRef = useRef(onSaveWorkingBuffer);
-  saveRef.current = onSaveWorkingBuffer;
-  const lastSavedSql = useRef(view.analysis.buffer.sql);
-  const mergeButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (branchMenuOpen) {
-        setBranchMenuOpen(false);
-        event.preventDefault();
-        return;
-      }
-      if (mergeOpen) {
-        setMergeOpen(false);
-        mergeButtonRef.current?.focus();
-        event.preventDefault();
-        return;
-      }
-      if (compareOpen) {
-        setCompareOpen(false);
-        event.preventDefault();
-        return;
-      }
-      if (branchFromOpen) {
-        setBranchFromOpen(false);
-        event.preventDefault();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [branchMenuOpen, mergeOpen, compareOpen, branchFromOpen]);
-
-  useEffect(() => {
-    if (view.analysis.buffer.sql === lastSavedSql.current) return;
-    lastSavedSql.current = view.analysis.buffer.sql;
-    setSql(view.analysis.buffer.sql);
-    setEditorSelection(view.analysis.buffer.editorSelection);
+  const sqlEditorRef = useRef<SqlEditorHandle>(null);
+  const clearSelection = useCallback(() => {
     setSelectedObjectId(null);
     setSelectedNodeId(null);
     setSelectedRevisionId(null);
-  }, [view.analysis.buffer.sql, view.branchId]);
-
-  const paneLayout = useMemo<WorkbenchPaneLayout>(
-    () => ({
-      profile,
-      explorerWidthPx,
-      inspectorWidthPx,
-      explorerCollapsed,
-      inspectorCollapsed,
-      mobileTab,
-    }),
-    [
-      profile,
-      explorerWidthPx,
-      inspectorWidthPx,
-      explorerCollapsed,
-      inspectorCollapsed,
-      mobileTab,
-    ],
-  );
-
-  useEffect(() => {
-    if (pending || creatingRevision || selectedRevisionId) return;
-    if (
-      sql === view.analysis.buffer.sql &&
-      JSON.stringify(paneLayout) === JSON.stringify(view.analysis.buffer.paneLayout)
-    ) {
-      return;
-    }
-    const timeout = window.setTimeout(() => {
-      lastSavedSql.current = sql;
-      saveRef.current({
-        sql,
-        identityDecisions: view.analysis.buffer.identityDecisions,
-        editorSelection,
-        paneLayout,
-      });
-    }, 150);
-    return () => window.clearTimeout(timeout);
-  }, [
+  }, []);
+  const {
+    profile,
+    mobileTab,
+    explorerOpen,
+    inspectorOpen,
+    explorerCollapsed,
+    inspectorCollapsed,
+    paneLayout,
+    desktopColumns,
+    selectMobileTab,
+    setExplorerOpen,
+    setInspectorOpen,
+    setExplorerWidthPx,
+    setInspectorWidthPx,
+    setExplorerCollapsed,
+    setInspectorCollapsed,
+  } = useWorkbenchLayout(storedLayout);
+  const {
     sql,
+    setSql,
+    setEditorSelection,
+    saveBeforeRevision,
+  } = useWorkbenchAutosave({
+    buffer: view.analysis.buffer,
+    branchId: view.branchId,
     paneLayout,
     pending,
     creatingRevision,
     selectedRevisionId,
-    view.analysis.buffer.sql,
-    view.analysis.buffer.paneLayout,
-    view.analysis.buffer.identityDecisions,
-    editorSelection,
-  ]);
+    onSaveWorkingBuffer,
+    onExternalBufferChange: clearSelection,
+  });
+  const {
+    branchMenuOpen,
+    mergeOpen,
+    compareOpen,
+    branchFromOpen,
+    branchFromName,
+    mergeTargetId,
+    mergeButtonRef,
+    setBranchMenuOpen,
+    setMergeOpen,
+    setCompareOpen,
+    setBranchFromOpen,
+    setBranchFromName,
+    setMergeTargetId,
+  } = useWorkbenchOverlays({
+    branchId: view.branchId,
+    defaultTargetBranchId: view.defaultTargetBranchId,
+  });
 
   const selectedRevision =
     view.recentRevisions.find((revision) => revision.id === selectedRevisionId) ??
@@ -250,17 +150,6 @@ export function WorkbenchView({
   const readOnly = selectedRevision !== null;
   const mergeEnabled = (view.aheadCount ?? 0) > 0;
   const explorerLandmark = profile === "tablet" ? "dialog" : "navigation";
-
-  function selectMobileTab(tab: MobileTab) {
-    setMobileTab(tab);
-    setExplorerOpen(tab === "explorer");
-    setInspectorOpen(tab === "inspector");
-  }
-
-  const desktopColumns =
-    profile === "desktop"
-      ? `${explorerCollapsed ? 0 : explorerWidthPx}px 4px minmax(0, 1fr) 4px ${inspectorCollapsed ? 0 : inspectorWidthPx}px`
-      : undefined;
 
   return (
     <div
@@ -458,8 +347,10 @@ export function WorkbenchView({
           diagnostics={view.analysis.diagnostics}
           objectRanges={view.analysis.objectRanges}
           selectedObjectId={selectedObjectId}
+          savedSelection={selectedRevision ? null : view.analysis.buffer.editorSelection}
           baseSql={view.baseSql}
           snapshot={snapshot}
+          editorRef={sqlEditorRef}
           onChange={(nextSql, selection) => {
             if (readOnly) return;
             setSql(nextSql);
@@ -512,6 +403,14 @@ export function WorkbenchView({
           onExportSchema={onExportSchema}
           onExportMigration={onExportMigration}
           onResolveIdentityQuestion={onResolveIdentityQuestion}
+          onActivateDiagnostic={(location: SqlEditorLocation) => {
+            if (location.kind === "object") {
+              setSelectedObjectId(location.objectId);
+              setSelectedNodeId(location.objectId);
+              setSelectedRevisionId(null);
+            }
+            sqlEditorRef.current?.focusLocation(location);
+          }}
         />
       </aside>
 
@@ -521,14 +420,7 @@ export function WorkbenchView({
         message={message}
         onMessageChange={setMessage}
         onCreateRevision={() => {
-          if (sql !== view.analysis.buffer.sql) {
-            onSaveWorkingBuffer({
-              sql,
-              identityDecisions: view.analysis.buffer.identityDecisions,
-              editorSelection,
-              paneLayout,
-            });
-          }
+          saveBeforeRevision();
           onCreateRevision(message);
         }}
         analysisBlockers={view.analysis.revisionBlockers}
@@ -630,7 +522,12 @@ export function WorkbenchView({
               <select
                 className="field"
                 value={mergeTargetId}
-                onChange={(event) => setMergeTargetId(event.target.value as BranchId)}
+                onChange={(event) => {
+                  const selectedBranch = view.branches.find(
+                    (branch) => branch.id === event.currentTarget.value,
+                  );
+                  if (selectedBranch) setMergeTargetId(selectedBranch.id);
+                }}
               >
                 {view.branches
                   .filter((branch) => branch.id !== view.branchId)

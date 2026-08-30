@@ -42,7 +42,13 @@ import {
   type Panel,
   type ViewUpdate,
 } from "@codemirror/view";
-import { useEffect, useRef } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import type {
   EditorSelection,
   ObjectSqlRange,
@@ -57,9 +63,23 @@ interface SqlEditorProps {
   readonly diagnostics: readonly WorkingDiagnostic[];
   readonly objectRanges: readonly ObjectSqlRange[];
   readonly selectedObjectId: ObjectId | null;
+  readonly savedSelection: EditorSelection | null;
   readonly baseSql: string;
   readonly snapshot: SchemaSnapshot | null;
   readonly onChange: (sql: string, selection: EditorSelection) => void;
+  readonly editorRef?: Ref<SqlEditorHandle>;
+}
+
+export type SqlEditorLocation =
+  | {
+      readonly kind: "range";
+      readonly from: number;
+      readonly to: number;
+    }
+  | { readonly kind: "object"; readonly objectId: ObjectId };
+
+export interface SqlEditorHandle {
+  readonly focusLocation: (location: SqlEditorLocation) => void;
 }
 
 class ChangeMarker extends GutterMarker {
@@ -157,6 +177,29 @@ function selectionFromView(view: EditorView): EditorSelection {
   };
 }
 
+function clampedRange(
+  from: number,
+  to: number,
+  documentLength: number,
+): { readonly from: number; readonly to: number } {
+  const clampedFrom = Math.min(documentLength, Math.max(0, Math.trunc(from)));
+  const clampedTo = Math.min(documentLength, Math.max(clampedFrom, Math.trunc(to)));
+  return { from: clampedFrom, to: clampedTo };
+}
+
+function selectRange(
+  view: EditorView,
+  from: number,
+  to: number,
+  scrollIntoView: boolean,
+) {
+  const range = clampedRange(from, to, view.state.doc.length);
+  view.dispatch({
+    selection: { anchor: range.from, head: range.to },
+    scrollIntoView,
+  });
+}
+
 function createFindPanel(view: EditorView): Panel {
   const dom = document.createElement("div");
   dom.className = "cm-search-panel";
@@ -193,22 +236,64 @@ export function SqlEditor({
   diagnostics,
   objectRanges,
   selectedObjectId,
+  savedSelection,
   baseSql,
   snapshot,
   onChange,
+  editorRef,
 }: SqlEditorProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const applyingRef = useRef(false);
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
   const diagnosticsRef = useRef(diagnostics);
-  diagnosticsRef.current = diagnostics;
   const snapshotRef = useRef(snapshot);
-  snapshotRef.current = snapshot;
   const baseSqlRef = useRef(baseSql);
-  baseSqlRef.current = baseSql;
-  const readOnlyCompartment = useRef(new Compartment());
+  const objectRangesRef = useRef(objectRanges);
+  const restoredInitialStateRef = useRef(false);
+  const [readOnlyCompartment] = useState(() => new Compartment());
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    diagnosticsRef.current = diagnostics;
+  }, [diagnostics]);
+
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot]);
+
+  useEffect(() => {
+    baseSqlRef.current = baseSql;
+  }, [baseSql]);
+
+  useEffect(() => {
+    objectRangesRef.current = objectRanges;
+  }, [objectRanges]);
+
+  useImperativeHandle(
+    editorRef,
+    () => ({
+      focusLocation(location) {
+        const view = viewRef.current;
+        if (!view) return;
+        applyingRef.current = true;
+        if (location.kind === "range") {
+          selectRange(view, location.from, location.to, true);
+        } else {
+          const range = objectRangesRef.current.find(
+            (entry) => entry.objectId === location.objectId,
+          );
+          if (range) selectRange(view, range.from, range.to, true);
+        }
+        applyingRef.current = false;
+        view.focus();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     if (!parentRef.current) return;
@@ -338,7 +423,7 @@ export function SqlEditor({
               );
             }
           }),
-          readOnlyCompartment.current.of([
+          readOnlyCompartment.of([
             EditorState.readOnly.of(readOnly),
             EditorView.editable.of(!readOnly),
             EditorView.contentAttributes.of({
@@ -370,7 +455,7 @@ export function SqlEditor({
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
-      effects: readOnlyCompartment.current.reconfigure([
+      effects: readOnlyCompartment.reconfigure([
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
         EditorView.contentAttributes.of({
@@ -379,30 +464,35 @@ export function SqlEditor({
         }),
       ]),
     });
-  }, [readOnly]);
+  }, [readOnly, readOnlyCompartment]);
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || view.state.doc.toString() === sql) return;
+    if (!view) return;
+    const documentChanged = view.state.doc.toString() !== sql;
+    const shouldRestore = !restoredInitialStateRef.current || documentChanged;
+    if (!documentChanged && !shouldRestore) return;
     applyingRef.current = true;
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: sql },
-    });
+    if (documentChanged) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: sql },
+      });
+    }
+    if (shouldRestore && savedSelection) {
+      selectRange(view, savedSelection.from, savedSelection.to, false);
+      view.scrollDOM.scrollTop = savedSelection.scrollTop;
+    }
     applyingRef.current = false;
-  }, [sql]);
+    restoredInitialStateRef.current = true;
+  }, [savedSelection, sql]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !selectedObjectId) return;
     const range = objectRanges.find((entry) => entry.objectId === selectedObjectId);
     if (!range) return;
-    const from = Math.max(0, Math.min(range.from, view.state.doc.length));
-    const to = Math.max(from, Math.min(range.to, view.state.doc.length));
     applyingRef.current = true;
-    view.dispatch({
-      selection: { anchor: from, head: to },
-      scrollIntoView: true,
-    });
+    selectRange(view, range.from, range.to, true);
     applyingRef.current = false;
   }, [selectedObjectId, objectRanges]);
 

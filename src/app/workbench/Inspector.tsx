@@ -10,11 +10,13 @@ import type {
   ObjectId,
   SchemaOperation,
   SemanticChange,
-  TableObject,
+  SemanticProblem,
 } from "../../semantic-engine";
 import { GeneratedMigrationSql } from "../schema-studio/GeneratedMigration";
 import { SchemaStudio } from "../schema-studio/SchemaStudio";
+import { inspectorTabs, type InspectorTab } from "./inspector-tabs";
 import { SchemaActions } from "./SchemaActions";
+import type { SqlEditorLocation } from "./SqlEditor";
 import {
   changeObjectLabel,
   changeTypeLabel,
@@ -22,13 +24,6 @@ import {
 } from "./schema-tree";
 
 type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
-export const inspectorTabs = [
-  "Changes",
-  "Schema Studio",
-  "Diagnostics",
-  "Generated migration",
-] as const;
-export type InspectorTab = (typeof inspectorTabs)[number];
 
 interface InspectorProps {
   readonly view: Workbench;
@@ -46,6 +41,7 @@ interface InspectorProps {
     toRevisionId: Workbench["recentRevisions"][number]["id"],
   ) => void;
   readonly onResolveIdentityQuestion: (decision: IdentityDecision) => void;
+  readonly onActivateDiagnostic: (location: SqlEditorLocation) => void;
 }
 
 function diagnosticCopy(diagnostic: WorkingDiagnostic): {
@@ -88,14 +84,63 @@ function diagnosticCopy(diagnostic: WorkingDiagnostic): {
 }
 
 function groupedChanges(changes: readonly SemanticChange[]) {
-  const groups = new Map<string, SemanticChange[]>();
+  const groups = new Map<ObjectId, [SemanticChange, ...SemanticChange[]]>();
   for (const change of changes) {
     const key = change.objectId;
-    const list = groups.get(key) ?? [];
-    list.push(change);
-    groups.set(key, list);
+    const list = groups.get(key);
+    if (list) list.push(change);
+    else groups.set(key, [change]);
   }
   return [...groups.entries()];
+}
+
+function problemObjectId(problem: SemanticProblem): ObjectId | null {
+  switch (problem.kind) {
+    case "missing-object":
+    case "invalid-address":
+    case "invalid-reference":
+    case "duplicate-object-identity":
+    case "object-identity-kind-mismatch":
+    case "unsupported-object-kind":
+    case "invalid-schema-operation":
+    case "invalid-dependency-declaration":
+    case "invalid-object-shape":
+      return problem.objectId;
+    case "invalid-schema-invariant":
+    case "dependency-cycle":
+      return problem.objectIds[0] ?? null;
+    case "invalid-schema-shape":
+    case "invalid-conflict-resolution":
+      return null;
+  }
+}
+
+function diagnosticLocation(
+  diagnostic: WorkingDiagnostic,
+): SqlEditorLocation | null {
+  switch (diagnostic.kind) {
+    case "sql-syntax":
+      return {
+        kind: "range",
+        from: diagnostic.position,
+        to: diagnostic.position + 1,
+      };
+    case "invalid-schema": {
+      for (const problem of diagnostic.problems) {
+        const objectId = problemObjectId(problem);
+        if (objectId) return { kind: "object", objectId };
+      }
+      return null;
+    }
+    case "identity-question":
+      return {
+        kind: "object",
+        objectId: diagnostic.question.establishedObjectId,
+      };
+    case "unsupported-sql":
+    case "out-of-date":
+      return null;
+  }
 }
 
 export function Inspector({
@@ -111,6 +156,7 @@ export function Inspector({
   onExportSchema,
   onExportMigration,
   onResolveIdentityQuestion,
+  onActivateDiagnostic,
 }: InspectorProps) {
   const snapshot = view.analysis.candidateSnapshot;
   const table = selectedObject?.kind === "table" ? selectedObject : null;
@@ -241,10 +287,10 @@ export function Inspector({
                         type="button"
                         className="workbench-list-button"
                         aria-pressed={selectedObject?.id === objectId}
-                        onClick={() => onSelectObject(objectId as ObjectId)}
+                        onClick={() => onSelectObject(objectId)}
                       >
                         <span>
-                          {changeObjectLabel(objectChanges[0]!, snapshot)} ·{" "}
+                          {changeObjectLabel(objectChanges[0], snapshot)} ·{" "}
                           {objectChanges.map((change) => changeTypeLabel(change.kind)).join(", ")}
                         </span>
                       </button>
@@ -253,7 +299,7 @@ export function Inspector({
                 </ul>
               )}
               <SchemaActions
-                table={(table as TableObject | null) ?? null}
+                table={table}
                 blocked={sqlBlocked}
                 blockerText={blockerText}
                 pending={pending}
@@ -286,14 +332,30 @@ export function Inspector({
             <ul className="workbench-diagnostic-list">
               {view.analysis.diagnostics.map((diagnostic, index) => {
                 const copy = diagnosticCopy(diagnostic);
+                const location = diagnosticLocation(diagnostic);
+                const content = (
+                  <>
+                    <span>
+                      <strong>{copy.what}</strong>
+                    </span>
+                    <span className="muted-copy mt-1">{copy.where}</span>
+                    <span className="mt-1">{copy.next}</span>
+                  </>
+                );
                 return (
                   <li key={`${diagnostic.kind}:${index}`} className="workbench-diagnostic">
-                    <p>
-                      <strong>{copy.what}</strong>
-                    </p>
-                    <p className="muted-copy mt-1">{copy.where}</p>
-                    <p className="mt-1">{copy.next}</p>
-
+                    {location ? (
+                      <button
+                        type="button"
+                        className="workbench-list-button"
+                        aria-label={`Jump to SQL for ${copy.what}`}
+                        onClick={() => onActivateDiagnostic(location)}
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <div>{content}</div>
+                    )}
                   </li>
                 );
               })}
