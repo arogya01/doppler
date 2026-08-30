@@ -16,8 +16,8 @@ export function ImportView({ pending, onLoadDemo, onListProjects, onImportSql, o
   return (
     <section aria-labelledby="doppler-heading" className="page-view">
       <p className="page-eyebrow">Doppler</p>
-      <h1 id="doppler-heading" className="page-title page-title-hero">Review schema changes with proof</h1>
-      <p className="page-subtitle">Import a PostgreSQL schema, compare two branches, and resolve only what needs a human.</p>
+      <h1 id="doppler-heading" className="page-title">Import a PostgreSQL schema</h1>
+      <p className="page-subtitle">Import supported PostgreSQL SQL to create a local project, then edit schema.sql on a branch.</p>
       <div className="mt-8 flex flex-wrap gap-3">
         <button type="button" className="primary-button" onClick={onLoadDemo} disabled={pending}>Load demo project</button>
         <button type="button" className="secondary-button" onClick={onListProjects} disabled={pending}>Open saved projects</button>

@@ -35,6 +35,7 @@ import { App } from "./App";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { safeDiagnosticFromError } from "./diagnostic";
 import { createBrowserRuntime } from "./runtime";
+import "./styles.css";
 
 const engine = createSemanticEngine(objectKindRegistry);
 function conflictFixture(): MergeProofScenario {
@@ -150,6 +151,46 @@ function branchComparisonView(
   };
 }
 
+function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
+  const main = projectView.branches[0]!;
+  const source = projectView.branches[1]!;
+  return {
+    kind: "workbench",
+    projectId: projectView.projectId,
+    projectName: projectView.name,
+    branchId: source.id,
+    branchName: source.name,
+    defaultTargetBranchId: main.id,
+    defaultTargetBranchName: main.name,
+    aheadCount: 1,
+    behindCount: 0,
+    analysis: {
+      buffer: {
+        projectId: projectView.projectId,
+        branchId: source.id,
+        baseRevisionId: source.headRevisionId,
+        sql: 'CREATE TABLE "public"."orders" ();',
+        identityDecisions: [],
+        editorSelection: null,
+        paneLayout: null,
+        updatedAt: "2026-08-29T00:00:00.000Z",
+      },
+      outOfDate: false,
+      state: "clean",
+      diagnostics: [],
+      identityQuestions: [],
+      candidateSnapshot: null,
+      workingChanges: null,
+      changeCount: 0,
+      objectRanges: [],
+      revisionBlockers: [{ kind: "no-working-changes" }],
+    },
+    branches: projectView.branches.map(({ id, name }) => ({ id, name })),
+    validationLabel: "Schema valid",
+    recentRevisions: [],
+  };
+}
+
 function reviewerWorkspace() {
   const commands: WorkspaceCommand[] = [];
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
@@ -174,6 +215,83 @@ function reviewerWorkspace() {
   });
   return { workspace: { execute } satisfies ProjectWorkspace, commands };
 }
+
+test("shell uses the locked workbench tokens, spacing scale, and sentence-case titles", async () => {
+  const user = userEvent.setup();
+  let resolveReview!: (result: WorkspaceResult) => void;
+  const delayedReview = new Promise<WorkspaceResult>((resolve) => {
+    resolveReview = resolve;
+  });
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "open-proposal") return delayedReview;
+    return { ok: true, view: projectView };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+
+  const styles = getComputedStyle(document.documentElement);
+  expect(styles.getPropertyValue("--surface-page").trim()).toBe("#F7F7F5");
+  expect(styles.getPropertyValue("--text-primary").trim()).toBe("#111318");
+  expect(styles.getPropertyValue("--text-secondary").trim()).toBe("#667085");
+  expect(styles.getPropertyValue("--border-default").trim()).toBe("#D9DDE4");
+  expect(styles.getPropertyValue("--accent").trim()).toBe("#2563EB");
+  expect(styles.getPropertyValue("--success").trim()).toBe("#067647");
+  expect(styles.getPropertyValue("--warning").trim()).toBe("#B54708");
+  expect(styles.getPropertyValue("--danger").trim()).toBe("#B42318");
+  expect(styles.getPropertyValue("--space-1").trim()).toBe("4px");
+  expect(styles.getPropertyValue("--space-2").trim()).toBe("8px");
+  expect(styles.getPropertyValue("--space-3").trim()).toBe("12px");
+  expect(styles.getPropertyValue("--space-4").trim()).toBe("16px");
+  expect(styles.getPropertyValue("--space-5").trim()).toBe("24px");
+  expect(styles.getPropertyValue("--space-6").trim()).toBe("32px");
+  expect(styles.getPropertyValue("--row-dense").trim()).toBe("32px");
+  expect(styles.getPropertyValue("--row-dense-max").trim()).toBe("36px");
+  expect(styles.getPropertyValue("--radius-pill").trim()).toBe("999px");
+
+  const header = screen.getByRole("banner");
+  expect(within(header).getByText("Checkout schema")).toBeVisible();
+  expect(within(header).getByText("main")).toBeVisible();
+  expect(within(header).getByText("Saved locally")).toBeVisible();
+  expect(within(header).getByRole("button", { name: "Import" })).toBeVisible();
+  expect(within(header).getByRole("button", { name: "New branch" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: /review schema changes with proof/i })).toBeNull();
+  expect(document.body.textContent ?? "").not.toMatch(/\p{Extended_Pictographic}/u);
+
+  const pill = document.querySelector(".status-pill");
+  expect(pill).not.toBeNull();
+  expect(getComputedStyle(pill!).borderRadius).toBe("999px");
+  expect(getComputedStyle(document.querySelector(".dense-row")!).minHeight).toMatch(/32px|36px/);
+
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  expect(within(screen.getByRole("banner")).getByText("Saving")).toBeVisible();
+  await act(async () => {
+    resolveReview({ ok: true, view: reviewView(false) });
+    await delayedReview;
+  });
+});
+
+test("workbench shell frames explorer, editor, and inspector across layout profiles", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo" || command.kind === "open-workbench") {
+      return { ok: true, view: workbenchView() };
+    }
+    return { ok: true, view: workbenchView() };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+
+  expect(screen.getByRole("navigation", { name: "Schema explorer" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "schema.sql" })).toBeVisible();
+  expect(screen.getByRole("complementary", { name: "Inspector" })).toBeVisible();
+  expect(screen.getByRole("contentinfo", { name: "Create revision" })).toBeVisible();
+  const tabs = screen.getByRole("tablist", { name: "Workbench panes" });
+  expect(within(tabs).getByRole("tab", { name: "Explorer" })).toBeVisible();
+  expect(within(tabs).getByRole("tab", { name: "Editor" })).toBeVisible();
+  expect(within(tabs).getByRole("tab", { name: "Inspector" })).toBeVisible();
+  expect(document.querySelector(".workbench-frame")).not.toBeNull();
+});
 
 test("reveals proof evidence and enables finalization only after resolution", async () => {
   const user = userEvent.setup();

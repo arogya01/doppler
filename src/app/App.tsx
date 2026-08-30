@@ -1,5 +1,4 @@
-import type { ProjectWorkspace } from "../project-workspace/commands";
-import { AppHeader } from "./AppHeader";
+import type { ProjectWorkspace, WorkspaceView } from "../project-workspace/commands";
 import { BranchesView } from "./branches/BranchesView";
 import { CompareView } from "./compare/CompareView";
 import { ExportView } from "./export/ExportView";
@@ -8,8 +7,33 @@ import { MergeReviewView } from "./merge-review/MergeReviewView";
 import { ProblemPanel } from "./ProblemPanel";
 import { FatalRecovery } from "./ErrorBoundary";
 import { ProjectListView } from "./projects/ProjectListView";
+import type { SaveState } from "./AppHeader";
 import { createBrowserRuntime, type WorkspaceRuntime } from "./runtime";
+import {
+  ProductShell,
+  surfaceForView,
+  WorkbenchFrame,
+} from "./shell/ProductShell";
 import { useWorkspace } from "./use-workspace";
+import "./styles.css";
+
+function projectNameFor(view: WorkspaceView | null): string | null {
+  if (view?.kind === "project") return view.name;
+  if (view?.kind === "workbench") return view.projectName;
+  return null;
+}
+
+function defaultTargetBranchNameFor(view: WorkspaceView | null): string | null {
+  if (view?.kind === "workbench") return view.defaultTargetBranchName;
+  if (view?.kind === "project") {
+    return (
+      view.branches.find((branch) => branch.name === "main")?.name ??
+      view.branches[0]?.name ??
+      null
+    );
+  }
+  return null;
+}
 
 const defaultRuntime = createBrowserRuntime();
 
@@ -24,27 +48,30 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
   const projectIdForRecovery =
     view && "projectId" in view ? view.projectId : null;
   const reviewForRecovery = view?.kind === "review" ? view : null;
-  const projectLabel = view?.kind === "project"
-    ? view.name
-    : view && "projectId" in view
-      ? view.projectId
-      : null;
+  const saveState: SaveState = state.pending
+    ? "saving"
+    : state.problems.some((problem) => problem.kind === "persistence-problem")
+      ? "offline"
+      : "saved";
+  const shell = {
+    projectName: projectNameFor(view),
+    defaultTargetBranchName: defaultTargetBranchNameFor(view),
+    saveState,
+    surface: surfaceForView(view),
+    announcement: state.announcement,
+    onImport: state.resetView,
+  };
 
   if (state.fatal) {
     return (
-      <>
-        <AppHeader projectLabel={projectLabel} />
-        <main className="app-main min-h-dvh px-4 py-16 sm:px-8">
-          <FatalRecovery diagnostic={state.fatal} />
-        </main>
-      </>
+      <ProductShell {...shell} surface="supporting">
+        <FatalRecovery diagnostic={state.fatal} />
+      </ProductShell>
     );
   }
 
   return (
-    <>
-      <AppHeader projectLabel={projectLabel} />
-      <main className="app-main min-h-dvh px-4 py-10 sm:px-8 sm:py-14 lg:px-12">
+    <ProductShell {...shell}>
       <ProblemPanel
         problems={state.problems}
         view={view}
@@ -110,6 +137,8 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
           onImport={state.resetView}
         />
       ) : null}
+
+      {view?.kind === "workbench" ? <WorkbenchFrame view={view} /> : null}
 
       {view?.kind === "project" ? (
         <BranchesView
@@ -217,10 +246,6 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
           }
         />
       ) : null}
-      <div aria-live="polite" className="sr-only">
-        {state.announcement}
-      </div>
-      </main>
-    </>
+    </ProductShell>
   );
 }
