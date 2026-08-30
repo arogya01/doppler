@@ -135,13 +135,22 @@ const projectView: Extract<WorkspaceView, { kind: "project-home" }> = {
   ],
 };
 
+function targetToResultDiff(proposal: MergeProposalContent) {
+  const compared = engine.compareSnapshots({
+    base: proposal.left,
+    target: proposal.proposedSnapshot,
+  });
+  if (!compared.ok) throw new Error("target-to-result diff unavailable");
+  return compared.value;
+}
+
 function reviewView(
   resolved: boolean,
   consumerEvidence: ConsumerEvidence = { kind: "unavailable" },
-): Extract<WorkspaceView, { kind: "review" }> {
+): Extract<WorkspaceView, { kind: "merge-request" }> {
   const proposal = analyze(resolved);
   return {
-    kind: "review",
+    kind: "merge-request",
     projectId: projectView.projectId,
     proposalId: proposalId("proposal_ui_review"),
     title: "reporting -> checkout",
@@ -152,11 +161,15 @@ function reviewView(
     sourceBranchName: "reporting",
     targetBranchId: conflictScenario.pins.left.branchId,
     targetBranchName: "checkout",
+    sourceHeadMessage: "Add orders_status_idx",
+    targetHeadMessage: "Remove orders.status",
     proposal,
     conflicts: proposal.conflicts,
     status: proposal.conflicts.length === 0 ? "ready" : "conflicts",
     ready: proposal.conflicts.length === 0 && proposal.validation.every(({ ok }) => ok),
     migrationBlocker: null,
+    targetToResultDiff: targetToResultDiff(proposal),
+    finalizedRevisionId: null,
     consumerEvidence,
   };
 }
@@ -248,7 +261,12 @@ function reviewerWorkspace() {
       case "finalize-merge":
         return {
           ok: true,
-          view: { ...reviewView(true), status: "merged", ready: false },
+          view: {
+            ...reviewView(true),
+            status: "merged",
+            ready: false,
+            finalizedRevisionId: revisionId("revision_ui_merged"),
+          },
         };
       default:
         return { ok: true, view: projectView };
@@ -334,6 +352,128 @@ test("workbench shell frames explorer, editor, and inspector across layout profi
   expect(document.querySelector(".workbench-frame")).not.toBeNull();
 });
 
+test("opens a directional merge request with branch-named conflict copy", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+
+  expect(screen.getByRole("heading", { name: "reporting -> checkout" })).toBeVisible();
+  expect(screen.getByText("Conflicts")).toBeVisible();
+  expect(screen.getByText(/Add orders_status_idx/)).toBeVisible();
+  expect(screen.getByText(/Remove orders.status/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Refresh proposal" })).toBeNull();
+  const pins = screen.getByText("Revision pins").closest("details");
+  expect(pins).not.toBeNull();
+  await user.click(screen.getByText("Revision pins"));
+  expect(within(pins as HTMLElement).getByText(conflictScenario.pins.right.revisionId)).toBeVisible();
+  expect(within(pins as HTMLElement).getByText(conflictScenario.pins.left.revisionId)).toBeVisible();
+  expect(within(pins as HTMLElement).getByText(conflictScenario.pins.baseRevisionId)).toBeVisible();
+
+  const tabs = screen.getByRole("tablist", { name: "Merge request" });
+  expect(within(tabs).getByRole("tab", { name: "Overview" })).toBeVisible();
+  expect(within(tabs).getByRole("tab", { name: "Schema diff" })).toBeVisible();
+  expect(within(tabs).getByRole("tab", { name: "Schema Studio" })).toBeVisible();
+  expect(within(tabs).getByRole("tab", { name: "Migration SQL" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Migration SQL" })).toHaveAttribute("aria-disabled", "true");
+
+  const overview = screen.getByRole("tabpanel", { name: "Overview" });
+  const headings = within(overview).getAllByRole("heading").map((heading) => heading.textContent ?? "");
+  const order = [
+    "Outcome",
+    "Unresolved decisions",
+    "Auto-merged changes",
+    "Schema validation",
+    "Merge Proof",
+    "Declared consumers",
+    "Merge schema",
+  ].map((label) => headings.findIndex((text) => text.includes(label)));
+  expect(order.every((index) => index >= 0)).toBe(true);
+  expect(order).toEqual([...order].sort((left, right) => left - right));
+
+  expect(screen.queryByText(/^Left$/)).toBeNull();
+  expect(screen.queryByText(/^Right$/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Use checkout branch" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Use reporting branch" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Keep shared ancestor" })).toBeVisible();
+  expect(screen.getByText(/what reporting changed/i)).toBeVisible();
+  expect(screen.getByText(/what checkout changed/i)).toBeVisible();
+  expect(screen.getByText(/cannot apply automatically/i)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeDisabled();
+  expect(screen.queryByRole("heading", { name: "Compare branches" })).toBeNull();
+});
+
+test("schema diff compares the target as before with synchronized SQL panes", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  await user.click(screen.getByRole("tab", { name: "Schema diff" }));
+
+  expect(screen.getByRole("region", { name: "Schema diff" })).toBeVisible();
+  expect(screen.getByText("Before · checkout")).toBeVisible();
+  expect(screen.getByText("After · proposed result")).toBeVisible();
+  const cards = screen.getAllByRole("article", { name: /added|removed|renamed|changed/i });
+  expect(cards.length).toBeGreaterThan(0);
+  expect(screen.getByRole("article", { name: "Added public.orders.status" })).toBeVisible();
+  await user.click(screen.getByRole("article", { name: "Added public.orders.status" }));
+  const beforeSql = screen.getByLabelText("Target SQL");
+  const afterSql = screen.getByLabelText("Proposed result SQL");
+  expect(beforeSql).toHaveAttribute("aria-readonly", "true");
+  expect(afterSql).toHaveAttribute("aria-readonly", "true");
+  expect((afterSql as HTMLTextAreaElement).value).toContain("status");
+  expect(afterSql).toHaveAttribute("data-synced-range");
+  expect(beforeSql).toHaveAttribute("data-selected-object");
+  expect(afterSql).toHaveAttribute("data-selected-object");
+  expect(beforeSql.getAttribute("data-selected-object")).toBe(
+    afterSql.getAttribute("data-selected-object"),
+  );
+
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
+  await user.click(screen.getByRole("button", { name: "Use reporting branch" }));
+  await user.click(screen.getByRole("tab", { name: "Schema diff" }));
+  expect(screen.getByRole("article", { name: "Added public.orders.orders_status_idx" })).toBeVisible();
+  await user.click(screen.getByRole("article", { name: "Added public.orders.orders_status_idx" }));
+  expect(
+    (screen.getByLabelText("Proposed result SQL") as HTMLTextAreaElement).value,
+  ).toContain("orders_status_idx");
+});
+
+test("hides refresh while pins match and shows it when the request is out of date", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "refresh-proposal") {
+      return { ok: true, view: reviewView(false) };
+    }
+    return {
+      ok: true,
+      view: { ...reviewView(false), status: "out-of-date", ready: false },
+    };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  expect(screen.getByRole("button", { name: "Refresh proposal" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Refresh proposal" }));
+  expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "refresh-proposal" });
+});
+
+test("keeps migration SQL unavailable until the proposed schema is valid", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  await user.click(screen.getByRole("tab", { name: "Migration SQL" }));
+  expect(screen.getByText(
+    "Migration SQL is unavailable until conflicts are resolved and the proposed schema validates.",
+  )).toBeVisible();
+});
+
 test("reveals proof evidence and enables finalization only after resolution", async () => {
   const user = userEvent.setup();
   const { workspace, commands } = reviewerWorkspace();
@@ -343,11 +483,11 @@ test("reveals proof evidence and enables finalization only after resolution", as
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
   expect(screen.getByText("1 decision needs you")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Finalize merge" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Why is this blocked?" }));
   expect(screen.getByText(/depends on/i)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
-  expect(screen.getByRole("button", { name: "Finalize merge" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeEnabled();
 
   expect(commands.map(({ kind }) => kind)).toEqual([
     "reset-demo",
@@ -364,9 +504,9 @@ test("keeps the fixed finalization gate blocked while a decision is unresolved",
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
-  const gate = screen.getByRole("contentinfo", { name: "Finalize merge" });
-  expect(within(gate).getByText("Finalization blocked")).toBeVisible();
-  expect(within(gate).getByRole("button", { name: "Finalize merge" })).toBeDisabled();
+  const gate = screen.getByRole("contentinfo", { name: "Merge schema" });
+  expect(within(gate).getByText("Merge blocked")).toBeVisible();
+  expect(within(gate).getByRole("button", { name: "Merge schema" })).toBeDisabled();
 });
 
 test("shows only declarations matching the selected proof and states the evidence boundary", async () => {
@@ -412,7 +552,7 @@ test("shows only declarations matching the selected proof and states the evidenc
   expect(within(region).getByText(/Coverage is incomplete/)).toBeVisible();
   expect(within(region).getByText("Matching application")).toBeVisible();
   expect(within(region).queryByText("Unrelated application")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Finalize merge" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeDisabled();
 });
 
 test("explains empty and unavailable application evidence without implying safety", async () => {
@@ -444,7 +584,7 @@ test("opens finalization in a native dialog", async () => {
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
-  await user.click(screen.getByRole("button", { name: "Finalize merge" }));
+  await user.click(screen.getByRole("button", { name: "Merge schema" }));
 
   const dialog = container.querySelector("dialog");
   expect(dialog).toBeInstanceOf(HTMLDialogElement);
@@ -492,8 +632,8 @@ test("shows an automatic-only proposal as immediately ready", async () => {
   if (!automaticScenario || automaticScenario.kind !== "merge") throw new Error("Automatic scenario missing");
   const analyzed = engine.analyzeMerge(automaticScenario.input);
   if (!analyzed.ok) throw new Error("Automatic scenario invalid");
-  const automaticReview: Extract<WorkspaceView, { kind: "review" }> = {
-    kind: "review",
+  const automaticReview: Extract<WorkspaceView, { kind: "merge-request" }> = {
+    kind: "merge-request",
     projectId: projectView.projectId,
     proposalId: proposalId("proposal_automatic"),
     title: `${automaticScenario.pins.right.branchName} -> ${automaticScenario.pins.left.branchName}`,
@@ -504,11 +644,15 @@ test("shows an automatic-only proposal as immediately ready", async () => {
     sourceBranchName: automaticScenario.pins.right.branchName,
     targetBranchId: automaticScenario.pins.left.branchId,
     targetBranchName: automaticScenario.pins.left.branchName,
+    sourceHeadMessage: "Add reporting index",
+    targetHeadMessage: "Rename customers",
     proposal: analyzed.value,
     conflicts: [],
     status: "ready",
     ready: true,
     migrationBlocker: null,
+    targetToResultDiff: targetToResultDiff(analyzed.value),
+    finalizedRevisionId: null,
     consumerEvidence: { kind: "unavailable" },
   };
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
@@ -529,8 +673,8 @@ test("shows an automatic-only proposal as immediately ready", async () => {
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
-  expect(screen.getByText("Ready to finalize")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Finalize merge" })).toBeEnabled();
+  expect(screen.getByText("Merge ready")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeEnabled();
   expect(screen.queryByText(/decision needs you/)).not.toBeInTheDocument();
 });
 
@@ -568,7 +712,7 @@ test("built-in demo keeps declared consumer evidence outside merge readiness", a
   expect(reviewed).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       sourceBranchName: "reporting",
       targetBranchName: "checkout",
       ready: false,
@@ -596,7 +740,7 @@ test("built-in demo keeps declared consumer evidence outside merge readiness", a
   expect(resolved).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       ready: true,
       consumerEvidence: {
         kind: "declared",
@@ -617,7 +761,7 @@ test("built-in demo keeps declared consumer evidence outside merge readiness", a
     updatedAt: "2026-08-28T00:02:00.000Z",
   })).toMatchObject({
     ok: true,
-    view: { kind: "review", status: "merged", ready: false },
+    view: { kind: "merge-request", status: "merged", ready: false },
   });
 });
 
@@ -758,7 +902,7 @@ test("creates one named result branch and shows its canonical SQL", async () => 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
-  await user.click(screen.getByRole("button", { name: "Finalize merge" }));
+  await user.click(screen.getByRole("button", { name: "Merge schema" }));
   await user.clear(screen.getByLabelText("Result branch name"));
   await user.type(screen.getByLabelText("Result branch name"), "checkout-merged");
   await user.click(screen.getByRole("button", { name: "Create result branch" }));
@@ -1101,16 +1245,19 @@ test("imports SQL, creates two branches, and compares both intentions from base"
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "compare-branches" });
 });
 
-test("renders the proposed snapshot from the merge result", async () => {
+test("renders Schema Studio objects for the proposed result", async () => {
   const user = userEvent.setup();
   const { workspace } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  await user.click(screen.getByRole("tab", { name: "Schema Studio" }));
 
-  expect(screen.getByRole("heading", { name: "Proposed snapshot" })).toBeVisible();
-  expect(screen.getByText("public.customers")).toBeVisible();
-  expect(screen.getByText(/column · email/)).toBeVisible();
+  const studio = screen.getByLabelText("Schema Studio");
+  expect(studio).toBeVisible();
+  expect(studio).toHaveAttribute("data-mode", "proposed-vs-target");
+  expect(within(studio).getByText("public.customers")).toBeVisible();
+  expect(within(studio).getByText("public.orders")).toBeVisible();
 });
 
 test("exports a finalized schema and a migration from the selected pinned parent", async () => {

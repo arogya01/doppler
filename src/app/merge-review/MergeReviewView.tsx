@@ -7,7 +7,7 @@ import { ProofDetails } from "./ProofDetails";
 import { SnapshotOutline } from "./SnapshotOutline";
 
 interface MergeReviewViewProps {
-  readonly view: Extract<WorkspaceView, { kind: "review" }>;
+  readonly view: Extract<WorkspaceView, { kind: "merge-request" }>;
   readonly pending: boolean;
   readonly onResolve: (resolution: ConflictResolution) => void;
   readonly onFinalize: () => void;

@@ -4,7 +4,7 @@ import type { BranchId, RevisionId } from "../semantic-engine";
 import { CompareView } from "./compare/CompareView";
 import { ExportView } from "./export/ExportView";
 import { ImportView } from "./import/ImportView";
-import { MergeReviewView } from "./merge-review/MergeReviewView";
+import { MergeRequestView } from "./merge-request/MergeRequestView";
 import { ProblemPanel } from "./ProblemPanel";
 import { FatalRecovery } from "./ErrorBoundary";
 import { ProjectListView } from "./projects/ProjectListView";
@@ -147,7 +147,7 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
   const [newBranchOpen, setNewBranchOpen] = useState(false);
   const projectIdForRecovery =
     view && "projectId" in view ? view.projectId : null;
-  const reviewForRecovery = view?.kind === "review" ? view : null;
+  const reviewForRecovery = view?.kind === "merge-request" ? view : null;
   const saveState: SaveState = state.pending
     ? "saving"
     : state.problems.some((problem) => problem.kind === "persistence-problem")
@@ -439,8 +439,8 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
         />
       ) : null}
 
-      {view?.kind === "review" ? (
-        <MergeReviewView
+      {view?.kind === "merge-request" ? (
+        <MergeRequestView
           view={view}
           pending={state.pending}
           onResolve={(resolution) =>
@@ -452,14 +452,22 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
               updatedAt: runtime.now(),
             })
           }
-          onFinalize={() => {
+          onRefresh={() =>
+            void state.run({
+              kind: "refresh-proposal",
+              projectId: view.projectId,
+              proposalId: view.proposalId,
+              updatedAt: runtime.now(),
+            })
+          }
+          onFinalize={(message) => {
             const timestamp = runtime.now();
             void state.run({
               kind: "finalize-merge",
               projectId: view.projectId,
               proposalId: view.proposalId,
               revisionId: runtime.resultRevisionId(),
-              message: `Merge ${view.sourceBranchName} into ${view.targetBranchName}`,
+              message,
               createdAt: timestamp,
               updatedAt: timestamp,
             });

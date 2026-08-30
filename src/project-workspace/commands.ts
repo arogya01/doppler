@@ -212,7 +212,7 @@ export type WorkspaceView =
       readonly ancestorToSecondDiff: SemanticDiff;
     }
   | {
-      readonly kind: "review";
+      readonly kind: "merge-request";
       readonly projectId: ProjectId;
       readonly proposalId: ProposalId;
       readonly title: string;
@@ -223,11 +223,15 @@ export type WorkspaceView =
       readonly sourceBranchName: string;
       readonly targetBranchId: BranchId;
       readonly targetBranchName: string;
+      readonly sourceHeadMessage: string;
+      readonly targetHeadMessage: string;
       readonly proposal: MergeProposalContent;
       readonly conflicts: MergeProposalContent["conflicts"];
       readonly status: MergeRequestUiStatus;
       readonly ready: boolean;
       readonly migrationBlocker: string | null;
+      readonly targetToResultDiff: SemanticDiff | null;
+      readonly finalizedRevisionId: RevisionId | null;
       readonly consumerEvidence: ConsumerEvidence;
     }
   | {

@@ -4,7 +4,7 @@ import type {
   ProjectHomeMergeRequestRow,
   WorkspaceView,
 } from "../../project-workspace/commands";
-import type { MergeRequestUiStatus } from "../../project-workspace/merge-request-status";
+import { mergeRequestStatusLabel } from "../../project-workspace/merge-request-status";
 import type { WorkingBufferState } from "../../project-workspace/working-buffer";
 import type { BranchId, ProposalId, RevisionId } from "../../semantic-engine";
 
@@ -49,25 +49,6 @@ function relationLabel(ahead: number, behind: number): string {
     parts.push(`${behind} revision${behind === 1 ? "" : "s"} behind`);
   }
   return parts.length > 0 ? parts.join(", ") : "Up to date";
-}
-
-function mergeRequestStatusLabel(status: MergeRequestUiStatus): string {
-  switch (status) {
-    case "draft":
-      return "Draft";
-    case "checking":
-    case "merging":
-      return "Checking";
-    case "ready":
-      return "Ready";
-    case "conflicts":
-    case "invalid-proposed-schema":
-      return "Conflicts";
-    case "out-of-date":
-      return "Out of date";
-    case "merged":
-      return "Merged";
-  }
 }
 
 function continueHeading(card: ContinueWorkingCard): string {

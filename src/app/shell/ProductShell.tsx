@@ -7,7 +7,7 @@ export type ProductSurface = "home" | "workbench" | "merge-request" | "supportin
 export function surfaceForView(view: WorkspaceView | null): ProductSurface {
   if (view?.kind === "project-home") return "home";
   if (view?.kind === "workbench") return "workbench";
-  if (view?.kind === "review") return "merge-request";
+  if (view?.kind === "merge-request") return "merge-request";
   return "supporting";
 }
 

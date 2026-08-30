@@ -119,12 +119,22 @@ test("open-merge-request stores a directional source into target proposal", asyn
   expect(opened).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       sourceBranchName: "reporting",
       targetBranchName: "checkout",
       sourceRevisionId: commerceProjectIds.rightRevision,
       targetRevisionId: commerceProjectIds.leftRevision,
       baseRevisionId: commerceProjectIds.baseRevision,
+      sourceHeadMessage: "Add orders_status_idx",
+      targetHeadMessage: "Remove orders.status",
+      targetToResultDiff: {
+        changes: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "added",
+            objectId: commerceIds.orderStatus,
+          }),
+        ]),
+      },
     },
   });
   expect(await repository.load(commerceProjectIds.project)).toMatchObject({
@@ -186,7 +196,7 @@ test("open-proposal marks a merge request out of date when a pinned head moves",
   })).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       status: "out-of-date",
       ready: false,
       sourceRevisionId: commerceProjectIds.rightRevision,
@@ -241,15 +251,15 @@ test("refresh-proposal re-pins both heads and keeps the proposal id", async () =
   expect(refreshed).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       proposalId: proposalId("proposal_refresh"),
       sourceRevisionId: revisionId("revision_reporting_refresh"),
       targetRevisionId: commerceProjectIds.leftRevision,
       baseRevisionId: commerceProjectIds.baseRevision,
     },
   });
-  if (!refreshed.ok || refreshed.view.kind !== "review") {
-    throw new Error("Expected refreshed review");
+  if (!refreshed.ok || refreshed.view.kind !== "merge-request") {
+    throw new Error("Expected refreshed merge request");
   }
   expect(refreshed.view.status).not.toBe("out-of-date");
   expect(refreshed.view.status).toBe("conflicts");
@@ -463,7 +473,7 @@ test("exposes only matching declared consumer targets for the reviewed project",
   expect(reviewed).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       ready: false,
       consumerEvidence: {
         kind: "declared",
@@ -518,7 +528,7 @@ test("retains incomplete declared coverage when no consumer targets are affected
   })).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       ready: false,
       consumerEvidence: {
         kind: "declared",
@@ -566,7 +576,7 @@ test("finalizes a merge by advancing the target and leaving the source unchanged
   expect(analyzed).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       ready: false,
       conflicts: [
         expect.objectContaining({
@@ -600,7 +610,7 @@ test("finalizes a merge by advancing the target and leaving the source unchanged
 
   expect(finalized).toMatchObject({
     ok: true,
-    view: { kind: "review", status: "merged", ready: false },
+    view: { kind: "merge-request", status: "merged", ready: false },
   });
   const stored = await repository.load(commerceProjectIds.project);
   expect(stored!.branches[commerceProjectIds.leftBranch]!.headRevisionId).toBe(
@@ -695,7 +705,7 @@ test("pins proposal revisions even when an input branch later moves and saves ea
   })).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       status: "out-of-date",
       ready: false,
       sourceBranchId: commerceProjectIds.rightBranch,
@@ -942,7 +952,7 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
 
     updatedAt: "2026-08-25T01:00:00.000Z",
   });
-  expect(analyzed).toMatchObject({ ok: true, view: { kind: "review", ready: false } });
+  expect(analyzed).toMatchObject({ ok: true, view: { kind: "merge-request", ready: false } });
   expect(await workspace.execute({
     kind: "open-project",
     projectId: commerceProjectIds.project,
@@ -965,7 +975,7 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
     resolution: scenario.resolutions[0],
     updatedAt: "2026-08-25T01:01:00.000Z",
   });
-  expect(resolved).toMatchObject({ ok: true, view: { kind: "review", ready: true } });
+  expect(resolved).toMatchObject({ ok: true, view: { kind: "merge-request", ready: true } });
   expect(
     (await repository.load(commerceProjectIds.project))?.proposals[
       proposalId("proposal_conflict")
@@ -979,7 +989,7 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
   })).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       ready: true,
       proposal: { resolutions: scenario.resolutions },
     },
@@ -1041,14 +1051,14 @@ test("conflict resolution and finalization preserve pinned input snapshot bytes"
     title: `${scenario.pins.right.branchName} -> ${scenario.pins.left.branchName}`,
 
     updatedAt: "2026-08-25T01:10:00.000Z",
-  })).toMatchObject({ ok: true, view: { kind: "review", ready: false } });
+  })).toMatchObject({ ok: true, view: { kind: "merge-request", ready: false } });
   expect(await workspace.execute({
     kind: "resolve-conflict",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_immutable_conflict"),
     resolution: scenario.resolutions[0],
     updatedAt: "2026-08-25T01:11:00.000Z",
-  })).toMatchObject({ ok: true, view: { kind: "review", ready: true } });
+  })).toMatchObject({ ok: true, view: { kind: "merge-request", ready: true } });
   expect(await workspace.execute({
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
@@ -1057,7 +1067,7 @@ test("conflict resolution and finalization preserve pinned input snapshot bytes"
     revisionId: revisionId("revision_immutable_conflict"),
     createdAt: "2026-08-25T01:12:00.000Z",
     updatedAt: "2026-08-25T01:12:00.000Z",
-  })).toMatchObject({ ok: true, view: { kind: "review", status: "merged" } });
+  })).toMatchObject({ ok: true, view: { kind: "merge-request", status: "merged" } });
 
   const after = await repository.load(commerceProjectIds.project);
   expect(after?.branches[scenario.pins.left.branchId]?.headRevisionId).toBe(
@@ -1314,7 +1324,7 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
     revisionId: mergedRevision,
     createdAt: "2026-08-25T02:06:00.000Z",
     updatedAt: "2026-08-25T02:06:00.000Z",
-  })).toMatchObject({ ok: true, view: { kind: "review", status: "merged" } });
+  })).toMatchObject({ ok: true, view: { kind: "merge-request", status: "merged" } });
   expect(await workspace.execute({
     kind: "prepare-migration-export",
     projectId: project,
@@ -1636,7 +1646,7 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
   })).toMatchObject({
     ok: true,
     view: {
-      kind: "review",
+      kind: "merge-request",
       baseRevisionId: commerceProjectIds.baseRevision,
       sourceRevisionId: commerceProjectIds.rightRevision,
       targetRevisionId: commerceProjectIds.leftRevision,

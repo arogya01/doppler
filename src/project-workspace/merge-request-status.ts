@@ -11,6 +11,25 @@ export type MergeRequestUiStatus =
   | "merging"
   | "merged";
 
+export function mergeRequestStatusLabel(status: MergeRequestUiStatus): string {
+  switch (status) {
+    case "draft":
+      return "Draft";
+    case "checking":
+    case "merging":
+      return "Checking";
+    case "ready":
+      return "Ready";
+    case "conflicts":
+    case "invalid-proposed-schema":
+      return "Conflicts";
+    case "out-of-date":
+      return "Out of date";
+    case "merged":
+      return "Merged";
+  }
+}
+
 export function mergeRequestUiStatus(input: {
   readonly proposal: StoredMergeProposalV1;
   readonly sourceHeadRevisionId: RevisionId;

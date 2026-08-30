@@ -251,9 +251,11 @@ function reviewView(
   proposal: StoredMergeProposalV1,
   analysis: MergeProposalContent,
   consumerInventory: ConsumerEvidence,
-): Extract<WorkspaceView, { kind: "review" }> {
+): Extract<WorkspaceView, { kind: "merge-request" }> {
   const sourceBranch = document.branches[proposal.sourceBranchId]!;
   const targetBranch = document.branches[proposal.targetBranchId]!;
+  const sourceRevision = ownValue(document.revisions, proposal.sourceRevisionId);
+  const targetRevision = ownValue(document.revisions, proposal.targetRevisionId);
   const presentation = reviewPresentation(
     semanticEngine,
     postgresAdapter,
@@ -261,8 +263,14 @@ function reviewView(
     proposal,
     analysis,
   );
+  const compared = targetRevision
+    ? semanticEngine.compareSnapshots({
+        base: targetRevision.snapshot,
+        target: analysis.proposedSnapshot,
+      })
+    : null;
   return {
-    kind: "review",
+    kind: "merge-request",
     projectId: document.id,
     proposalId: proposal.id,
     title: proposal.title,
@@ -273,11 +281,16 @@ function reviewView(
     sourceBranchName: sourceBranch.name,
     targetBranchId: targetBranch.id,
     targetBranchName: targetBranch.name,
+    sourceHeadMessage: sourceRevision?.message ?? "",
+    targetHeadMessage: targetRevision?.message ?? "",
     proposal: analysis,
     conflicts: analysis.conflicts,
     status: presentation.status,
     ready: presentation.ready,
     migrationBlocker: presentation.migrationBlocker,
+    targetToResultDiff: compared?.ok ? compared.value : null,
+    finalizedRevisionId:
+      proposal.status === "merged" ? proposal.finalizedRevisionId : null,
     consumerEvidence: consumerEvidenceForReview(
       consumerInventory,
       document.id,

@@ -59,6 +59,11 @@ export function ProofDetails({ proof, leftName, rightName }: { readonly proof: M
               ))}
             </ul>
           </section>
+          <details className="technical-evidence">
+            <summary>Technical evidence</summary>
+            <p>Engine Left is the {leftName} snapshot.</p>
+            <p>Engine Right is the {rightName} snapshot.</p>
+          </details>
         </div>
       ) : null}
     </section>
