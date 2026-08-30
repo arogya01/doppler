@@ -636,7 +636,7 @@ test("finalizes a merge by advancing the target and leaving the source unchanged
     status: "merged",
     finalizedRevisionId: revisionId("revision_merged"),
   });
-  expect(migrationRenderCalls).toBe(2);
+  expect(migrationRenderCalls).toBe(3);
 
   const renderedSource = postgresSchema.renderSnapshot(
     stored!.revisions[commerceProjectIds.rightRevision]!.snapshot,

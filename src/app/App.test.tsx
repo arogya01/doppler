@@ -10,6 +10,7 @@ import {
   commerceIds,
   commerceProjectDocument,
   commerceProjectIds,
+  commerceValidatedSnapshot,
 } from "../fixtures/commerce-project";
 import { commerceConsumerInventory } from "../fixtures/commerce-consumers";
 import {
@@ -168,6 +169,7 @@ function reviewView(
     status: proposal.conflicts.length === 0 ? "ready" : "conflicts",
     ready: proposal.conflicts.length === 0 && proposal.validation.every(({ ok }) => ok),
     migrationBlocker: null,
+    migrationSql: null,
     targetToResultDiff: targetToResultDiff(proposal),
     finalizedRevisionId: null,
     consumerEvidence,
@@ -235,9 +237,12 @@ function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
       changeCount: 0,
       objectRanges: [],
       revisionBlockers: [{ kind: "no-working-changes" }],
+      migrationSql: null,
+      migrationBlocker: "No working changes.",
     },
     branches: projectView.branches.map(({ id, name }) => ({ id, name })),
     validationLabel: "Schema valid",
+    headSnapshot: commerceValidatedSnapshot,
     baseSql: 'CREATE TABLE "public"."orders" ();',
     branchHeadSql: 'CREATE TABLE "public"."orders" ();',
     headToBufferDiff: null,
@@ -681,6 +686,7 @@ test("shows an automatic-only proposal as immediately ready", async () => {
     status: "ready",
     ready: true,
     migrationBlocker: null,
+    migrationSql: null,
     targetToResultDiff: targetToResultDiff(analyzed.value),
     finalizedRevisionId: null,
     consumerEvidence: { kind: "unavailable" },

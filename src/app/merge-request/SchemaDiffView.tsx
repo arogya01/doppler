@@ -16,6 +16,8 @@ interface SchemaDiffViewProps {
   readonly targetSnapshot: ValidatedSchemaSnapshot;
   readonly proposedSnapshot: SchemaSnapshot;
   readonly diff: SemanticDiff | null;
+  readonly selectedObjectId?: ObjectId | null;
+  readonly onSelectObject?: (objectId: ObjectId) => void;
 }
 
 function quoteIdent(value: string): string {
@@ -83,19 +85,19 @@ export function SchemaDiffView({
   targetSnapshot,
   proposedSnapshot,
   diff,
+  selectedObjectId: selectedObjectIdProp = null,
+  onSelectObject,
 }: SchemaDiffViewProps) {
   const changes = diff?.changes ?? [];
   const afterSnapshot = (diff?.target ?? proposedSnapshot) as ValidatedSchemaSnapshot;
   const beforeSql = useMemo(() => sqlForSnapshot(targetSnapshot), [targetSnapshot]);
   const afterSql = useMemo(() => sqlForSnapshot(proposedSnapshot), [proposedSnapshot]);
   const [selectedId, setSelectedId] = useState<ObjectId | null>(
-    changes[0]?.objectId ?? null,
+    selectedObjectIdProp ?? changes[0]?.objectId ?? null,
   );
   const beforeRef = useRef<HTMLTextAreaElement>(null);
   const afterRef = useRef<HTMLTextAreaElement>(null);
-  const selectedChange =
-    changes.find((change) => change.objectId === selectedId) ?? changes[0] ?? null;
-  const selectedObjectId = selectedChange?.objectId ?? null;
+  const selectedObjectId = selectedObjectIdProp ?? selectedId;
   const afterRange = rangeForObject(
     afterSql,
     selectedObjectId
@@ -106,6 +108,7 @@ export function SchemaDiffView({
 
   function selectChange(change: SemanticChange) {
     setSelectedId(change.objectId);
+    onSelectObject?.(change.objectId);
     requestAnimationFrame(() => {
       const after = afterRef.current;
       const before = beforeRef.current;

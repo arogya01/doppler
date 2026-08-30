@@ -62,6 +62,8 @@ test("invalid SQL blocks revision creation without a candidate snapshot", async 
   expect(analysis.workingChanges).toBeNull();
   expect(analysis.revisionBlockers).toContainEqual({ kind: "sql-parse-failed" });
   expect(blockerSentence({ kind: "sql-parse-failed" })).toBe("SQL parsing failed.");
+  expect(analysis.migrationSql).toBeNull();
+  expect(analysis.migrationBlocker).toBe("SQL parsing failed.");
   expect(analysis.diagnostics).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ kind: "sql-syntax" }),
@@ -132,6 +134,21 @@ test("valid add-column SQL yields working changes and preserves original ids", a
   );
   expect(analysis.changeCount).toBeGreaterThan(0);
   expect(analysis.revisionBlockers).toEqual([]);
+  expect(analysis.migrationBlocker).toBeNull();
+  expect(analysis.migrationSql).toContain("loyalty_points");
+});
+
+test("valid add-index SQL renders complete migration SQL from the branch head", async () => {
+  const rendered = postgresSchema.renderSnapshot(commerceValidatedSnapshot);
+  expect(rendered.ok).toBe(true);
+  if (!rendered.ok) return;
+  const analysis = await analyze(
+    `${rendered.value}\nCREATE INDEX "orders_checkout_idx" ON "public"."orders" ("id");`,
+  );
+  expect(analysis.state).toBe("valid-working-changes");
+  expect(analysis.migrationSql).toContain("CREATE INDEX");
+  expect(analysis.migrationSql).toContain("orders_checkout_idx");
+  expect(analysis.migrationBlocker).toBeNull();
 });
 
 test("eligible rename SQL without a decision is an unresolved identity question", async () => {

@@ -230,6 +230,7 @@ export type WorkspaceView =
       readonly status: MergeRequestUiStatus;
       readonly ready: boolean;
       readonly migrationBlocker: string | null;
+      readonly migrationSql: string | null;
       readonly targetToResultDiff: SemanticDiff | null;
       readonly finalizedRevisionId: RevisionId | null;
       readonly consumerEvidence: ConsumerEvidence;
@@ -247,6 +248,7 @@ export type WorkspaceView =
       readonly analysis: WorkingBufferAnalysis;
       readonly branches: readonly { readonly id: BranchId; readonly name: string }[];
       readonly validationLabel: "Schema valid" | "Needs attention";
+      readonly headSnapshot: ValidatedSchemaSnapshot;
       readonly baseSql: string;
       readonly branchHeadSql: string;
       readonly headToBufferDiff: SemanticDiff | null;

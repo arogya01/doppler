@@ -173,31 +173,38 @@ function isProposalOutOfDate(
   );
 }
 
-function migrationBlockerForProposal(
+function migrationForProposal(
   semanticEngine: SemanticEngine,
   postgresAdapter: typeof postgresSchema,
   document: ProjectDocumentV1,
   proposal: StoredMergeProposalV1,
   analysis: MergeProposalContent,
-): string | null {
-  if (analysis.conflicts.length > 0) return null;
-  if (analysis.validation.some((entry) => !entry.ok)) return null;
+): { readonly sql: string | null; readonly blocker: string | null } {
+  if (analysis.conflicts.length > 0) return { sql: null, blocker: null };
+  if (analysis.validation.some((entry) => !entry.ok)) return { sql: null, blocker: null };
   const target = ownValue(document.revisions, proposal.targetRevisionId);
-  if (!target) return "The pinned target revision is missing.";
+  if (!target) {
+    return { sql: null, blocker: "The pinned target revision is missing." };
+  }
   const compared = semanticEngine.compareSnapshots({
     base: target.snapshot,
     target: analysis.proposedSnapshot as ValidatedSchemaSnapshot,
   });
-  if (!compared.ok) return "The proposed snapshot could not be compared.";
+  if (!compared.ok) {
+    return { sql: null, blocker: "The proposed snapshot could not be compared." };
+  }
   const rendered = postgresAdapter.renderMigration(compared.value);
-  if (rendered.ok) return null;
-  return rendered.problems
-    .map((problem) =>
-      "reason" in problem && typeof problem.reason === "string"
-        ? problem.reason
-        : problem.kind,
-    )
-    .join("; ");
+  if (rendered.ok) return { sql: rendered.value, blocker: null };
+  return {
+    sql: null,
+    blocker: rendered.problems
+      .map((problem) =>
+        "reason" in problem && typeof problem.reason === "string"
+          ? problem.reason
+          : problem.kind,
+      )
+      .join("; "),
+  };
 }
 
 function reviewPresentation(
@@ -210,6 +217,7 @@ function reviewPresentation(
   readonly status: MergeRequestUiStatus;
   readonly ready: boolean;
   readonly migrationBlocker: string | null;
+  readonly migrationSql: string | null;
 } {
   const sourceHead =
     document.branches[proposal.sourceBranchId]?.headRevisionId ??
@@ -224,23 +232,21 @@ function reviewPresentation(
     analysis,
     pending: false,
   });
-  const migrationBlocker =
-    status === "ready"
-      ? migrationBlockerForProposal(
-          semanticEngine,
-          postgresAdapter,
-          document,
-          proposal,
-          analysis,
-        )
-      : null;
-  if (status === "ready" && migrationBlocker !== null) {
+  const migration = migrationForProposal(
+    semanticEngine,
+    postgresAdapter,
+    document,
+    proposal,
+    analysis,
+  );
+  if (status === "ready" && migration.blocker !== null) {
     status = "invalid-proposed-schema";
   }
   return {
     status,
     ready: status === "ready",
-    migrationBlocker,
+    migrationBlocker: migration.blocker,
+    migrationSql: migration.sql,
   };
 }
 
@@ -288,6 +294,7 @@ function reviewView(
     status: presentation.status,
     ready: presentation.ready,
     migrationBlocker: presentation.migrationBlocker,
+    migrationSql: presentation.migrationSql,
     targetToResultDiff: compared?.ok ? compared.value : null,
     finalizedRevisionId:
       proposal.status === "merged" ? proposal.finalizedRevisionId : null,
@@ -495,6 +502,10 @@ function workbenchView(
       analysis.state === "clean" || analysis.state === "valid-working-changes"
         ? "Schema valid"
         : "Needs attention",
+    headSnapshot: headRevision?.snapshot ?? analysis.candidateSnapshot ?? {
+      formatVersion: 1,
+      objects: {},
+    } as ValidatedSchemaSnapshot,
     baseSql: baseRevision ? renderSql(postgresAdapter, baseRevision.snapshot) : "",
     branchHeadSql: headRevision
       ? renderSql(postgresAdapter, headRevision.snapshot)

@@ -125,6 +125,8 @@ export interface WorkingBufferAnalysis {
     RevisionBlocker,
     { kind: "empty-revision-message" }
   >[];
+  readonly migrationSql: string | null;
+  readonly migrationBlocker: string | null;
 }
 
 const nonblankString = z.string().refine((value) => value.trim().length > 0, {

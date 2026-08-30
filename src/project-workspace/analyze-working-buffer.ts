@@ -1,10 +1,15 @@
-import type { ImportSqlProblem, ImportSqlResult } from "../postgres-schema";
+import {
+  postgresSchema,
+  type ImportSqlProblem,
+  type ImportSqlResult,
+} from "../postgres-schema";
 import {
   validateSchemaSnapshot,
   type DatabaseObject,
   type ObjectId,
   type RevisionId,
   type SchemaSnapshot,
+  type SemanticDiff,
   type SemanticEngine,
   type SemanticProblem,
   type ValidatedSchemaSnapshot,
@@ -12,6 +17,7 @@ import {
 import { objectOwnerId } from "../semantic-engine/model";
 import { reconcileCandidateSnapshot } from "./identity-reconciliation";
 import {
+  blockerSentence,
   type ObjectSqlRange,
   type RevisionBlocker,
   type WorkingBufferAnalysis,
@@ -76,6 +82,33 @@ function remapObjectRanges(
     remapped.push({ objectId, from: range.from, to: range.to });
   }
   return remapped;
+}
+
+function migrationOutcome(
+  candidate: ValidatedSchemaSnapshot | null,
+  diff: SemanticDiff | null,
+  blockers: readonly AnalysisBlocker[],
+): Pick<WorkingBufferAnalysis, "migrationSql" | "migrationBlocker"> {
+  if (!candidate || blockers.length > 0 || !diff) {
+    return {
+      migrationSql: null,
+      migrationBlocker: blockers[0]
+        ? blockerSentence(blockers[0])
+        : "The candidate snapshot is invalid.",
+    };
+  }
+  const rendered = postgresSchema.renderMigration(diff);
+  if (rendered.ok) {
+    return { migrationSql: rendered.value, migrationBlocker: null };
+  }
+  const problem = rendered.problems[0];
+  return {
+    migrationSql: null,
+    migrationBlocker:
+      problem && "reason" in problem && typeof problem.reason === "string"
+        ? problem.reason
+        : problem?.kind ?? "unsupported-rendering",
+  };
 }
 
 function uniqueBlockers(
@@ -160,6 +193,7 @@ function failedImportAnalysis(
     revisionBlockers.push({ kind: "invalid-candidate-snapshot" });
   }
 
+  const unique = uniqueBlockers(revisionBlockers);
   return {
     buffer,
     outOfDate,
@@ -170,7 +204,8 @@ function failedImportAnalysis(
     workingChanges: null,
     changeCount: 0,
     objectRanges: [],
-    revisionBlockers: uniqueBlockers(revisionBlockers),
+    revisionBlockers: unique,
+    ...migrationOutcome(null, null, unique),
   };
 }
 
@@ -193,6 +228,7 @@ function invalidSchemaAnalysis(
   }
   diagnostics.push({ kind: "invalid-schema", problems });
   revisionBlockers.push({ kind: "invalid-candidate-snapshot" });
+  const unique = uniqueBlockers(revisionBlockers);
   return {
     buffer,
     outOfDate,
@@ -203,7 +239,8 @@ function invalidSchemaAnalysis(
     workingChanges: null,
     changeCount: 0,
     objectRanges,
-    revisionBlockers: uniqueBlockers(revisionBlockers),
+    revisionBlockers: unique,
+    ...migrationOutcome(null, null, unique),
   };
 }
 
@@ -306,6 +343,7 @@ export async function analyzeWorkingBuffer(
     state = "valid-working-changes";
   }
 
+  const unique = uniqueBlockers(revisionBlockers);
   return {
     buffer: input.buffer,
     outOfDate,
@@ -316,6 +354,7 @@ export async function analyzeWorkingBuffer(
     workingChanges: compared.value,
     changeCount,
     objectRanges,
-    revisionBlockers: uniqueBlockers(revisionBlockers),
+    revisionBlockers: unique,
+    ...migrationOutcome(validated.value, compared.value, unique),
   };
 }

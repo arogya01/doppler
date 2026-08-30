@@ -203,8 +203,11 @@ export function WorkbenchView({
     view.recentRevisions.find((revision) => revision.id === selectedRevisionId) ??
     null;
   const snapshot = view.analysis.candidateSnapshot;
-  const selectedObject =
-    selectedObjectId && snapshot ? snapshot.objects[selectedObjectId] ?? null : null;
+  const selectedObject = selectedObjectId
+    ? snapshot?.objects[selectedObjectId] ??
+      view.headSnapshot.objects[selectedObjectId] ??
+      null
+    : null;
   const editorValue = selectedRevision ? selectedRevision.sql : sql;
   const readOnly = selectedRevision !== null;
   const mergeEnabled = (view.aheadCount ?? 0) > 0;
@@ -455,6 +458,11 @@ export function WorkbenchView({
           tab={inspectorTab}
           onTabChange={setInspectorTab}
           selectedObject={selectedObject}
+          onSelectObject={(objectId) => {
+            setSelectedObjectId(objectId);
+            setSelectedNodeId(objectId);
+            setSelectedRevisionId(null);
+          }}
           pending={pending}
           nextObjectId={nextObjectId}
           onApplySchemaAction={onApplySchemaAction}

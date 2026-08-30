@@ -12,6 +12,7 @@ import {
 } from "../../semantic-engine";
 import { ConsumerEvidence } from "../merge-review/ConsumerEvidence";
 import { ProofDetails } from "../merge-review/ProofDetails";
+import { GeneratedMigrationSql } from "../schema-studio/GeneratedMigration";
 import { SchemaStudio } from "../schema-studio/SchemaStudio";
 import { SchemaDiffView } from "./SchemaDiffView";
 
@@ -59,6 +60,7 @@ export function MergeRequestView({
   const targetName = view.targetBranchName;
   const sourceName = view.sourceBranchName;
   const [tab, setTab] = useState<MergeRequestTab>("Overview");
+  const [selectedObjectId, setSelectedObjectId] = useState<ObjectId | null>(null);
   const defaultMessage = `Merge ${sourceName} into ${targetName}`;
   const [revisionMessage, setRevisionMessage] = useState(defaultMessage);
   const finalizeDialogRef = useRef<HTMLDialogElement>(null);
@@ -345,6 +347,8 @@ export function MergeRequestView({
             targetSnapshot={view.proposal.left}
             proposedSnapshot={view.proposal.proposedSnapshot}
             diff={view.targetToResultDiff}
+            selectedObjectId={selectedObjectId}
+            onSelectObject={setSelectedObjectId}
           />
         </div>
       ) : null}
@@ -352,24 +356,31 @@ export function MergeRequestView({
       {tab === "Schema Studio" ? (
         <div role="tabpanel" aria-labelledby="merge-tab-Schema Studio">
           <SchemaStudio
-            proposed={view.proposal.proposedSnapshot}
-            target={view.proposal.left}
-            changes={view.targetToResultDiff?.changes ?? []}
             mode="proposed-vs-target"
+            ancestor={view.proposal.base}
+            target={view.proposal.left}
+            source={view.proposal.right}
+            proposed={view.proposal.proposedSnapshot}
+            changes={view.targetToResultDiff?.changes ?? []}
+            selectedObjectId={selectedObjectId}
+            onSelectObject={setSelectedObjectId}
           />
         </div>
       ) : null}
 
       {tab === "Migration SQL" ? (
         <div role="tabpanel" aria-labelledby="merge-tab-Migration SQL">
-          {migrationUnavailable ? (
+          {migrationUnavailable && !view.migrationBlocker ? (
             <p>
               Migration SQL is unavailable until conflicts are resolved and the proposed schema validates.
             </p>
           ) : (
-            <p>
-              Migration SQL is generated from the pinned target revision to the proposed result.
-            </p>
+            <GeneratedMigrationSql
+              sql={view.migrationSql}
+              blocker={view.migrationBlocker}
+              selectedObjectId={selectedObjectId}
+              snapshots={[view.proposal.proposedSnapshot, view.proposal.left]}
+            />
           )}
         </div>
       ) : null}

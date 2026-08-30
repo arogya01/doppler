@@ -12,6 +12,8 @@ import type {
   SemanticChange,
   TableObject,
 } from "../../semantic-engine";
+import { GeneratedMigrationSql } from "../schema-studio/GeneratedMigration";
+import { SchemaStudio } from "../schema-studio/SchemaStudio";
 import { SchemaActions } from "./SchemaActions";
 import {
   changeObjectLabel,
@@ -33,6 +35,7 @@ interface InspectorProps {
   readonly tab: InspectorTab;
   readonly onTabChange: (tab: InspectorTab) => void;
   readonly selectedObject: DatabaseObject | null;
+  readonly onSelectObject: (objectId: ObjectId) => void;
   readonly pending: boolean;
   readonly nextObjectId: () => ObjectId;
   readonly onApplySchemaAction: (operation: SchemaOperation) => void;
@@ -100,6 +103,7 @@ export function Inspector({
   tab,
   onTabChange,
   selectedObject,
+  onSelectObject,
   pending,
   nextObjectId,
   onApplySchemaAction,
@@ -233,8 +237,17 @@ export function Inspector({
                 <ul className="workbench-change-list mb-4">
                   {groupedChanges(changes).map(([objectId, objectChanges]) => (
                     <li key={objectId}>
-                      {changeObjectLabel(objectChanges[0]!, snapshot)} ·{" "}
-                      {objectChanges.map((change) => changeTypeLabel(change.kind)).join(", ")}
+                      <button
+                        type="button"
+                        className="workbench-list-button"
+                        aria-pressed={selectedObject?.id === objectId}
+                        onClick={() => onSelectObject(objectId as ObjectId)}
+                      >
+                        <span>
+                          {changeObjectLabel(objectChanges[0]!, snapshot)} ·{" "}
+                          {objectChanges.map((change) => changeTypeLabel(change.kind)).join(", ")}
+                        </span>
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -253,10 +266,15 @@ export function Inspector({
       ) : null}
 
       {tab === "Schema Studio" ? (
-        <div className="workbench-inspector-body" role="tabpanel">
-          <p className="workbench-empty">
-            Schema Studio will visualize the candidate schema as a derived graph.
-          </p>
+        <div className="workbench-inspector-body schema-studio-panel" role="tabpanel">
+          <SchemaStudio
+            mode="workbench"
+            head={view.headSnapshot}
+            candidate={view.analysis.candidateSnapshot}
+            changes={changes}
+            selectedObjectId={selectedObject?.id ?? null}
+            onSelectObject={onSelectObject}
+          />
         </div>
       ) : null}
 
@@ -286,10 +304,12 @@ export function Inspector({
 
       {tab === "Generated migration" ? (
         <div className="workbench-inspector-body" role="tabpanel">
-          <p className="workbench-empty">
-            Generated migration SQL is unavailable until the Schema Studio integration
-            renders the working-candidate transition.
-          </p>
+          <GeneratedMigrationSql
+            sql={view.analysis.migrationSql}
+            blocker={view.analysis.migrationBlocker}
+            selectedObjectId={selectedObject?.id ?? null}
+            snapshots={[view.analysis.candidateSnapshot, view.headSnapshot]}
+          />
         </div>
       ) : null}
     </>
