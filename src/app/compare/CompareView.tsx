@@ -12,7 +12,7 @@ function Intention({
   branchName,
   diff,
 }: {
-  readonly side: "left" | "right";
+  readonly side: "first" | "second";
   readonly branchName: string;
   readonly diff: SemanticDiff;
 }) {
@@ -20,7 +20,7 @@ function Intention({
   return (
     <section aria-labelledby={`intent-${side}`} className="min-w-0">
       <h2 id={`intent-${side}`} className="section-title">
-        Base → {branchName}
+        Shared ancestor → {branchName}
       </h2>
       <dl className="mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-neutral-200 bg-neutral-200">
         {Object.entries(summary).map(([label, value]) => (
@@ -38,12 +38,9 @@ function Intention({
 
 export function CompareView({
   view,
-  pending,
-  onReview,
 }: {
   readonly view: Extract<WorkspaceView, { kind: "branch-comparison" }>;
   readonly pending: boolean;
-  readonly onReview: () => void;
 }) {
   return (
     <section aria-labelledby="compare-heading" className="page-view">
@@ -54,19 +51,16 @@ export function CompareView({
         id="compare-heading"
         className="page-title"
       >
-        Two branch intentions
+        Compare branches
       </h1>
       <p className="page-subtitle">
-        Each side is compared with the same base revision. Left is never treated
-        as the baseline for Right.
+        Each endpoint is compared with the unique shared ancestor. This view does
+        not open a merge request.
       </p>
       <div className="mt-8 grid gap-8 border-y border-neutral-200 py-8 lg:grid-cols-2">
-        <Intention side="left" branchName={view.leftBranchName} diff={view.baseToLeftDiff} />
-        <Intention side="right" branchName={view.rightBranchName} diff={view.baseToRightDiff} />
+        <Intention side="first" branchName={view.first.branchName} diff={view.ancestorToFirstDiff} />
+        <Intention side="second" branchName={view.second.branchName} diff={view.ancestorToSecondDiff} />
       </div>
-      <button type="button" className="primary-button mt-8" onClick={onReview} disabled={pending}>
-        Review merge
-      </button>
     </section>
   );
 }

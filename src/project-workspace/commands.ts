@@ -80,14 +80,15 @@ export type WorkspaceCommand =
     })
   | (ProjectCommand & {
       readonly kind: "compare-branches";
-      readonly leftBranchId: BranchId;
-      readonly rightBranchId: BranchId;
+      readonly firstBranchId: BranchId;
+      readonly secondBranchId: BranchId;
     })
   | (ProjectCommand & {
-      readonly kind: "analyze-merge";
+      readonly kind: "open-merge-request";
       readonly proposalId: ProposalId;
-      readonly leftBranchId: BranchId;
-      readonly rightBranchId: BranchId;
+      readonly sourceBranchId: BranchId;
+      readonly targetBranchId: BranchId;
+      readonly title: string;
       readonly updatedAt: string;
     })
 
@@ -159,26 +160,34 @@ export type WorkspaceView =
       readonly kind: "branch-comparison";
       readonly projectId: ProjectId;
       readonly baseRevisionId: RevisionId;
-      readonly leftBranchId: BranchId;
-      readonly leftBranchName: string;
-      readonly leftRevisionId: RevisionId;
-      readonly rightBranchId: BranchId;
-      readonly rightBranchName: string;
-      readonly rightRevisionId: RevisionId;
-      readonly baseToLeftDiff: SemanticDiff;
-      readonly baseToRightDiff: SemanticDiff;
+      readonly first: {
+        readonly branchId: BranchId;
+        readonly branchName: string;
+        readonly revisionId: RevisionId;
+        readonly revisionMessage: string;
+      };
+      readonly second: {
+        readonly branchId: BranchId;
+        readonly branchName: string;
+        readonly revisionId: RevisionId;
+        readonly revisionMessage: string;
+      };
+      readonly comparisonBasis: "unique-shared-ancestor";
+      readonly ancestorToFirstDiff: SemanticDiff;
+      readonly ancestorToSecondDiff: SemanticDiff;
     }
   | {
       readonly kind: "review";
       readonly projectId: ProjectId;
       readonly proposalId: ProposalId;
+      readonly title: string;
       readonly baseRevisionId: RevisionId;
-      readonly leftRevisionId: RevisionId;
-      readonly rightRevisionId: RevisionId;
-      readonly leftBranchId: BranchId;
-      readonly leftBranchName: string;
-      readonly rightBranchId: BranchId;
-      readonly rightBranchName: string;
+      readonly sourceRevisionId: RevisionId;
+      readonly targetRevisionId: RevisionId;
+      readonly sourceBranchId: BranchId;
+      readonly sourceBranchName: string;
+      readonly targetBranchId: BranchId;
+      readonly targetBranchName: string;
       readonly proposal: MergeProposalContent;
       readonly conflicts: MergeProposalContent["conflicts"];
       readonly ready: boolean;
@@ -258,12 +267,13 @@ export interface ProjectBranchView extends Branch {
 
 interface ProposalSummaryFields {
   readonly id: ProposalId;
+  readonly title: string;
   readonly unresolvedConflictCount: number | null;
   readonly ready: boolean | null;
-  readonly leftBranchId: BranchId;
-  readonly leftBranchName: string;
-  readonly rightBranchId: BranchId;
-  readonly rightBranchName: string;
+  readonly sourceBranchId: BranchId;
+  readonly sourceBranchName: string;
+  readonly targetBranchId: BranchId;
+  readonly targetBranchName: string;
 }
 
 export type ProposalSummary = ProposalSummaryFields &
@@ -271,18 +281,14 @@ export type ProposalSummary = ProposalSummaryFields &
     | {
         readonly status: "draft";
         readonly finalizedRevisionId?: never;
-        readonly resultBranchId?: never;
-        readonly resultBranchName?: never;
-        readonly leftRevisionId?: never;
-        readonly rightRevisionId?: never;
+        readonly sourceRevisionId?: never;
+        readonly targetRevisionId?: never;
       }
     | {
-        readonly status: "finalized";
+        readonly status: "merged";
         readonly finalizedRevisionId: RevisionId;
-        readonly resultBranchId: BranchId;
-        readonly resultBranchName: string;
-        readonly leftRevisionId: RevisionId;
-        readonly rightRevisionId: RevisionId;
+        readonly sourceRevisionId: RevisionId;
+        readonly targetRevisionId: RevisionId;
       }
   );
 
@@ -405,31 +411,31 @@ export function projectView(
       .sort((left, right) => compareCodeUnits(left.id, right.id))
       .map((proposal) =>
         summarizeProposal?.(proposal) ?? (
-          proposal.status === "finalized"
+          proposal.status === "merged"
             ? {
                 id: proposal.id,
+                title: proposal.title,
                 status: proposal.status,
                 unresolvedConflictCount: null,
                 ready: null,
-                leftBranchId: proposal.leftBranchId,
-                leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
-                rightBranchId: proposal.rightBranchId,
-                rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
-                leftRevisionId: proposal.leftRevisionId,
-                rightRevisionId: proposal.rightRevisionId,
+                sourceBranchId: proposal.sourceBranchId,
+                sourceBranchName: document.branches[proposal.sourceBranchId]?.name ?? "",
+                targetBranchId: proposal.targetBranchId,
+                targetBranchName: document.branches[proposal.targetBranchId]?.name ?? "",
+                sourceRevisionId: proposal.sourceRevisionId,
+                targetRevisionId: proposal.targetRevisionId,
                 finalizedRevisionId: proposal.finalizedRevisionId,
-                resultBranchId: proposal.resultBranchId,
-                resultBranchName: document.branches[proposal.resultBranchId]?.name ?? "",
               }
             : {
                 id: proposal.id,
+                title: proposal.title,
                 status: proposal.status,
                 unresolvedConflictCount: null,
                 ready: null,
-                leftBranchId: proposal.leftBranchId,
-                leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
-                rightBranchId: proposal.rightBranchId,
-                rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
+                sourceBranchId: proposal.sourceBranchId,
+                sourceBranchName: document.branches[proposal.sourceBranchId]?.name ?? "",
+                targetBranchId: proposal.targetBranchId,
+                targetBranchName: document.branches[proposal.targetBranchId]?.name ?? "",
               }
         ),
       ),

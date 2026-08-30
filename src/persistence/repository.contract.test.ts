@@ -103,11 +103,12 @@ async function finalizedProject(
   });
   await workspace.execute({ kind: "reset-demo" });
   await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_repository_integrity"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
     updatedAt: "2026-08-25T05:00:00.000Z",
   });
   await workspace.execute({

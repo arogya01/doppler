@@ -102,6 +102,68 @@ async function resolveCommerceDemoConflict(
   });
 }
 
+test("open-merge-request stores a directional source into target proposal", async () => {
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  const opened = await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_demo"),
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  });
+  expect(opened).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      sourceBranchName: "reporting",
+      targetBranchName: "checkout",
+      sourceRevisionId: commerceProjectIds.rightRevision,
+      targetRevisionId: commerceProjectIds.leftRevision,
+      baseRevisionId: commerceProjectIds.baseRevision,
+    },
+  });
+  expect(await repository.load(commerceProjectIds.project)).toMatchObject({
+    proposals: {
+      [proposalId("proposal_demo")]: {
+        title: "reporting -> checkout",
+        sourceBranchId: commerceProjectIds.rightBranch,
+        targetBranchId: commerceProjectIds.leftBranch,
+        sourceRevisionId: commerceProjectIds.rightRevision,
+        targetRevisionId: commerceProjectIds.leftRevision,
+        status: "draft",
+      },
+    },
+  });
+});
+
+test("rejects opening a merge request into the same branch", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  expect(await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_same"),
+    sourceBranchId: commerceProjectIds.leftBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "checkout -> checkout",
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "same-merge-input",
+      branchId: commerceProjectIds.leftBranch,
+    }],
+  });
+  expect(repository.saveCount).toBe(0);
+});
+
 test("exposes only matching declared consumer targets for the reviewed project", async () => {
   const repository = new InMemoryProjectRepository();
   const workspace = createProjectWorkspace({
@@ -136,11 +198,18 @@ test("exposes only matching declared consumer targets for the reviewed project",
     commerceProjectDocument,
   );
   const reviewed = await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_consumer_impact"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-28T00:01:00.000Z",
   });
 
@@ -186,11 +255,18 @@ test("retains incomplete declared coverage when no consumer targets are affected
 
   await workspace.execute({ kind: "reset-demo" });
   expect(await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_no_consumer_impact"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-28T00:01:00.000Z",
   })).toMatchObject({
     ok: true,
@@ -226,11 +302,18 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
     view: { kind: "project", projectId: commerceProjectIds.project },
   });
   const analyzed = await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_demo"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-25T00:03:00.000Z",
   });
   expect(analyzed).toMatchObject({
@@ -301,11 +384,18 @@ test("pins proposal revisions even when an input branch later moves and saves ea
   const workspace = createProjectWorkspace({ repository, demoProject: commerceProjectDocument });
   await workspace.execute({ kind: "reset-demo" });
   await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_pinned"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-25T00:03:00.000Z",
   });
   await commitSchemaAction(workspace, {
@@ -325,12 +415,12 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     ok: true,
     view: {
       kind: "review",
-      leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "checkout",
-      rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "reporting",
-      leftRevisionId: commerceProjectIds.leftRevision,
-      rightRevisionId: commerceProjectIds.rightRevision,
+      sourceBranchId: commerceProjectIds.rightBranch,
+      sourceBranchName: "reporting",
+      targetBranchId: commerceProjectIds.leftBranch,
+      targetBranchName: "checkout",
+      sourceRevisionId: commerceProjectIds.rightRevision,
+      targetRevisionId: commerceProjectIds.leftRevision,
     },
   });
   await workspace.execute({
@@ -372,12 +462,10 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     view: {
       proposals: [{
         id: proposalId("proposal_pinned"),
-        status: "finalized",
-        leftRevisionId: commerceProjectIds.leftRevision,
-        rightRevisionId: commerceProjectIds.rightRevision,
+        status: "merged",
+        sourceRevisionId: commerceProjectIds.rightRevision,
+        targetRevisionId: commerceProjectIds.leftRevision,
         finalizedRevisionId: revisionId("revision_pinned_result"),
-        resultBranchId: branchId("branch_pinned_result"),
-        resultBranchName: "pinned-result",
       }],
     },
   });
@@ -395,8 +483,8 @@ test("pins proposal revisions even when an input branch later moves and saves ea
       toRevisionId: revisionId("revision_pinned_result"),
       sourceBranchId: commerceProjectIds.leftBranch,
       sourceBranchName: "checkout",
-      targetBranchId: branchId("branch_pinned_result"),
-      targetBranchName: "pinned-result",
+      targetBranchId: commerceProjectIds.leftBranch,
+      targetBranchName: "checkout",
     },
   });
 });
@@ -491,26 +579,31 @@ test("compares branch intent from the exact merge base after a branch head moves
   expect(await workspace.execute({
     kind: "compare-branches",
     projectId: commerceProjectIds.project,
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+    firstBranchId: commerceProjectIds.leftBranch,
+    secondBranchId: commerceProjectIds.rightBranch,
   })).toMatchObject({
     ok: true,
     view: {
       kind: "branch-comparison",
       baseRevisionId: commerceProjectIds.baseRevision,
-      leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "checkout",
-      leftRevisionId: movedRevisionId,
-      rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "reporting",
-      rightRevisionId: commerceProjectIds.rightRevision,
-      baseToLeftDiff: {
+      comparisonBasis: "unique-shared-ancestor",
+      first: {
+        branchId: commerceProjectIds.leftBranch,
+        branchName: "checkout",
+        revisionId: movedRevisionId,
+      },
+      second: {
+        branchId: commerceProjectIds.rightBranch,
+        branchName: "reporting",
+        revisionId: commerceProjectIds.rightRevision,
+      },
+      ancestorToFirstDiff: {
         changes: expect.arrayContaining([
           expect.objectContaining({ kind: "renamed", objectId: commerceIds.customerName }),
           expect.objectContaining({ kind: "removed", objectId: commerceIds.orderStatus }),
         ]),
       },
-      baseToRightDiff: {
+      ancestorToSecondDiff: {
         changes: [expect.objectContaining({ kind: "added" })],
       },
     },
@@ -526,8 +619,8 @@ test("returns structured no-write failures for invalid branch comparison inputs"
   expect(await workspace.execute({
     kind: "compare-branches",
     projectId: commerceProjectIds.project,
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.leftBranch,
+    firstBranchId: commerceProjectIds.leftBranch,
+    secondBranchId: commerceProjectIds.leftBranch,
   })).toEqual({
     ok: false,
     problems: [{
@@ -596,11 +689,18 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
   });
   await workspace.execute({ kind: "reset-demo" });
   const analyzed = await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_conflict"),
-    leftBranchId: scenario.pins.left.branchId,
-    rightBranchId: scenario.pins.right.branchId,
+
+    sourceBranchId: scenario.pins.right.branchId,
+
+    targetBranchId: scenario.pins.left.branchId,
+
+    title: `${scenario.pins.right.branchName} -> ${scenario.pins.left.branchName}`,
+
     updatedAt: "2026-08-25T01:00:00.000Z",
   });
   expect(analyzed).toMatchObject({ ok: true, view: { kind: "review", ready: false } });
@@ -688,11 +788,18 @@ test("conflict resolution and finalization preserve pinned input snapshot bytes"
   );
 
   expect(await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_immutable_conflict"),
-    leftBranchId: scenario.pins.left.branchId,
-    rightBranchId: scenario.pins.right.branchId,
+
+    sourceBranchId: scenario.pins.right.branchId,
+
+    targetBranchId: scenario.pins.left.branchId,
+
+    title: `${scenario.pins.right.branchName} -> ${scenario.pins.left.branchName}`,
+
     updatedAt: "2026-08-25T01:10:00.000Z",
   })).toMatchObject({ ok: true, view: { kind: "review", ready: false } });
   expect(await workspace.execute({
@@ -736,11 +843,18 @@ test("blocks unresolved finalization without saving", async () => {
   const workspace = createProjectWorkspace({ repository, demoProject: commerceProofProjectDocument });
   await workspace.execute({ kind: "reset-demo" });
   await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_unresolved"),
-    leftBranchId: scenario.pins.left.branchId,
-    rightBranchId: scenario.pins.right.branchId,
+
+    sourceBranchId: scenario.pins.right.branchId,
+
+    targetBranchId: scenario.pins.left.branchId,
+
+    title: `${scenario.pins.right.branchName} -> ${scenario.pins.left.branchName}`,
+
     updatedAt: "2026-08-25T01:00:00.000Z",
   });
   const result = await workspace.execute({
@@ -939,11 +1053,18 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
   })).toMatchObject({ ok: true, view: { kind: "compare", diff: { changes: [{ kind: "renamed" }] } } });
 
   await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: project,
+
     proposalId: proposalId("journey_proposal"),
-    leftBranchId: leftBranch,
-    rightBranchId: rightBranch,
+
+    sourceBranchId: rightBranch,
+
+    targetBranchId: leftBranch,
+
+    title: "query-speed -> descriptive-names",
+
     updatedAt: "2026-08-25T02:05:00.000Z",
   });
   const mergedRevision = revisionId("journey_merged_revision");
@@ -971,8 +1092,8 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
       toRevisionId: mergedRevision,
       sourceBranchId: leftBranch,
       sourceBranchName: "descriptive-names",
-      targetBranchId: branchId("journey_merged"),
-      targetBranchName: "merged",
+      targetBranchId: leftBranch,
+      targetBranchName: "descriptive-names",
     },
   });
   expect(repository.saveCount).toBe(7);
@@ -1036,11 +1157,18 @@ test("rejects forged finalized provenance during project import without writing"
   });
   await source.execute({ kind: "reset-demo" });
   await source.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_forged"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-25T02:10:00.000Z",
   });
   await resolveCommerceDemoConflict(
@@ -1249,11 +1377,18 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
   const first = createProjectWorkspace({ repository, demoProject: commerceProjectDocument });
   await first.execute({ kind: "reset-demo" });
   await first.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_resumable"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-25T03:00:00.000Z",
   });
 
@@ -1267,12 +1402,12 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
     view: {
       kind: "review",
       baseRevisionId: commerceProjectIds.baseRevision,
-      leftRevisionId: commerceProjectIds.leftRevision,
-      rightRevisionId: commerceProjectIds.rightRevision,
-      leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "checkout",
-      rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "reporting",
+      sourceRevisionId: commerceProjectIds.rightRevision,
+      targetRevisionId: commerceProjectIds.leftRevision,
+      sourceBranchId: commerceProjectIds.rightBranch,
+      sourceBranchName: "reporting",
+      targetBranchId: commerceProjectIds.leftBranch,
+      targetBranchName: "checkout",
       conflicts: [expect.objectContaining({ rule: expect.objectContaining({ code: "drop-versus-new-dependency" }) })],
       ready: false,
     },
@@ -1289,10 +1424,10 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
         status: "draft",
         unresolvedConflictCount: 1,
         ready: false,
-        leftBranchId: commerceProjectIds.leftBranch,
-        leftBranchName: "checkout",
-        rightBranchId: commerceProjectIds.rightBranch,
-        rightBranchName: "reporting",
+        sourceBranchId: commerceProjectIds.rightBranch,
+        sourceBranchName: "reporting",
+        targetBranchId: commerceProjectIds.leftBranch,
+        targetBranchName: "checkout",
       }],
     },
   });
@@ -1316,10 +1451,10 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
   })).toMatchObject({
     ok: true,
     view: {
-      leftBranchId: commerceProjectIds.leftBranch,
-      leftBranchName: "checkout",
-      rightBranchId: commerceProjectIds.rightBranch,
-      rightBranchName: "reporting",
+      sourceBranchId: commerceProjectIds.rightBranch,
+      sourceBranchName: "reporting",
+      targetBranchId: commerceProjectIds.leftBranch,
+      targetBranchName: "checkout",
     },
   });
   expect(repository.saveCount).toBe(2);
@@ -1341,11 +1476,18 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
     }],
   });
   await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_export_provenance"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-25T03:00:00.000Z",
   });
   await resolveCommerceDemoConflict(
@@ -1400,8 +1542,8 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
       toRevisionId: resultRevisionId,
       sourceBranchId: commerceProjectIds.rightBranch,
       sourceBranchName: "reporting",
-      targetBranchId: branchId("branch_export_provenance"),
-      targetBranchName: "export-provenance",
+      targetBranchId: commerceProjectIds.leftBranch,
+      targetBranchName: "checkout",
     },
   });
   expect(await workspace.execute({
@@ -1432,11 +1574,18 @@ test("duplicate result branch names and genuinely stale resolutions never save",
   });
   await auto.execute({ kind: "reset-demo" });
   await auto.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_duplicate_result"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+
+    sourceBranchId: commerceProjectIds.rightBranch,
+
+    targetBranchId: commerceProjectIds.leftBranch,
+
+    title: "reporting -> checkout",
+
     updatedAt: "2026-08-25T03:00:00.000Z",
   });
   expect(await auto.execute({
@@ -1465,11 +1614,18 @@ test("duplicate result branch names and genuinely stale resolutions never save",
   });
   await conflicting.execute({ kind: "reset-demo" });
   await conflicting.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
+
     projectId: commerceProjectIds.project,
+
     proposalId: proposalId("proposal_stale"),
-    leftBranchId: scenario.pins.left.branchId,
-    rightBranchId: scenario.pins.right.branchId,
+
+    sourceBranchId: scenario.pins.right.branchId,
+
+    targetBranchId: scenario.pins.left.branchId,
+
+    title: `${scenario.pins.right.branchName} -> ${scenario.pins.left.branchName}`,
+
     updatedAt: "2026-08-25T03:00:00.000Z",
   });
   expect(await conflicting.execute({
@@ -1574,11 +1730,12 @@ test.each([
   });
   await workspace.execute({ kind: "reset-demo" });
   await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
     projectId: commerceProjectIds.project,
     proposalId: proposalId(`proposal_gate_${expectedProblem}`),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
     updatedAt: "2026-08-25T04:00:00.000Z",
   });
   if (requiresResolution) {

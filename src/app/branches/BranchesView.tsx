@@ -15,7 +15,7 @@ import type { SchemaOperation } from "../../semantic-engine/operations";
 
 type ProjectView = Extract<WorkspaceView, { kind: "project" }>;
 type ProjectBranch = ProjectView["branches"][number];
-type FinalizedProposal = Extract<ProposalSummary, { status: "finalized" }>;
+type MergedProposal = Extract<ProposalSummary, { status: "merged" }>;
 
 interface ColumnEdit {
   readonly branchId: BranchId;
@@ -32,12 +32,12 @@ interface BranchesViewProps {
     branchId: BranchId,
     operation: SchemaOperation,
   ) => void;
-  readonly onCompare: (leftBranchId: BranchId, rightBranchId: BranchId) => void;
+  readonly onCompare: (firstBranchId: BranchId, secondBranchId: BranchId) => void;
   readonly onOpenProposal: (proposal: ProjectView["proposals"][number]) => void;
   readonly onExportProject: () => void;
-  readonly onExportSchema: (proposal: FinalizedProposal) => void;
+  readonly onExportSchema: (proposal: MergedProposal) => void;
   readonly onExportMigration: (
-    proposal: FinalizedProposal,
+    proposal: MergedProposal,
     fromRevisionId: RevisionId,
   ) => void;
 }
@@ -58,24 +58,24 @@ function objectsFor(branch: ProjectBranch): readonly DatabaseObject[] {
   });
 }
 
-function FinalizedExports({
+function MergedExports({
   proposal,
   pending,
   onExportSchema,
   onExportMigration,
 }: {
-  readonly proposal: FinalizedProposal;
+  readonly proposal: MergedProposal;
   readonly pending: boolean;
-  readonly onExportSchema: (proposal: FinalizedProposal) => void;
+  readonly onExportSchema: (proposal: MergedProposal) => void;
   readonly onExportMigration: (
-    proposal: FinalizedProposal,
+    proposal: MergedProposal,
     fromRevisionId: RevisionId,
   ) => void;
 }) {
-  const [sourceSide, setSourceSide] = useState<"left" | "right">("left");
-  const fromRevisionId = sourceSide === "left"
-    ? proposal.leftRevisionId
-    : proposal.rightRevisionId;
+  const [fromSide, setFromSide] = useState<"target" | "source">("target");
+  const fromRevisionId = fromSide === "target"
+    ? proposal.targetRevisionId
+    : proposal.sourceRevisionId;
 
   return (
     <div className="mt-4 flex flex-col gap-3 border-t border-neutral-200 pt-4 sm:flex-row sm:items-end">
@@ -85,17 +85,17 @@ function FinalizedExports({
         disabled={pending}
         onClick={() => onExportSchema(proposal)}
       >
-        Export {proposal.resultBranchName} schema
+        Export {proposal.targetBranchName} schema
       </button>
       <label className="field-label grid gap-2">
         Migration starting branch
         <select
           className="field"
-          value={sourceSide}
-          onChange={(event) => setSourceSide(event.target.value as "left" | "right")}
+          value={fromSide}
+          onChange={(event) => setFromSide(event.target.value as "target" | "source")}
         >
-          <option value="left">{proposal.leftBranchName}</option>
-          <option value="right">{proposal.rightBranchName}</option>
+          <option value="target">{proposal.targetBranchName}</option>
+          <option value="source">{proposal.sourceBranchName}</option>
         </select>
       </label>
       <button
@@ -346,14 +346,14 @@ export function BranchesView({
           }}
         >
           <label className="field-label grid gap-2">
-            Left branch
+            First branch
             <select className="field" value={selectedLeft} onChange={(event) => setLeftId(event.target.value as BranchId)}>
               {view.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
           </label>
           <span aria-hidden="true" className="hidden pb-3 text-neutral-400 sm:block">+</span>
           <label className="field-label grid gap-2">
-            Right branch
+            Second branch
             <select className="field" value={selectedRight} onChange={(event) => setRightId(event.target.value as BranchId)}>
               {view.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
@@ -373,17 +373,17 @@ export function BranchesView({
               <li key={proposal.id} className="py-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <p className="font-medium">{proposal.leftBranchName} + {proposal.rightBranchName}</p>
+                    <p className="font-medium">{proposal.sourceBranchName} {"->"} {proposal.targetBranchName}</p>
                     <p className="muted-copy mt-1 text-pretty text-sm">
-                      {proposal.status === "finalized" ? `Finalized as ${proposal.resultBranchName}` : proposal.ready ? "Ready to finalize" : `${proposal.unresolvedConflictCount ?? "Unknown"} decisions remain`}
+                      {proposal.status === "merged" ? `Merged into ${proposal.targetBranchName}` : proposal.ready ? "Ready to merge" : `${proposal.unresolvedConflictCount ?? "Unknown"} decisions remain`}
                     </p>
                   </div>
                   {proposal.status === "draft" ? (
                     <button type="button" className="secondary-button shrink-0" disabled={pending} onClick={() => onOpenProposal(proposal)}>Resume review</button>
                   ) : null}
                 </div>
-                {proposal.status === "finalized" ? (
-                  <FinalizedExports proposal={proposal} pending={pending} onExportSchema={onExportSchema} onExportMigration={onExportMigration} />
+                {proposal.status === "merged" ? (
+                  <MergedExports proposal={proposal} pending={pending} onExportSchema={onExportSchema} onExportMigration={onExportMigration} />
                 ) : null}
               </li>
             ))}

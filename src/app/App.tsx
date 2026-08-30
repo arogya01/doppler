@@ -134,12 +134,12 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
               updatedAt: runtime.now(),
             });
           }}
-          onCompare={(leftBranchId, rightBranchId) =>
+          onCompare={(firstBranchId, secondBranchId) =>
             void state.run({
               kind: "compare-branches",
               projectId: view.projectId,
-              leftBranchId,
-              rightBranchId,
+              firstBranchId,
+              secondBranchId,
             })
           }
           onOpenProposal={(proposal) =>
@@ -177,16 +177,6 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
         <CompareView
           view={view}
           pending={state.pending}
-          onReview={() =>
-            void state.run({
-              kind: "analyze-merge",
-              projectId: view.projectId,
-              proposalId: runtime.proposalId(),
-              leftBranchId: view.leftBranchId,
-              rightBranchId: view.rightBranchId,
-              updatedAt: runtime.now(),
-            })
-          }
         />
       ) : null}
 

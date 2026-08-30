@@ -82,7 +82,19 @@ const projectView: Extract<WorkspaceView, { kind: "project" }> = {
       headSnapshot: unresolvedConflictProposal.right,
     },
   ],
-  proposals: [],
+  proposals: [
+    {
+      id: proposalId("proposal_ui_review"),
+      title: "reporting -> checkout",
+      status: "draft",
+      unresolvedConflictCount: 1,
+      ready: false,
+      sourceBranchId: conflictScenario.pins.right.branchId,
+      sourceBranchName: "reporting",
+      targetBranchId: conflictScenario.pins.left.branchId,
+      targetBranchName: "checkout",
+    },
+  ],
 };
 
 function reviewView(
@@ -94,13 +106,14 @@ function reviewView(
     kind: "review",
     projectId: projectView.projectId,
     proposalId: proposalId("proposal_ui_review"),
+    title: "reporting -> checkout",
     baseRevisionId: conflictScenario.pins.baseRevisionId,
-    leftRevisionId: conflictScenario.pins.left.revisionId,
-    rightRevisionId: conflictScenario.pins.right.revisionId,
-    leftBranchId: conflictScenario.pins.left.branchId,
-    leftBranchName: "checkout",
-    rightBranchId: conflictScenario.pins.right.branchId,
-    rightBranchName: "reporting",
+    sourceRevisionId: conflictScenario.pins.right.revisionId,
+    targetRevisionId: conflictScenario.pins.left.revisionId,
+    sourceBranchId: conflictScenario.pins.right.branchId,
+    sourceBranchName: "reporting",
+    targetBranchId: conflictScenario.pins.left.branchId,
+    targetBranchName: "checkout",
     proposal,
     conflicts: proposal.conflicts,
     ready: proposal.conflicts.length === 0 && proposal.validation.every(({ ok }) => ok),
@@ -109,22 +122,29 @@ function reviewView(
 }
 
 function branchComparisonView(
-  leftBranchName = "checkout",
-  rightBranchName = "reporting",
+  firstBranchName = "checkout",
+  secondBranchName = "reporting",
 ): Extract<WorkspaceView, { kind: "branch-comparison" }> {
   const proposal = analyze(false);
   return {
     kind: "branch-comparison",
     projectId: projectView.projectId,
     baseRevisionId: conflictScenario.pins.baseRevisionId,
-    leftBranchId: conflictScenario.pins.left.branchId,
-    leftBranchName,
-    leftRevisionId: conflictScenario.pins.left.revisionId,
-    rightBranchId: conflictScenario.pins.right.branchId,
-    rightBranchName,
-    rightRevisionId: conflictScenario.pins.right.revisionId,
-    baseToLeftDiff: proposal.leftDiff,
-    baseToRightDiff: proposal.rightDiff,
+    first: {
+      branchId: conflictScenario.pins.left.branchId,
+      branchName: firstBranchName,
+      revisionId: conflictScenario.pins.left.revisionId,
+      revisionMessage: "Remove orders.status",
+    },
+    second: {
+      branchId: conflictScenario.pins.right.branchId,
+      branchName: secondBranchName,
+      revisionId: conflictScenario.pins.right.revisionId,
+      revisionMessage: "Add orders_status_idx",
+    },
+    comparisonBasis: "unique-shared-ancestor",
+    ancestorToFirstDiff: proposal.leftDiff,
+    ancestorToSecondDiff: proposal.rightDiff,
   };
 }
 
@@ -135,7 +155,7 @@ function reviewerWorkspace() {
     switch (command.kind) {
       case "reset-demo":
         return { ok: true, view: projectView };
-      case "analyze-merge":
+      case "open-proposal":
         return { ok: true, view: reviewView(false) };
       case "compare-branches":
         return { ok: true, view: branchComparisonView() };
@@ -167,8 +187,7 @@ test("reveals proof evidence and enables finalization only after resolution", as
   render(<App workspace={workspace} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
 
   expect(screen.getByText("1 decision needs you")).toBeVisible();
   expect(screen.getByRole("button", { name: "Finalize merge" })).toBeDisabled();
@@ -179,8 +198,7 @@ test("reveals proof evidence and enables finalization only after resolution", as
 
   expect(commands.map(({ kind }) => kind)).toEqual([
     "reset-demo",
-    "compare-branches",
-    "analyze-merge",
+    "open-proposal",
     "resolve-conflict",
   ]);
 });
@@ -191,8 +209,7 @@ test("keeps the fixed finalization gate blocked while a decision is unresolved",
   render(<App workspace={workspace} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
 
   const gate = screen.getByRole("contentinfo", { name: "Finalize merge" });
   expect(within(gate).getByText("Finalization blocked")).toBeVisible();
@@ -235,8 +252,7 @@ test("shows only declarations matching the selected proof and states the evidenc
   render(<App workspace={{ execute }} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
 
   const region = screen.getByRole("complementary", { name: "Application evidence" });
   expect(within(region).getByText("Application evidence, not Merge Proof")).toBeVisible();
@@ -273,8 +289,7 @@ test("opens finalization in a native dialog", async () => {
   const { container } = render(<App workspace={workspace} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
   await user.click(screen.getByRole("button", { name: "Finalize merge" }));
 
@@ -328,13 +343,14 @@ test("shows an automatic-only proposal as immediately ready", async () => {
     kind: "review",
     projectId: projectView.projectId,
     proposalId: proposalId("proposal_automatic"),
+    title: `${automaticScenario.pins.right.branchName} -> ${automaticScenario.pins.left.branchName}`,
     baseRevisionId: automaticScenario.pins.baseRevisionId,
-    leftRevisionId: automaticScenario.pins.left.revisionId,
-    rightRevisionId: automaticScenario.pins.right.revisionId,
-    leftBranchId: automaticScenario.pins.left.branchId,
-    leftBranchName: automaticScenario.pins.left.branchName,
-    rightBranchId: automaticScenario.pins.right.branchId,
-    rightBranchName: automaticScenario.pins.right.branchName,
+    sourceRevisionId: automaticScenario.pins.right.revisionId,
+    targetRevisionId: automaticScenario.pins.left.revisionId,
+    sourceBranchId: automaticScenario.pins.right.branchId,
+    sourceBranchName: automaticScenario.pins.right.branchName,
+    targetBranchId: automaticScenario.pins.left.branchId,
+    targetBranchName: automaticScenario.pins.left.branchName,
     proposal: analyzed.value,
     conflicts: [],
     ready: true,
@@ -342,14 +358,21 @@ test("shows an automatic-only proposal as immediately ready", async () => {
   };
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
     if (command.kind === "reset-demo") return { ok: true, view: projectView };
-    if (command.kind === "compare-branches") return { ok: true, view: branchComparisonView(automaticReview.leftBranchName, automaticReview.rightBranchName) };
+    if (command.kind === "compare-branches") {
+      return {
+        ok: true,
+        view: branchComparisonView(
+          automaticReview.targetBranchName,
+          automaticReview.sourceBranchName,
+        ),
+      };
+    }
     return { ok: true, view: automaticReview };
   });
   const user = userEvent.setup();
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
 
   expect(screen.getByText("Ready to finalize")).toBeVisible();
   expect(screen.getByRole("button", { name: "Finalize merge" })).toBeEnabled();
@@ -367,22 +390,23 @@ test("built-in demo keeps declared consumer evidence outside merge readiness", a
   expect(await workspace.execute({
     kind: "compare-branches",
     projectId: commerceProjectIds.project,
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+    firstBranchId: commerceProjectIds.leftBranch,
+    secondBranchId: commerceProjectIds.rightBranch,
   })).toMatchObject({
     ok: true,
     view: {
       kind: "branch-comparison",
-      leftBranchName: "checkout",
-      rightBranchName: "reporting",
+      first: { branchName: "checkout" },
+      second: { branchName: "reporting" },
     },
   });
   const reviewed = await workspace.execute({
-    kind: "analyze-merge",
+    kind: "open-merge-request",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_builtin_demo"),
-    leftBranchId: commerceProjectIds.leftBranch,
-    rightBranchId: commerceProjectIds.rightBranch,
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
     updatedAt: "2026-08-28T00:00:00.000Z",
   });
 
@@ -390,8 +414,8 @@ test("built-in demo keeps declared consumer evidence outside merge readiness", a
     ok: true,
     view: {
       kind: "review",
-      leftBranchName: "checkout",
-      rightBranchName: "reporting",
+      sourceBranchName: "reporting",
+      targetBranchName: "checkout",
       ready: false,
       conflicts: [{ rule: { code: "drop-versus-new-dependency" } }],
       consumerEvidence: {
@@ -452,7 +476,7 @@ test("recovers a stale resolution by reopening the pinned proposal", async () =>
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
     if (command.kind === "reset-demo") return { ok: true, view: projectView };
     if (command.kind === "compare-branches") return { ok: true, view: branchComparisonView() };
-    if (command.kind === "analyze-merge" || command.kind === "open-proposal") return { ok: true, view: reviewView(false) };
+    if (command.kind === "open-proposal") return { ok: true, view: reviewView(false) };
     if (command.kind === "resolve-conflict") {
       return {
         ok: false,
@@ -463,8 +487,7 @@ test("recovers a stale resolution by reopening the pinned proposal", async () =>
   });
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
 
   expect(screen.getByText(/review changed while you were working/i)).toBeVisible();
@@ -477,8 +500,7 @@ test("progressively discloses the structured proof without replacing its conclus
   const { workspace } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
   const proof = reviewView(false).proposal.proofs.find(({ status }) => status === "unresolved")!;
 
   expect(screen.getByRole("heading", { name: proof.conclusion })).toBeVisible();
@@ -527,8 +549,8 @@ test("uses semantic landmarks and native controls at the narrow layout boundary"
   expect(screen.getByRole("main")).toHaveClass("min-h-dvh");
   expect(container.querySelector("[class*='overflow-x']")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  expect(screen.getByLabelText("Left branch")).toBeInstanceOf(HTMLSelectElement);
-  expect(screen.getByLabelText("Right branch")).toBeInstanceOf(HTMLSelectElement);
+  expect(screen.getByLabelText("First branch")).toBeInstanceOf(HTMLSelectElement);
+  expect(screen.getByLabelText("Second branch")).toBeInstanceOf(HTMLSelectElement);
 });
 
 test("previews a semantic comparison before opening a proof review", async () => {
@@ -542,10 +564,9 @@ test("previews a semantic comparison before opening a proof review", async () =>
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Compare branches" }));
 
-  expect(screen.getByRole("heading", { name: "Base → checkout" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Base → reporting" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
-  expect(screen.getByRole("heading", { name: "checkout + reporting" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Shared ancestor → checkout" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Shared ancestor → reporting" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Review merge" })).not.toBeInTheDocument();
 });
 
 test("rejects a second review command while the first is still active", async () => {
@@ -556,31 +577,27 @@ test("rejects a second review command while the first is still active", async ()
   });
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
     if (command.kind === "reset-demo") return { ok: true, view: projectView };
-    if (command.kind === "compare-branches") {
-      return { ok: true, view: branchComparisonView() };
-    }
-    if (command.kind === "analyze-merge") return delayedReview;
+    if (command.kind === "open-proposal") return delayedReview;
     return { ok: true, view: projectView };
   });
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
 
-  const reviewButton = screen.getByRole("button", { name: "Review merge" });
+  const reviewButton = screen.getByRole("button", { name: "Resume review" });
   act(() => {
     reviewButton.click();
     reviewButton.click();
   });
 
   expect(
-    execute.mock.calls.filter(([command]) => command.kind === "analyze-merge"),
+    execute.mock.calls.filter(([command]) => command.kind === "open-proposal"),
   ).toHaveLength(1);
   expect(reviewButton).toBeDisabled();
   await act(async () => {
     resolveReview({ ok: true, view: reviewView(false) });
     await delayedReview;
   });
-  expect(screen.getByRole("heading", { name: "checkout + reporting" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "reporting -> checkout" })).toBeVisible();
 });
 
 test("creates one named result branch and shows its canonical SQL", async () => {
@@ -588,8 +605,7 @@ test("creates one named result branch and shows its canonical SQL", async () => 
   const { workspace, commands } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
   await user.click(screen.getByRole("button", { name: "Finalize merge" }));
   await user.clear(screen.getByLabelText("Result branch name"));
@@ -927,21 +943,28 @@ test("imports SQL, creates two branches, applies guided changes, and compares bo
     }
     if (command.kind === "apply-schema-action") return { ok: true, view: project() };
     if (command.kind === "compare-branches") {
-      const left = branches.find(({ id }) => id === command.leftBranchId)!;
-      const right = branches.find(({ id }) => id === command.rightBranchId)!;
+      const first = branches.find(({ id }) => id === command.firstBranchId)!;
+      const second = branches.find(({ id }) => id === command.secondBranchId)!;
       return {
         ok: true,
         view: {
-          ...branchComparisonView(left.name, right.name),
+          ...branchComparisonView(first.name, second.name),
           projectId: project().projectId,
-          leftBranchId: left.id,
-          leftRevisionId: left.headRevisionId,
-          rightBranchId: right.id,
-          rightRevisionId: right.headRevisionId,
+          first: {
+            branchId: first.id,
+            branchName: first.name,
+            revisionId: first.headRevisionId,
+            revisionMessage: "",
+          },
+          second: {
+            branchId: second.id,
+            branchName: second.name,
+            revisionId: second.headRevisionId,
+            revisionMessage: "",
+          },
         },
       };
     }
-    if (command.kind === "analyze-merge") return { ok: true, view: reviewView(false) };
     return { ok: true, view: project() };
   });
   render(<App workspace={{ execute }} />);
@@ -971,13 +994,11 @@ test("imports SQL, creates two branches, applies guided changes, and compares bo
   await user.click(screen.getByRole("button", { name: "Apply change" }));
 
   await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  expect(screen.getByRole("heading", { name: "Base → checkout" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Base → reporting" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
-  expect(screen.getByRole("heading", { name: /checkout \+ reporting/i })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Shared ancestor → checkout" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Shared ancestor → reporting" })).toBeVisible();
   expect(execute.mock.calls.filter(([command]) => command.kind === "create-branch")).toHaveLength(2);
   expect(execute.mock.calls.filter(([command]) => command.kind === "apply-schema-action")).toHaveLength(2);
-  expect(execute.mock.calls.at(-2)?.[0]).toMatchObject({ kind: "compare-branches" });
+  expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "compare-branches" });
 });
 
 test("renders the proposed snapshot from the merge result", async () => {
@@ -985,8 +1006,7 @@ test("renders the proposed snapshot from the merge result", async () => {
   const { workspace } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Compare branches" }));
-  await user.click(screen.getByRole("button", { name: "Review merge" }));
+  await user.click(screen.getByRole("button", { name: "Resume review" }));
 
   expect(screen.getByRole("heading", { name: "Proposed snapshot" })).toBeVisible();
   expect(screen.getByText("public.customers")).toBeVisible();
@@ -1001,18 +1021,17 @@ test("exports a finalized schema and a migration from the selected pinned parent
     proposals: [
       {
         id: proposalId("proposal_finalized_ui"),
-        status: "finalized",
+        title: "reporting -> checkout",
+        status: "merged",
         unresolvedConflictCount: 0,
         ready: true,
-        leftBranchId: conflictScenario.pins.left.branchId,
-        leftBranchName: "checkout",
-        rightBranchId: conflictScenario.pins.right.branchId,
-        rightBranchName: "reporting",
-        leftRevisionId: conflictScenario.pins.left.revisionId,
-        rightRevisionId: conflictScenario.pins.right.revisionId,
+        sourceBranchId: conflictScenario.pins.right.branchId,
+        sourceBranchName: "reporting",
+        targetBranchId: conflictScenario.pins.left.branchId,
+        targetBranchName: "checkout",
+        sourceRevisionId: conflictScenario.pins.right.revisionId,
+        targetRevisionId: conflictScenario.pins.left.revisionId,
         finalizedRevisionId,
-        resultBranchId: branchId("branch_result_ui"),
-        resultBranchName: "checkout-merged",
       },
     ],
   };
@@ -1055,7 +1074,7 @@ test("exports a finalized schema and a migration from the selected pinned parent
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(
-    screen.getByRole("button", { name: "Export checkout-merged schema" }),
+    screen.getByRole("button", { name: "Export checkout schema" }),
   );
   expect(screen.getByRole("textbox", { name: "Canonical schema SQL" })).toHaveValue(
     "CREATE TABLE public.orders ();",

@@ -26,11 +26,12 @@ import {
 
 interface StoredMergeProposalFields {
   readonly id: ProposalId;
+  readonly title: string;
   readonly baseRevisionId: RevisionId;
-  readonly leftRevisionId: RevisionId;
-  readonly rightRevisionId: RevisionId;
-  readonly leftBranchId: BranchId;
-  readonly rightBranchId: BranchId;
+  readonly sourceBranchId: BranchId;
+  readonly targetBranchId: BranchId;
+  readonly sourceRevisionId: RevisionId;
+  readonly targetRevisionId: RevisionId;
   readonly resolutions: readonly ConflictResolution[];
 }
 
@@ -41,9 +42,8 @@ export type StoredMergeProposalV1 = StoredMergeProposalFields &
         readonly finalizedRevisionId?: never;
       }
     | {
-        readonly status: "finalized";
+        readonly status: "merged";
         readonly finalizedRevisionId: RevisionId;
-        readonly resultBranchId: BranchId;
       }
   );
 
@@ -53,6 +53,7 @@ export interface ProjectDocumentV1 {
   readonly name: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly defaultTargetBranchId: BranchId;
   readonly revisions: Readonly<Record<RevisionId, SchemaRevision>>;
   readonly branches: Readonly<Record<BranchId, Branch>>;
   readonly proposals: Readonly<Record<ProposalId, StoredMergeProposalV1>>;
@@ -86,8 +87,8 @@ export interface MissingProposalRevisionProblem {
   readonly proposalId: ProposalId;
   readonly field:
     | "baseRevisionId"
-    | "leftRevisionId"
-    | "rightRevisionId"
+    | "sourceRevisionId"
+    | "targetRevisionId"
     | "finalizedRevisionId";
   readonly revisionId: RevisionId;
 }
@@ -95,7 +96,12 @@ export interface MissingProposalRevisionProblem {
 export interface MissingProposalBranchProblem {
   readonly kind: "missing-proposal-branch";
   readonly proposalId: ProposalId;
-  readonly field: "leftBranchId" | "rightBranchId" | "resultBranchId";
+  readonly field: "sourceBranchId" | "targetBranchId";
+  readonly branchId: BranchId;
+}
+
+export interface MissingDefaultTargetBranchProblem {
+  readonly kind: "missing-default-target-branch";
   readonly branchId: BranchId;
 }
 
@@ -104,9 +110,8 @@ export interface InvalidProposalBranchLinkProblem {
   readonly proposalId: ProposalId;
   readonly reason:
     | "same-input-branch"
-    | "left-pin-not-in-branch-history"
-    | "right-pin-not-in-branch-history"
-    | "result-not-in-branch-history";
+    | "source-pin-not-in-branch-history"
+    | "target-pin-not-in-branch-history";
   readonly branchId: BranchId;
   readonly revisionId: RevisionId;
 }
@@ -117,7 +122,7 @@ export interface InvalidProposalFinalizationProblem {
   readonly status: StoredMergeProposalV1["status"];
   readonly reason:
     | "draft-has-finalized-revision"
-    | "finalized-missing-finalized-revision";
+    | "merged-missing-finalized-revision";
 }
 
 export interface MissingMergeProposalProblem {
@@ -180,6 +185,7 @@ export type ProjectFormatProblem =
   | ProposalKeyMismatchProblem
   | MissingProposalRevisionProblem
   | MissingProposalBranchProblem
+  | MissingDefaultTargetBranchProblem
   | InvalidProposalBranchLinkProblem
   | InvalidProposalFinalizationProblem
   | MissingMergeProposalProblem
@@ -434,11 +440,12 @@ const branchSchema = z
   .strict();
 const proposalFields = {
   id: proposalIdSchema,
+  title: nonblankString,
   baseRevisionId: revisionIdSchema,
-  leftRevisionId: revisionIdSchema,
-  rightRevisionId: revisionIdSchema,
-  leftBranchId: branchIdSchema,
-  rightBranchId: branchIdSchema,
+  sourceBranchId: branchIdSchema,
+  targetBranchId: branchIdSchema,
+  sourceRevisionId: revisionIdSchema,
+  targetRevisionId: revisionIdSchema,
   resolutions: z
     .array(
       z.discriminatedUnion("kind", [
@@ -476,9 +483,8 @@ const proposalSchema = z.discriminatedUnion("status", [
   z
     .object({
       ...proposalFields,
-      status: z.literal("finalized"),
+      status: z.literal("merged"),
       finalizedRevisionId: revisionIdSchema,
-      resultBranchId: branchIdSchema,
     })
     .strict(),
 ]);
@@ -489,6 +495,7 @@ const projectDocumentSchema = z
     name: nonblankString,
     createdAt: instant,
     updatedAt: instant,
+    defaultTargetBranchId: branchIdSchema,
     revisions: strictRecord(revisionIdSchema, revisionSchema),
     branches: strictRecord(branchIdSchema, branchSchema),
     proposals: strictRecord(proposalIdSchema, proposalSchema),
@@ -730,7 +737,7 @@ function proposalFinalizationProblems(
     if (
       typeof rawId !== "string" ||
       rawId.trim().length === 0 ||
-      (rawStatus !== "draft" && rawStatus !== "finalized")
+      (rawStatus !== "draft" && rawStatus !== "merged")
     ) {
       continue;
     }
@@ -746,12 +753,12 @@ function proposalFinalizationProblems(
         status: rawStatus,
         reason: "draft-has-finalized-revision",
       });
-    } else if (rawStatus === "finalized" && !hasFinalizedRevisionId) {
+    } else if (rawStatus === "merged" && !hasFinalizedRevisionId) {
       problems.push({
         kind: "invalid-proposal-finalization",
         proposalId: proposalId(rawId),
         status: rawStatus,
-        reason: "finalized-missing-finalized-revision",
+        reason: "merged-missing-finalized-revision",
       });
     }
   }
@@ -845,6 +852,18 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
   );
   if (!historyAnalysis.ok) {
     return historyAnalysis;
+  }
+
+  if (!ownValue(document.branches, document.defaultTargetBranchId)) {
+    return {
+      ok: false,
+      problems: [
+        {
+          kind: "missing-default-target-branch",
+          branchId: document.defaultTargetBranchId,
+        },
+      ],
+    };
   }
 
   const pairingProblems: InvalidIdentityPairingEvidenceProblem[] = [];
@@ -951,8 +970,8 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
 
     const pinnedRevisionFields = [
       "baseRevisionId",
-      "leftRevisionId",
-      "rightRevisionId",
+      "sourceRevisionId",
+      "targetRevisionId",
       "finalizedRevisionId",
     ] as const;
     for (const field of pinnedRevisionFields) {
@@ -970,7 +989,7 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
       }
     }
 
-    const branchFields = ["leftBranchId", "rightBranchId"] as const;
+    const branchFields = ["sourceBranchId", "targetBranchId"] as const;
     for (const field of branchFields) {
       if (!ownValue(document.branches, proposal[field])) {
         proposalProblems.push({
@@ -981,26 +1000,26 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
         });
       }
     }
-    if (proposal.leftBranchId === proposal.rightBranchId) {
+    if (proposal.sourceBranchId === proposal.targetBranchId) {
       proposalProblems.push({
         kind: "invalid-proposal-branch-link",
         proposalId: proposal.id,
         reason: "same-input-branch",
-        branchId: proposal.leftBranchId,
-        revisionId: proposal.leftRevisionId,
+        branchId: proposal.sourceBranchId,
+        revisionId: proposal.sourceRevisionId,
       });
     }
 
     const pinnedBranches = [
       {
-        field: "leftBranchId" as const,
-        revisionId: proposal.leftRevisionId,
-        reason: "left-pin-not-in-branch-history" as const,
+        field: "sourceBranchId" as const,
+        revisionId: proposal.sourceRevisionId,
+        reason: "source-pin-not-in-branch-history" as const,
       },
       {
-        field: "rightBranchId" as const,
-        revisionId: proposal.rightRevisionId,
-        reason: "right-pin-not-in-branch-history" as const,
+        field: "targetBranchId" as const,
+        revisionId: proposal.targetRevisionId,
+        reason: "target-pin-not-in-branch-history" as const,
       },
     ];
     for (const pinned of pinnedBranches) {
@@ -1023,12 +1042,12 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
 
     if (
       ownValue(document.revisions, proposal.baseRevisionId) &&
-      ownValue(document.revisions, proposal.leftRevisionId) &&
-      ownValue(document.revisions, proposal.rightRevisionId)
+      ownValue(document.revisions, proposal.sourceRevisionId) &&
+      ownValue(document.revisions, proposal.targetRevisionId)
     ) {
       const mergeBase = historyAnalysis.value.findMergeBase(
-        proposal.leftRevisionId,
-        proposal.rightRevisionId,
+        proposal.targetRevisionId,
+        proposal.sourceRevisionId,
       );
       if (!mergeBase.ok) {
         proposalProblems.push(...mergeBase.problems);
@@ -1042,35 +1061,7 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
       }
     }
 
-    if (proposal.status === "finalized") {
-      const resultBranch = ownValue(
-        document.branches,
-        proposal.resultBranchId,
-      );
-      if (!resultBranch) {
-        proposalProblems.push({
-          kind: "missing-proposal-branch",
-          proposalId: proposal.id,
-          field: "resultBranchId",
-          branchId: proposal.resultBranchId,
-        });
-      } else if (
-        ownValue(document.revisions, proposal.finalizedRevisionId)
-      ) {
-        const ancestry = historyAnalysis.value.findMergeBase(
-          proposal.finalizedRevisionId,
-          resultBranch.headRevisionId,
-        );
-        if (!ancestry.ok || ancestry.value !== proposal.finalizedRevisionId) {
-          proposalProblems.push({
-            kind: "invalid-proposal-branch-link",
-            proposalId: proposal.id,
-            reason: "result-not-in-branch-history",
-            branchId: resultBranch.id,
-            revisionId: proposal.finalizedRevisionId,
-          });
-        }
-      }
+    if (proposal.status === "merged") {
       const finalizedRevision = ownValue(
         document.revisions,
         proposal.finalizedRevisionId,
@@ -1113,14 +1104,21 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
       continue;
     }
 
-    const fields = [
-      "baseRevisionId",
-      "leftRevisionId",
-      "rightRevisionId",
-    ] as const;
-    const mismatchedFields = fields.filter(
-      (field) => proposal[field] !== evidence[field],
-    );
+    const mismatchedFields = (
+      [
+        "baseRevisionId",
+        "leftRevisionId",
+        "rightRevisionId",
+      ] as const
+    ).filter((field) => {
+      if (field === "baseRevisionId") {
+        return proposal.baseRevisionId !== evidence.baseRevisionId;
+      }
+      if (field === "leftRevisionId") {
+        return proposal.targetRevisionId !== evidence.leftRevisionId;
+      }
+      return proposal.sourceRevisionId !== evidence.rightRevisionId;
+    });
     if (mismatchedFields.length > 0) {
       proposalProblems.push({
         kind: "merge-proposal-pins-mismatch",
@@ -1131,7 +1129,7 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
     }
 
     if (
-      proposal.status !== "finalized" ||
+      proposal.status !== "merged" ||
       proposal.finalizedRevisionId !== revision.id
     ) {
       proposalProblems.push({
@@ -1140,7 +1138,7 @@ export function parseProjectDocument(input: unknown): ProjectDocumentResult {
         proposalId: proposal.id,
         status: proposal.status,
         finalizedRevisionId:
-          proposal.status === "finalized"
+          proposal.status === "merged"
             ? proposal.finalizedRevisionId
             : null,
       });

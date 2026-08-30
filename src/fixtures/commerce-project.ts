@@ -170,6 +170,7 @@ export const commerceProjectDocument: ProjectDocumentV1 = {
   name: "Doppler Commerce Demo",
   createdAt: "2026-08-25T00:00:00.000Z",
   updatedAt: "2026-08-25T00:02:00.000Z",
+  defaultTargetBranchId: commerceProjectIds.mainBranch,
   revisions,
   branches,
   proposals: {},

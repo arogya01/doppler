@@ -26,6 +26,7 @@ import {
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import { analyzeWorkingBuffer } from "./analyze-working-buffer";
+import { branchRelation } from "./branch-relation";
 import type { IdentityDecision } from "../semantic-engine/identity-decision";
 import type {
   RevisionBlocker,
@@ -122,19 +123,20 @@ function reviewView(
   analysis: MergeProposalContent,
   consumerInventory: ConsumerEvidence,
 ): Extract<WorkspaceView, { kind: "review" }> {
-  const leftBranch = document.branches[proposal.leftBranchId]!;
-  const rightBranch = document.branches[proposal.rightBranchId]!;
+  const sourceBranch = document.branches[proposal.sourceBranchId]!;
+  const targetBranch = document.branches[proposal.targetBranchId]!;
   return {
     kind: "review",
     projectId: document.id,
     proposalId: proposal.id,
+    title: proposal.title,
     baseRevisionId: proposal.baseRevisionId,
-    leftRevisionId: proposal.leftRevisionId,
-    rightRevisionId: proposal.rightRevisionId,
-    leftBranchId: leftBranch.id,
-    leftBranchName: leftBranch.name,
-    rightBranchId: rightBranch.id,
-    rightBranchName: rightBranch.name,
+    sourceRevisionId: proposal.sourceRevisionId,
+    targetRevisionId: proposal.targetRevisionId,
+    sourceBranchId: sourceBranch.id,
+    sourceBranchName: sourceBranch.name,
+    targetBranchId: targetBranch.id,
+    targetBranchName: targetBranch.name,
     proposal: analysis,
     conflicts: analysis.conflicts,
     ready:
@@ -183,15 +185,15 @@ function analyzeStoredProposal(
   | { readonly ok: true; readonly value: MergeProposalContent }
   | WorkspaceFailure {
   const base = revisionById(document, proposal.baseRevisionId);
-  const left = revisionById(document, proposal.leftRevisionId);
-  const right = revisionById(document, proposal.rightRevisionId);
+  const target = revisionById(document, proposal.targetRevisionId);
+  const source = revisionById(document, proposal.sourceRevisionId);
   if (isFailure(base)) return base;
-  if (isFailure(left)) return left;
-  if (isFailure(right)) return right;
+  if (isFailure(target)) return target;
+  if (isFailure(source)) return source;
   const analyzed = semanticEngine.analyzeMerge({
     base: base.snapshot,
-    left: left.snapshot,
-    right: right.snapshot,
+    left: target.snapshot,
+    right: source.snapshot,
     resolutions: proposal.resolutions,
   });
   return analyzed.ok
@@ -231,22 +233,21 @@ function proposalSummary(
 ): ProposalSummary {
   const common = {
     id: proposal.id,
+    title: proposal.title,
     unresolvedConflictCount,
     ready,
-    leftBranchId: proposal.leftBranchId,
-    leftBranchName: document.branches[proposal.leftBranchId]!.name,
-    rightBranchId: proposal.rightBranchId,
-    rightBranchName: document.branches[proposal.rightBranchId]!.name,
+    sourceBranchId: proposal.sourceBranchId,
+    sourceBranchName: document.branches[proposal.sourceBranchId]!.name,
+    targetBranchId: proposal.targetBranchId,
+    targetBranchName: document.branches[proposal.targetBranchId]!.name,
   };
-  return proposal.status === "finalized"
+  return proposal.status === "merged"
     ? {
         ...common,
         status: proposal.status,
-        leftRevisionId: proposal.leftRevisionId,
-        rightRevisionId: proposal.rightRevisionId,
+        sourceRevisionId: proposal.sourceRevisionId,
+        targetRevisionId: proposal.targetRevisionId,
         finalizedRevisionId: proposal.finalizedRevisionId,
-        resultBranchId: proposal.resultBranchId,
-        resultBranchName: document.branches[proposal.resultBranchId]!.name,
       }
     : {
         ...common,
@@ -310,16 +311,27 @@ function workbenchView(
   branch: Branch,
   analysis: WorkingBufferAnalysis,
 ): Extract<WorkspaceView, { kind: "workbench" }> {
+  const defaultTarget = ownValue(
+    document.branches,
+    document.defaultTargetBranchId,
+  );
+  const relation = defaultTarget
+    ? branchRelation(
+        branch.headRevisionId,
+        defaultTarget.headRevisionId,
+        document.revisions,
+      )
+    : null;
   return {
     kind: "workbench",
     projectId: document.id,
     projectName: document.name,
     branchId: branch.id,
     branchName: branch.name,
-    defaultTargetBranchId: null,
-    defaultTargetBranchName: null,
-    aheadCount: null,
-    behindCount: null,
+    defaultTargetBranchId: defaultTarget?.id ?? null,
+    defaultTargetBranchName: defaultTarget?.name ?? null,
+    aheadCount: relation?.ahead ?? null,
+    behindCount: relation?.behind ?? null,
     analysis,
     branches: workbenchBranches(document),
     validationLabel:
@@ -333,15 +345,15 @@ function workbenchView(
 function finalizedProposalForRevision(
   document: ProjectDocumentV1,
   revisionId: RevisionId,
-): Extract<StoredMergeProposalV1, { readonly status: "finalized" }> | undefined {
+): Extract<StoredMergeProposalV1, { readonly status: "merged" }> | undefined {
   return Object.values(document.proposals).find(
     (
       proposal,
     ): proposal is Extract<
       StoredMergeProposalV1,
-      { readonly status: "finalized" }
+      { readonly status: "merged" }
     > =>
-      proposal.status === "finalized" &&
+      proposal.status === "merged" &&
       proposal.finalizedRevisionId === revisionId,
   );
 }
@@ -477,6 +489,7 @@ async function importSqlProject(
       name: command.projectName,
       createdAt: command.createdAt,
       updatedAt: command.updatedAt,
+      defaultTargetBranchId: branch.id,
       revisions: { [revision.id]: revision },
       branches: { [branch.id]: branch },
       proposals: {},
@@ -775,16 +788,16 @@ export function createProjectWorkspace(
     }
 
     if (command.kind === "compare-branches") {
-      if (command.leftBranchId === command.rightBranchId) {
+      if (command.firstBranchId === command.secondBranchId) {
         return failure({
           kind: "same-merge-input",
-          branchId: command.leftBranchId,
+          branchId: command.firstBranchId,
         });
       }
-      const leftBranch = branchById(document, command.leftBranchId);
-      const rightBranch = branchById(document, command.rightBranchId);
-      if (isFailure(leftBranch)) return leftBranch;
-      if (isFailure(rightBranch)) return rightBranch;
+      const firstBranch = branchById(document, command.firstBranchId);
+      const secondBranch = branchById(document, command.secondBranchId);
+      if (isFailure(firstBranch)) return firstBranch;
+      if (isFailure(secondBranch)) return secondBranch;
       const history = analyzeHistory(document.revisions, document.branches);
       if (!history.ok) {
         return failure({
@@ -793,8 +806,8 @@ export function createProjectWorkspace(
         });
       }
       const baseId = history.value.findMergeBase(
-        leftBranch.headRevisionId,
-        rightBranch.headRevisionId,
+        firstBranch.headRevisionId,
+        secondBranch.headRevisionId,
       );
       if (!baseId.ok) {
         return failure({
@@ -803,26 +816,26 @@ export function createProjectWorkspace(
         });
       }
       const base = document.revisions[baseId.value]!;
-      const left = document.revisions[leftBranch.headRevisionId]!;
-      const right = document.revisions[rightBranch.headRevisionId]!;
-      const baseToLeft = semanticEngine.compareSnapshots({
+      const first = document.revisions[firstBranch.headRevisionId]!;
+      const second = document.revisions[secondBranch.headRevisionId]!;
+      const ancestorToFirst = semanticEngine.compareSnapshots({
         base: base.snapshot,
-        target: left.snapshot,
+        target: first.snapshot,
       });
-      if (!baseToLeft.ok) {
+      if (!ancestorToFirst.ok) {
         return failure({
           kind: "semantic-calculation-failed",
-          problems: baseToLeft.problems,
+          problems: ancestorToFirst.problems,
         });
       }
-      const baseToRight = semanticEngine.compareSnapshots({
+      const ancestorToSecond = semanticEngine.compareSnapshots({
         base: base.snapshot,
-        target: right.snapshot,
+        target: second.snapshot,
       });
-      if (!baseToRight.ok) {
+      if (!ancestorToSecond.ok) {
         return failure({
           kind: "semantic-calculation-failed",
-          problems: baseToRight.problems,
+          problems: ancestorToSecond.problems,
         });
       }
       return {
@@ -831,35 +844,42 @@ export function createProjectWorkspace(
           kind: "branch-comparison",
           projectId: document.id,
           baseRevisionId: base.id,
-          leftBranchId: leftBranch.id,
-          leftBranchName: leftBranch.name,
-          leftRevisionId: left.id,
-          rightBranchId: rightBranch.id,
-          rightBranchName: rightBranch.name,
-          rightRevisionId: right.id,
-          baseToLeftDiff: baseToLeft.value,
-          baseToRightDiff: baseToRight.value,
+          first: {
+            branchId: firstBranch.id,
+            branchName: firstBranch.name,
+            revisionId: first.id,
+            revisionMessage: first.message,
+          },
+          second: {
+            branchId: secondBranch.id,
+            branchName: secondBranch.name,
+            revisionId: second.id,
+            revisionMessage: second.message,
+          },
+          comparisonBasis: "unique-shared-ancestor",
+          ancestorToFirstDiff: ancestorToFirst.value,
+          ancestorToSecondDiff: ancestorToSecond.value,
         },
       };
     }
 
-    if (command.kind === "analyze-merge") {
+    if (command.kind === "open-merge-request") {
       if (ownValue(document.proposals, command.proposalId)) {
         return failure({
           kind: "duplicate-proposal-id",
           proposalId: command.proposalId,
         });
       }
-      if (command.leftBranchId === command.rightBranchId) {
+      if (command.sourceBranchId === command.targetBranchId) {
         return failure({
           kind: "same-merge-input",
-          branchId: command.leftBranchId,
+          branchId: command.sourceBranchId,
         });
       }
-      const leftBranch = branchById(document, command.leftBranchId);
-      const rightBranch = branchById(document, command.rightBranchId);
-      if (isFailure(leftBranch)) return leftBranch;
-      if (isFailure(rightBranch)) return rightBranch;
+      const sourceBranch = branchById(document, command.sourceBranchId);
+      const targetBranch = branchById(document, command.targetBranchId);
+      if (isFailure(sourceBranch)) return sourceBranch;
+      if (isFailure(targetBranch)) return targetBranch;
       const history = analyzeHistory(document.revisions, document.branches);
       if (!history.ok) {
         return failure({
@@ -868,8 +888,8 @@ export function createProjectWorkspace(
         });
       }
       const base = history.value.findMergeBase(
-        leftBranch.headRevisionId,
-        rightBranch.headRevisionId,
+        targetBranch.headRevisionId,
+        sourceBranch.headRevisionId,
       );
       if (!base.ok) {
         return failure({
@@ -879,11 +899,12 @@ export function createProjectWorkspace(
       }
       const proposal: StoredMergeProposalV1 = {
         id: command.proposalId,
+        title: command.title,
         baseRevisionId: base.value,
-        leftRevisionId: leftBranch.headRevisionId,
-        rightRevisionId: rightBranch.headRevisionId,
-        leftBranchId: leftBranch.id,
-        rightBranchId: rightBranch.id,
+        sourceBranchId: sourceBranch.id,
+        targetBranchId: targetBranch.id,
+        sourceRevisionId: sourceBranch.headRevisionId,
+        targetRevisionId: targetBranch.headRevisionId,
         resolutions: [],
         status: "draft",
       };
@@ -1075,11 +1096,11 @@ export function createProjectWorkspace(
           problems: rendered.problems,
         });
       }
-      const left = revisionById(document, proposal.leftRevisionId);
-      const right = revisionById(document, proposal.rightRevisionId);
-      if (isFailure(left)) return left;
-      if (isFailure(right)) return right;
-      for (const parent of [left, right]) {
+      const target = revisionById(document, proposal.targetRevisionId);
+      const source = revisionById(document, proposal.sourceRevisionId);
+      if (isFailure(target)) return target;
+      if (isFailure(source)) return source;
+      for (const parent of [target, source]) {
         const diff = semanticEngine.compareSnapshots({
           base: parent.snapshot,
           target: validated,
@@ -1100,14 +1121,14 @@ export function createProjectWorkspace(
       }
       const revision: SchemaRevision = {
         id: command.revisionId,
-        parentIds: [proposal.leftRevisionId, proposal.rightRevisionId],
+        parentIds: [proposal.targetRevisionId, proposal.sourceRevisionId],
         snapshot: validated,
         evidence: {
           kind: "merge",
           proposalId: proposal.id,
           baseRevisionId: proposal.baseRevisionId,
-          leftRevisionId: proposal.leftRevisionId,
-          rightRevisionId: proposal.rightRevisionId,
+          leftRevisionId: proposal.targetRevisionId,
+          rightRevisionId: proposal.sourceRevisionId,
         },
         message: "Merge schema",
         createdAt: command.createdAt,
@@ -1119,9 +1140,8 @@ export function createProjectWorkspace(
       };
       const finalizedProposal: StoredMergeProposalV1 = {
         ...proposal,
-        status: "finalized",
+        status: "merged",
         finalizedRevisionId: revision.id,
-        resultBranchId: resultBranch.id,
       };
       const next: ProjectDocumentV1 = {
         ...document,
@@ -1164,7 +1184,15 @@ export function createProjectWorkspace(
           problems: rendered.problems,
         });
       }
-      const branch = document.branches[finalizedProposal.resultBranchId]!;
+      const branch = Object.values(document.branches).find(
+        (candidate) => candidate.headRevisionId === revision.id,
+      );
+      if (!branch) {
+        return failure({
+          kind: "export-requires-finalized-revision",
+          revisionId: revision.id,
+        });
+      }
       return {
         ok: true,
         view: {
@@ -1192,8 +1220,8 @@ export function createProjectWorkspace(
         });
       }
       const allowedRevisionIds = [
-        proposal.leftRevisionId,
-        proposal.rightRevisionId,
+        proposal.targetRevisionId,
+        proposal.sourceRevisionId,
       ] as const;
       if (!allowedRevisionIds.includes(from.id)) {
         return failure({
@@ -1203,11 +1231,11 @@ export function createProjectWorkspace(
           allowedRevisionIds,
         });
       }
-      const sourceBranchId = from.id === proposal.leftRevisionId
-        ? proposal.leftBranchId
-        : proposal.rightBranchId;
-      const sourceBranch = document.branches[sourceBranchId]!;
-      const targetBranch = document.branches[proposal.resultBranchId]!;
+      const fromBranchId = from.id === proposal.targetRevisionId
+        ? proposal.targetBranchId
+        : proposal.sourceBranchId;
+      const sourceBranch = document.branches[fromBranchId]!;
+      const targetBranch = document.branches[proposal.targetBranchId]!;
       const compared = semanticEngine.compareSnapshots({
         base: from.snapshot,
         target: to.snapshot,

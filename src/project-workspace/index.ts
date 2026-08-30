@@ -8,6 +8,7 @@ export {
   type InvalidRevisionSnapshotProblem,
   type MissingProposalRevisionProblem,
   type MissingProposalBranchProblem,
+  type MissingDefaultTargetBranchProblem,
   type InvalidProposalBranchLinkProblem,
   type MissingMergeProposalProblem,
   type MergeProposalFinalizationMismatchProblem,
@@ -66,3 +67,7 @@ export {
   analyzeWorkingBuffer,
   type AnalyzeWorkingBufferInput,
 } from "./analyze-working-buffer";
+export {
+  branchRelation,
+  type BranchRelation,
+} from "./branch-relation";

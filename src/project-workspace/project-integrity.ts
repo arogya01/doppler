@@ -118,12 +118,12 @@ function validateReplayableEvidence(
     compareCodeUnits(left.id, right.id),
   )) {
     const base = document.revisions[proposal.baseRevisionId]!;
-    const left = document.revisions[proposal.leftRevisionId]!;
-    const right = document.revisions[proposal.rightRevisionId]!;
+    const target = document.revisions[proposal.targetRevisionId]!;
+    const source = document.revisions[proposal.sourceRevisionId]!;
     const analyzed = semanticEngine.analyzeMerge({
       base: base.snapshot,
-      left: left.snapshot,
-      right: right.snapshot,
+      left: target.snapshot,
+      right: source.snapshot,
       resolutions: proposal.resolutions,
     });
     if (!analyzed.ok) {
@@ -135,7 +135,7 @@ function validateReplayableEvidence(
       });
       continue;
     }
-    if (proposal.status !== "finalized") continue;
+    if (proposal.status !== "merged") continue;
     if (analyzed.value.conflicts.length > 0) {
       problems.push({
         kind: "invalid-stored-proposal",
