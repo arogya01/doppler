@@ -107,9 +107,8 @@ export type WorkspaceCommand =
   | (ProjectCommand & {
       readonly kind: "finalize-merge";
       readonly proposalId: ProposalId;
-      readonly resultBranchId: BranchId;
-      readonly resultBranchName: string;
       readonly revisionId: RevisionId;
+      readonly message: string;
       readonly createdAt: string;
       readonly updatedAt: string;
     })
@@ -236,6 +235,8 @@ export type WorkspaceExportView = WorkspaceExportViewFields &
         readonly revisionId?: never;
         readonly resultBranchId?: never;
         readonly resultBranchName?: never;
+        readonly branchId?: never;
+        readonly branchName?: never;
         readonly fromRevisionId?: never;
         readonly toRevisionId?: never;
         readonly sourceBranchId?: never;
@@ -246,14 +247,16 @@ export type WorkspaceExportView = WorkspaceExportViewFields &
     | {
         readonly format: "schema-sql";
         readonly revisionId: RevisionId;
-        readonly resultBranchId: BranchId;
-        readonly resultBranchName: string;
+        readonly branchId: BranchId | null;
+        readonly branchName: string | null;
         readonly fromRevisionId?: never;
         readonly toRevisionId?: never;
         readonly sourceBranchId?: never;
         readonly sourceBranchName?: never;
         readonly targetBranchId?: never;
         readonly targetBranchName?: never;
+        readonly resultBranchId?: never;
+        readonly resultBranchName?: never;
       }
     | {
         readonly format: "migration-sql";
@@ -266,6 +269,8 @@ export type WorkspaceExportView = WorkspaceExportViewFields &
         readonly revisionId?: never;
         readonly resultBranchId?: never;
         readonly resultBranchName?: never;
+        readonly branchId?: never;
+        readonly branchName?: never;
       }
   );
 

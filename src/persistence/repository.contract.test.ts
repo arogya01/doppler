@@ -9,7 +9,6 @@ import {
 import type { ProjectDocumentV1 } from "../project-workspace/project-document";
 import { createProjectWorkspace } from "../project-workspace/workspace";
 import {
-  branchId,
   conflictId,
   projectId,
   proposalId,
@@ -125,9 +124,8 @@ async function finalizedProject(
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_repository_integrity"),
-    resultBranchId: branchId("branch_repository_integrity"),
-    resultBranchName: "repository-integrity",
     revisionId: revisionId("revision_repository_integrity"),
+    message: "Merge reporting into checkout",
     createdAt: "2026-08-25T05:01:00.000Z",
     updatedAt: "2026-08-25T05:01:00.000Z",
   });

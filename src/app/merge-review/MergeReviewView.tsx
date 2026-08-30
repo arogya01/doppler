@@ -10,7 +10,7 @@ interface MergeReviewViewProps {
   readonly view: Extract<WorkspaceView, { kind: "review" }>;
   readonly pending: boolean;
   readonly onResolve: (resolution: ConflictResolution) => void;
-  readonly onFinalize: (branchName: string) => void;
+  readonly onFinalize: () => void;
 }
 
 type Filter = "all" | "unresolved" | "automatic";
@@ -284,10 +284,9 @@ export function MergeReviewView({
       <dialog ref={finalizeDialogRef} className="finalize-dialog" aria-labelledby="finalize-dialog-heading" aria-describedby="finalize-dialog-description">
         <form method="dialog" onSubmit={(event) => {
           event.preventDefault();
-          const branchName = resultBranchName.trim();
-          if (branchName.length === 0 || pending) return;
+          if (resultBranchName.trim().length === 0 || pending) return;
           closeFinalizeDialog();
-          onFinalize(branchName);
+          onFinalize();
         }}>
           <div className="dialog-heading">
             <h2 id="finalize-dialog-heading">Create result branch</h2>

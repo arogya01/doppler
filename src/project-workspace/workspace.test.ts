@@ -368,8 +368,7 @@ test("finalize-merge rejects an out-of-date proposal without writing a revision"
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_outdated_finalize"),
-    resultBranchId: branchId("branch_outdated"),
-    resultBranchName: "outdated",
+    message: "Merge schema",
     revisionId: revisionId("revision_outdated"),
     createdAt: "2026-08-29T05:03:00.000Z",
     updatedAt: "2026-08-29T05:03:00.000Z",
@@ -530,7 +529,7 @@ test("retains incomplete declared coverage when no consumer targets are affected
   });
 });
 
-test("finalizes a pinned proposal into a new branch without moving inputs", async () => {
+test("finalizes a merge by advancing the target and leaving the source unchanged", async () => {
   const repository = new InMemoryProjectRepository();
   let migrationRenderCalls = 0;
   const workspace = createProjectWorkspace({
@@ -593,8 +592,7 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_demo"),
-    resultBranchId: branchId("branch_merged"),
-    resultBranchName: "commerce-merged",
+    message: "Merge reporting into checkout",
     revisionId: revisionId("revision_merged"),
     createdAt: "2026-08-25T00:04:00.000Z",
     updatedAt: "2026-08-25T00:04:00.000Z",
@@ -602,29 +600,64 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
 
   expect(finalized).toMatchObject({
     ok: true,
-    view: {
-      kind: "export",
-      format: "schema-sql",
-      revisionId: revisionId("revision_merged"),
-      resultBranchId: branchId("branch_merged"),
-      resultBranchName: "commerce-merged",
-    },
+    view: { kind: "review", status: "merged", ready: false },
   });
   const stored = await repository.load(commerceProjectIds.project);
-  expect(stored?.branches[commerceProjectIds.leftBranch]?.headRevisionId).toBe(
-    commerceProjectIds.leftRevision,
-  );
-  expect(stored?.branches[commerceProjectIds.rightBranch]?.headRevisionId).toBe(
-    commerceProjectIds.rightRevision,
-  );
-  expect(stored?.branches[branchId("branch_merged")]?.headRevisionId).toBe(
+  expect(stored!.branches[commerceProjectIds.leftBranch]!.headRevisionId).toBe(
     revisionId("revision_merged"),
   );
-  expect(stored?.revisions[revisionId("revision_merged")]?.parentIds).toEqual([
-    commerceProjectIds.leftRevision,
+  expect(stored!.branches[commerceProjectIds.rightBranch]!.headRevisionId).toBe(
     commerceProjectIds.rightRevision,
-  ]);
-  expect(migrationRenderCalls).toBe(3);
+  );
+  expect(stored!.branches[commerceProjectIds.mainBranch]!.headRevisionId).toBe(
+    commerceProjectIds.baseRevision,
+  );
+  expect(stored!.branches[branchId("branch_merged")]).toBeUndefined();
+  expect(stored!.revisions[revisionId("revision_merged")]).toMatchObject({
+    parentIds: [commerceProjectIds.leftRevision, commerceProjectIds.rightRevision],
+    message: "Merge reporting into checkout",
+    evidence: {
+      kind: "merge",
+      leftRevisionId: commerceProjectIds.leftRevision,
+      rightRevisionId: commerceProjectIds.rightRevision,
+    },
+  });
+  expect(stored!.proposals[proposalId("proposal_demo")]).toMatchObject({
+    status: "merged",
+    finalizedRevisionId: revisionId("revision_merged"),
+  });
+  expect(migrationRenderCalls).toBe(2);
+
+  const renderedSource = postgresSchema.renderSnapshot(
+    stored!.revisions[commerceProjectIds.rightRevision]!.snapshot,
+  );
+  if (!renderedSource.ok) throw new Error("render");
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    sql: `${renderedSource.value}\nCREATE INDEX "orders_source_after_merge_idx" ON "public"."orders" ("id");`,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-25T00:05:00.000Z",
+  });
+  await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    revisionId: revisionId("revision_source_after_merge"),
+    message: "Index orders after merge",
+    createdAt: "2026-08-25T00:05:00.000Z",
+    updatedAt: "2026-08-25T00:05:00.000Z",
+  });
+  const afterSource = await repository.load(commerceProjectIds.project);
+  expect(afterSource!.branches[commerceProjectIds.leftBranch]!.headRevisionId).toBe(
+    revisionId("revision_merged"),
+  );
+  expect(afterSource!.branches[commerceProjectIds.rightBranch]!.headRevisionId).toBe(
+    revisionId("revision_source_after_merge"),
+  );
 });
 
 test("pins proposal revisions even when an input branch later moves and saves each mutation once", async () => {
@@ -677,8 +710,7 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_pinned"),
-    resultBranchId: branchId("branch_pinned_result"),
-    resultBranchName: "pinned-result",
+    message: "Merge reporting into checkout",
     revisionId: revisionId("revision_pinned_result"),
     createdAt: "2026-08-25T00:05:00.000Z",
     updatedAt: "2026-08-25T00:05:00.000Z",
@@ -1026,16 +1058,15 @@ test("conflict resolution and finalization preserve pinned input snapshot bytes"
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_immutable_conflict"),
-    resultBranchId: branchId("branch_immutable_conflict"),
-    resultBranchName: "immutable-conflict-result",
+    message: "Merge schema",
     revisionId: revisionId("revision_immutable_conflict"),
     createdAt: "2026-08-25T01:12:00.000Z",
     updatedAt: "2026-08-25T01:12:00.000Z",
-  })).toMatchObject({ ok: true, view: { kind: "export", format: "schema-sql" } });
+  })).toMatchObject({ ok: true, view: { kind: "review", status: "merged" } });
 
   const after = await repository.load(commerceProjectIds.project);
   expect(after?.branches[scenario.pins.left.branchId]?.headRevisionId).toBe(
-    scenario.pins.left.revisionId,
+    revisionId("revision_immutable_conflict"),
   );
   expect(after?.branches[scenario.pins.right.branchId]?.headRevisionId).toBe(
     scenario.pins.right.revisionId,
@@ -1074,8 +1105,7 @@ test("blocks unresolved finalization without saving", async () => {
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_unresolved"),
-    resultBranchId: branchId("branch_blocked"),
-    resultBranchName: "blocked",
+    message: "Merge schema",
     revisionId: revisionId("revision_blocked"),
     createdAt: "2026-08-25T01:01:00.000Z",
     updatedAt: "2026-08-25T01:01:00.000Z",
@@ -1285,12 +1315,11 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
     kind: "finalize-merge",
     projectId: project,
     proposalId: proposalId("journey_proposal"),
-    resultBranchId: branchId("journey_merged"),
-    resultBranchName: "merged",
+    message: "Merge query-speed into descriptive-names",
     revisionId: mergedRevision,
     createdAt: "2026-08-25T02:06:00.000Z",
     updatedAt: "2026-08-25T02:06:00.000Z",
-  })).toMatchObject({ ok: true, view: { kind: "export", value: expect.stringContaining("CREATE TABLE") } });
+  })).toMatchObject({ ok: true, view: { kind: "review", status: "merged" } });
   expect(await workspace.execute({
     kind: "prepare-migration-export",
     projectId: project,
@@ -1394,8 +1423,7 @@ test("rejects forged finalized provenance during project import without writing"
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_forged"),
-    resultBranchId: branchId("branch_forged"),
-    resultBranchName: "forged-result",
+    message: "Merge schema",
     revisionId: finalizedRevisionId,
     createdAt: "2026-08-25T02:11:00.000Z",
     updatedAt: "2026-08-25T02:11:00.000Z",
@@ -1681,12 +1709,15 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
     kind: "prepare-schema-export",
     projectId: commerceProjectIds.project,
     revisionId: commerceProjectIds.leftRevision,
-  })).toEqual({
-    ok: false,
-    problems: [{
-      kind: "export-requires-finalized-revision",
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "export",
+      format: "schema-sql",
       revisionId: commerceProjectIds.leftRevision,
-    }],
+      branchId: commerceProjectIds.leftBranch,
+      branchName: "checkout",
+    },
   });
   await workspace.execute({
     kind: "open-merge-request",
@@ -1713,8 +1744,7 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_export_provenance"),
-    resultBranchId: branchId("branch_export_provenance"),
-    resultBranchName: "export-provenance",
+    message: "Merge schema",
     revisionId: resultRevisionId,
     createdAt: "2026-08-25T03:01:00.000Z",
     updatedAt: "2026-08-25T03:01:00.000Z",
@@ -1737,8 +1767,8 @@ test("restricts SQL exports to finalized provenance and pinned parent paths", as
       kind: "export",
       format: "schema-sql",
       revisionId: resultRevisionId,
-      resultBranchId: branchId("branch_export_provenance"),
-      resultBranchName: "export-provenance",
+      branchId: commerceProjectIds.leftBranch,
+      branchName: "checkout",
     },
   });
   expect(await workspace.execute({
@@ -1805,14 +1835,13 @@ test("duplicate result branch names and genuinely stale resolutions never save",
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_duplicate_result"),
-    resultBranchId: branchId("branch_duplicate_result"),
-    resultBranchName: "main",
+    message: "Merge schema",
     revisionId: revisionId("revision_duplicate_result"),
     createdAt: "2026-08-25T03:01:00.000Z",
     updatedAt: "2026-08-25T03:01:00.000Z",
-  })).toEqual({
+  })).toMatchObject({
     ok: false,
-    problems: [{ kind: "duplicate-branch-name", name: "main" }],
+    problems: [{ kind: "unresolved-merge-conflicts" }],
   });
   expect(autoRepository.saveCount).toBe(2);
 
@@ -1962,8 +1991,7 @@ test.each([
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId(`proposal_gate_${expectedProblem}`),
-    resultBranchId: branchId(`branch_gate_${expectedProblem}`),
-    resultBranchName: `gate-${expectedProblem}`,
+    message: "Merge schema",
     revisionId: revisionId(`revision_gate_${expectedProblem}`),
     createdAt: "2026-08-25T04:01:00.000Z",
     updatedAt: "2026-08-25T04:01:00.000Z",

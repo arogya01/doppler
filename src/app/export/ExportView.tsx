@@ -4,7 +4,9 @@ type ExportWorkspaceView = Extract<WorkspaceView, { kind: "export" }>;
 
 function exportTitle(view: ExportWorkspaceView): string {
   if (view.format === "project-json") return "Portable project backup";
-  if (view.format === "schema-sql") return `Export ${view.resultBranchName}`;
+  if (view.format === "schema-sql") {
+    return view.branchName ? `Export ${view.branchName}` : "Export schema";
+  }
   return `Migration from ${view.sourceBranchName} to ${view.targetBranchName}`;
 }
 

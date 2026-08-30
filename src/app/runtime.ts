@@ -8,7 +8,6 @@ import {
 export interface WorkspaceRuntime {
   readonly now: () => string;
   readonly proposalId: () => ReturnType<typeof proposalId>;
-  readonly resultBranchId: () => ReturnType<typeof branchId>;
   readonly resultRevisionId: () => ReturnType<typeof revisionId>;
   readonly importProjectId: () => ReturnType<typeof projectId>;
   readonly importRevisionId: () => ReturnType<typeof revisionId>;
@@ -26,7 +25,6 @@ export function createBrowserRuntime(
   return {
     now,
     proposalId: () => proposalId(`proposal_${nextUuid()}`),
-    resultBranchId: () => branchId(`branch_${nextUuid()}`),
     resultRevisionId: () => revisionId(`revision_${nextUuid()}`),
     importProjectId: () => projectId(`project_${nextUuid()}`),
     importRevisionId: () => revisionId(`revision_${nextUuid()}`),

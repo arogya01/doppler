@@ -1271,25 +1271,6 @@ export function createProjectWorkspace(
       }
       const duplicate = duplicateRevision(document, command.revisionId);
       if (duplicate) return duplicate;
-      if (ownValue(document.branches, command.resultBranchId)) {
-        return failure({
-          kind: "duplicate-branch-id",
-          branchId: command.resultBranchId,
-        });
-      }
-      if (command.resultBranchName.trim().length === 0) {
-        return failure({ kind: "blank-name", field: "branch" });
-      }
-      if (
-        Object.values(document.branches).some(
-          (branch) => branch.name === command.resultBranchName,
-        )
-      ) {
-        return failure({
-          kind: "duplicate-branch-name",
-          name: command.resultBranchName,
-        });
-      }
       const analysis = analyzeStoredProposal(
         semanticEngine,
         document,
@@ -1325,25 +1306,25 @@ export function createProjectWorkspace(
       const source = revisionById(document, proposal.sourceRevisionId);
       if (isFailure(target)) return target;
       if (isFailure(source)) return source;
-      for (const parent of [target, source]) {
-        const diff = semanticEngine.compareSnapshots({
-          base: parent.snapshot,
-          target: validated,
+      const diff = semanticEngine.compareSnapshots({
+        base: target.snapshot,
+        target: validated,
+      });
+      if (!diff.ok) {
+        return failure({
+          kind: "semantic-calculation-failed",
+          problems: diff.problems,
         });
-        if (!diff.ok) {
-          return failure({
-            kind: "semantic-calculation-failed",
-            problems: diff.problems,
-          });
-        }
-        const migration = postgresAdapter.renderMigration(diff.value);
-        if (!migration.ok) {
-          return failure({
-            kind: "migration-rendering-failed",
-            problems: migration.problems,
-          });
-        }
       }
+      const migration = postgresAdapter.renderMigration(diff.value);
+      if (!migration.ok) {
+        return failure({
+          kind: "migration-rendering-failed",
+          problems: migration.problems,
+        });
+      }
+      const targetBranch = branchById(document, proposal.targetBranchId);
+      if (isFailure(targetBranch)) return targetBranch;
       const revision: SchemaRevision = {
         id: command.revisionId,
         parentIds: [proposal.targetRevisionId, proposal.sourceRevisionId],
@@ -1355,13 +1336,8 @@ export function createProjectWorkspace(
           leftRevisionId: proposal.targetRevisionId,
           rightRevisionId: proposal.sourceRevisionId,
         },
-        message: "Merge schema",
+        message: command.message.trim() || "Merge schema",
         createdAt: command.createdAt,
-      };
-      const resultBranch: Branch = {
-        id: command.resultBranchId,
-        name: command.resultBranchName,
-        headRevisionId: revision.id,
       };
       const finalizedProposal: StoredMergeProposalV1 = {
         ...proposal,
@@ -1372,31 +1348,43 @@ export function createProjectWorkspace(
         ...document,
         updatedAt: command.updatedAt,
         revisions: { ...document.revisions, [revision.id]: revision },
-        branches: { ...document.branches, [resultBranch.id]: resultBranch },
+        branches: {
+          ...document.branches,
+          [targetBranch.id]: {
+            ...targetBranch,
+            headRevisionId: revision.id,
+          },
+        },
         proposals: {
           ...document.proposals,
           [proposal.id]: finalizedProposal,
         },
       };
-      return validatedSave(repository, next, (saved) => ({
-        kind: "export",
-        projectId: saved.id,
-        format: "schema-sql",
-        value: rendered.value,
-        revisionId: revision.id,
-        resultBranchId: resultBranch.id,
-        resultBranchName: saved.branches[resultBranch.id]!.name,
-      }));
+      return validatedSave(
+        repository,
+        next,
+        (saved) => reviewView(
+          semanticEngine,
+          postgresAdapter,
+          saved,
+          saved.proposals[finalizedProposal.id]!,
+          analysis.value,
+          consumerInventory,
+        ),
+      );
     }
 
     if (command.kind === "prepare-schema-export") {
       const revision = revisionById(document, command.revisionId);
       if (isFailure(revision)) return revision;
-      const finalizedProposal = finalizedProposalForRevision(
+      const mergedProposal = finalizedProposalForRevision(
         document,
         revision.id,
       );
-      if (!finalizedProposal) {
+      const branchHead = Object.values(document.branches).find(
+        (candidate) => candidate.headRevisionId === revision.id,
+      );
+      if (!mergedProposal && !branchHead) {
         return failure({
           kind: "export-requires-finalized-revision",
           revisionId: revision.id,
@@ -1409,15 +1397,9 @@ export function createProjectWorkspace(
           problems: rendered.problems,
         });
       }
-      const branch = Object.values(document.branches).find(
-        (candidate) => candidate.headRevisionId === revision.id,
-      );
-      if (!branch) {
-        return failure({
-          kind: "export-requires-finalized-revision",
-          revisionId: revision.id,
-        });
-      }
+      const namedBranch = mergedProposal
+        ? document.branches[mergedProposal.targetBranchId] ?? branchHead
+        : branchHead;
       return {
         ok: true,
         view: {
@@ -1426,8 +1408,8 @@ export function createProjectWorkspace(
           format: "schema-sql",
           value: rendered.value,
           revisionId: revision.id,
-          resultBranchId: branch.id,
-          resultBranchName: branch.name,
+          branchId: namedBranch?.id ?? null,
+          branchName: namedBranch?.name ?? null,
         },
       };
     }

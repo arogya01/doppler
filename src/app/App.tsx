@@ -193,15 +193,14 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
               updatedAt: runtime.now(),
             })
           }
-          onFinalize={(resultBranchName) => {
+          onFinalize={() => {
             const timestamp = runtime.now();
             void state.run({
               kind: "finalize-merge",
               projectId: view.projectId,
               proposalId: view.proposalId,
-              resultBranchId: runtime.resultBranchId(),
-              resultBranchName,
               revisionId: runtime.resultRevisionId(),
+              message: `Merge ${view.sourceBranchName} into ${view.targetBranchName}`,
               createdAt: timestamp,
               updatedAt: timestamp,
             });

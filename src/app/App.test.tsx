@@ -166,15 +166,7 @@ function reviewerWorkspace() {
       case "finalize-merge":
         return {
           ok: true,
-          view: {
-            kind: "export",
-            projectId: projectView.projectId,
-            format: "schema-sql",
-            revisionId: command.revisionId,
-            resultBranchId: command.resultBranchId,
-            resultBranchName: command.resultBranchName,
-            value: 'CREATE TABLE "public"."orders" ();\n',
-          },
+          view: { ...reviewView(true), status: "merged", ready: false },
         };
       default:
         return { ok: true, view: projectView };
@@ -460,18 +452,13 @@ test("built-in demo keeps declared consumer evidence outside merge readiness", a
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_builtin_demo"),
-    resultBranchId: branchId("branch_builtin_demo_result"),
-    resultBranchName: "builtin-demo-result",
     revisionId: revisionId("revision_builtin_demo_result"),
+    message: "Merge reporting into checkout",
     createdAt: "2026-08-28T00:02:00.000Z",
     updatedAt: "2026-08-28T00:02:00.000Z",
   })).toMatchObject({
     ok: true,
-    view: {
-      kind: "export",
-      format: "schema-sql",
-      value: expect.stringContaining('CREATE INDEX "orders_status_idx"'),
-    },
+    view: { kind: "review", status: "merged", ready: false },
   });
 });
 
@@ -616,9 +603,13 @@ test("creates one named result branch and shows its canonical SQL", async () => 
   await user.type(screen.getByLabelText("Result branch name"), "checkout-merged");
   await user.click(screen.getByRole("button", { name: "Create result branch" }));
 
-  expect(screen.getByRole("heading", { name: "Export checkout-merged" })).toBeVisible();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Canonical schema SQL" }).value).toContain("CREATE TABLE");
-  expect(commands.at(-1)).toMatchObject({ kind: "finalize-merge", resultBranchName: "checkout-merged" });
+  expect(screen.getByRole("heading", { name: "reporting -> checkout" })).toBeVisible();
+  expect(commands.at(-1)).toMatchObject({
+    kind: "finalize-merge",
+    message: "Merge reporting into checkout",
+  });
+  expect(commands.at(-1)).not.toHaveProperty("resultBranchId");
+  expect(commands.at(-1)).not.toHaveProperty("resultBranchName");
 });
 
 test("reports syntax positions and keeps retry choices beside the failed action", async () => {
@@ -770,8 +761,6 @@ test("creates collision-free identities for repeated browser actions", () => {
   const ids = [
     runtime.proposalId(),
     runtime.proposalId(),
-    runtime.resultBranchId(),
-    runtime.resultBranchId(),
     runtime.resultRevisionId(),
     runtime.resultRevisionId(),
     runtime.importProjectId(),
@@ -1051,8 +1040,8 @@ test("exports a finalized schema and a migration from the selected pinned parent
           format: "schema-sql",
           value: "CREATE TABLE public.orders ();",
           revisionId: command.revisionId,
-          resultBranchId: branchId("branch_result_ui"),
-          resultBranchName: "checkout-merged",
+          branchId: conflictScenario.pins.left.branchId,
+          branchName: "checkout",
         },
       };
     }
@@ -1068,8 +1057,8 @@ test("exports a finalized schema and a migration from the selected pinned parent
           toRevisionId: command.toRevisionId,
           sourceBranchId: conflictScenario.pins.right.branchId,
           sourceBranchName: "reporting",
-          targetBranchId: branchId("branch_result_ui"),
-          targetBranchName: "checkout-merged",
+          targetBranchId: conflictScenario.pins.left.branchId,
+          targetBranchName: "checkout",
         },
       };
     }
@@ -1096,7 +1085,7 @@ test("exports a finalized schema and a migration from the selected pinned parent
 
   expect(
     screen.getByRole("heading", {
-      name: "Migration from reporting to checkout-merged",
+      name: "Migration from reporting to checkout",
     }),
   ).toBeVisible();
   expect(screen.getByText(conflictScenario.pins.right.revisionId)).toBeVisible();
