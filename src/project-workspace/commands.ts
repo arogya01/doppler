@@ -39,7 +39,9 @@ import type {
 export type {
   ContinueWorkingCard,
   HomeBranchNextAction,
+  ProjectHomeActiveMergeRequestRow,
   ProjectHomeBranchRow,
+  ProjectHomeMergedMergeRequestRow,
   ProjectHomeMergeRequestRow,
   ProjectHomeRevisionRow,
 } from "./project-home";

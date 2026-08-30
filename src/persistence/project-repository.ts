@@ -12,6 +12,7 @@ export interface ProjectRepository {
   list(): Promise<readonly ProjectSummary[]>;
   load(id: ProjectId): Promise<ProjectDocumentV1 | null>;
   save(document: ProjectDocumentV1): Promise<void>;
+  commitRevision(document: ProjectDocumentV1, branchId: BranchId): Promise<void>;
   loadWorkingBuffer(
     projectId: ProjectId,
     branchId: BranchId,
@@ -24,6 +25,7 @@ export type RepositoryOperation =
   | "list"
   | "load"
   | "save"
+  | "commit-revision"
   | "load-working-buffer"
   | "save-working-buffer"
   | "delete-working-buffer";

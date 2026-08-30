@@ -41,19 +41,33 @@ export interface ProjectHomeBranchRow {
   readonly nextAction: HomeBranchNextAction;
 }
 
-export interface ProjectHomeMergeRequestRow {
+interface ProjectHomeMergeRequestRowBase {
   readonly id: ProposalId;
   readonly title: string;
   readonly sourceBranchName: string;
   readonly targetBranchName: string;
-  readonly status: MergeRequestUiStatus;
   readonly conflictCount: number;
   readonly createdAt: string;
   readonly ageLabel: string;
-  readonly sourceRevisionId: RevisionId | null;
-  readonly targetRevisionId: RevisionId | null;
-  readonly finalizedRevisionId: RevisionId | null;
+  readonly sourceRevisionId: RevisionId;
+  readonly targetRevisionId: RevisionId;
 }
+
+export interface ProjectHomeActiveMergeRequestRow
+  extends ProjectHomeMergeRequestRowBase {
+  readonly status: Exclude<MergeRequestUiStatus, "merged">;
+  readonly finalizedRevisionId?: never;
+}
+
+export interface ProjectHomeMergedMergeRequestRow
+  extends ProjectHomeMergeRequestRowBase {
+  readonly status: "merged";
+  readonly finalizedRevisionId: RevisionId;
+}
+
+export type ProjectHomeMergeRequestRow =
+  | ProjectHomeActiveMergeRequestRow
+  | ProjectHomeMergedMergeRequestRow;
 
 export interface ProjectHomeRevisionRow {
   readonly id: RevisionId;

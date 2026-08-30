@@ -17,6 +17,10 @@ import type {
   IdentityDecision,
   IdentityPairRef,
 } from "../semantic-engine/identity-decision";
+import {
+  databaseObjectAddress,
+  databaseObjectAddressKey,
+} from "./object-address";
 
 export interface ReconcileCandidateInput {
   readonly base: ValidatedSchemaSnapshot;
@@ -40,28 +44,6 @@ function ownObject(
   return Object.prototype.hasOwnProperty.call(snapshot.objects, id)
     ? snapshot.objects[id]
     : undefined;
-}
-
-function addressOf(
-  snapshot: SchemaSnapshot,
-  object: DatabaseObject,
-): readonly string[] | undefined {
-  const ownerId = objectOwnerId(object);
-  if (ownerId === undefined) {
-    return [object.namespace, object.name];
-  }
-  const owner = ownObject(snapshot, ownerId);
-  if (!owner || objectOwnerId(owner) !== undefined) {
-    return undefined;
-  }
-  return [owner.namespace, owner.name, object.name];
-}
-
-function addressKey(
-  kind: DatabaseObject["kind"],
-  address: readonly string[],
-): string {
-  return JSON.stringify([kind, ...address]);
 }
 
 function addressesEqual(
@@ -99,9 +81,8 @@ function indexByAddress(
 ): Map<string, DatabaseObject> {
   const index = new Map<string, DatabaseObject>();
   for (const object of Object.values(snapshot.objects)) {
-    const address = addressOf(snapshot, object);
-    if (!address) continue;
-    const key = addressKey(object.kind, address);
+    const key = databaseObjectAddressKey(snapshot, object);
+    if (key === undefined) continue;
     if (!index.has(key)) {
       index.set(key, object);
     }
@@ -116,9 +97,9 @@ export function remapMatchingAddresses(
   const baseByAddress = indexByAddress(base);
   const remaps: { readonly from: ObjectId; readonly to: ObjectId }[] = [];
   for (const object of Object.values(candidate.objects)) {
-    const address = addressOf(candidate, object);
-    if (!address) continue;
-    const established = baseByAddress.get(addressKey(object.kind, address));
+    const key = databaseObjectAddressKey(candidate, object);
+    if (key === undefined) continue;
+    const established = baseByAddress.get(key);
     if (!established || established.id === object.id) continue;
     remaps.push({ from: object.id, to: established.id });
   }
@@ -145,7 +126,7 @@ function findByAddress(
 ): DatabaseObject | undefined {
   return Object.values(snapshot.objects).find((object) => {
     if (object.kind !== kind) return false;
-    const objectAddress = addressOf(snapshot, object);
+    const objectAddress = databaseObjectAddress(snapshot, object);
     return objectAddress !== undefined && addressesEqual(objectAddress, address);
   });
 }
@@ -313,8 +294,8 @@ function identityQuestions(
       if (!shouldOfferIdentityQuestion(evidence, established, removed, added)) {
         continue;
       }
-      const establishedAddress = addressOf(base, established);
-      const candidateAddress = addressOf(snapshot, candidate);
+      const establishedAddress = databaseObjectAddress(base, established);
+      const candidateAddress = databaseObjectAddress(snapshot, candidate);
       if (!establishedAddress || !candidateAddress) continue;
       const covered = decisions.some((decision) =>
         decisionCovers(decision, established.id, candidateAddress),

@@ -368,26 +368,33 @@ function homeMergeRequests(
     const source = document.branches[proposal.sourceBranchId];
     const target = document.branches[proposal.targetBranchId];
     const analysis = analyzeStoredProposal(semanticEngine, document, proposal);
-    const status = mergeRequestUiStatus({
-      proposal,
-      sourceHeadRevisionId: source?.headRevisionId ?? proposal.sourceRevisionId,
-      targetHeadRevisionId: target?.headRevisionId ?? proposal.targetRevisionId,
-      analysis: analysis.ok ? analysis.value : null,
-      pending: false,
-    });
-    return {
+    const baseRow = {
       id: proposal.id,
       title: proposal.title,
       sourceBranchName: source?.name ?? "",
       targetBranchName: target?.name ?? "",
-      status,
       conflictCount: analysis.ok ? analysis.value.conflicts.length : 0,
       createdAt: document.updatedAt,
       ageLabel: formatAge(document.updatedAt, document.updatedAt),
       sourceRevisionId: proposal.sourceRevisionId,
       targetRevisionId: proposal.targetRevisionId,
-      finalizedRevisionId:
-        proposal.status === "merged" ? proposal.finalizedRevisionId : null,
+    };
+    if (proposal.status === "merged") {
+      return {
+        ...baseRow,
+        status: "merged",
+        finalizedRevisionId: proposal.finalizedRevisionId,
+      };
+    }
+    return {
+      ...baseRow,
+      status: mergeRequestUiStatus({
+        proposal,
+        sourceHeadRevisionId: source?.headRevisionId ?? proposal.sourceRevisionId,
+        targetHeadRevisionId: target?.headRevisionId ?? proposal.targetRevisionId,
+        analysis: analysis.ok ? analysis.value : null,
+        pending: false,
+      }),
     };
   });
 }
@@ -1233,6 +1240,7 @@ export function createProjectWorkspace(
         baseRevisionId: base.value,
         sourceRevisionId: sourceBranch.headRevisionId,
         targetRevisionId: targetBranch.headRevisionId,
+        resolutions: [],
       };
       const next = {
         ...document,
@@ -1244,12 +1252,7 @@ export function createProjectWorkspace(
         next,
         refreshed,
       );
-      if (!analysis.ok) {
-        const stale = conflictResolutionFailure(analysis, proposal.id);
-        const saved = await persistThenHome(next);
-        if (!saved.ok) return saved;
-        return stale?.failure ?? analysis;
-      }
+      if (!analysis.ok) return analysis;
       return validatedSave(
         repository,
         next,
@@ -1706,14 +1709,9 @@ export function createProjectWorkspace(
         });
       }
       try {
-        await repository.save(parsed.value);
+        await repository.commitRevision(parsed.value, branch.id);
       } catch (error) {
-        return persistenceFailure(error, "save");
-      }
-      try {
-        await repository.deleteWorkingBuffer(parsed.value.id, branch.id);
-      } catch (error) {
-        return persistenceFailure(error, "delete-working-buffer");
+        return persistenceFailure(error, "commit-revision");
       }
       const savedBranch = parsed.value.branches[branch.id]!;
       const cleanBuffer = await synthesizeCleanBuffer(parsed.value, savedBranch);

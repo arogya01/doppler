@@ -111,23 +111,58 @@ export interface ObjectSqlRange {
   readonly to: number;
 }
 
-export interface WorkingBufferAnalysis {
+interface WorkingBufferAnalysisBase {
   readonly buffer: WorkingBufferRecord;
   readonly outOfDate: boolean;
-  readonly state: WorkingBufferState;
   readonly diagnostics: readonly WorkingDiagnostic[];
   readonly identityQuestions: readonly IdentityQuestion[];
-  readonly candidateSnapshot: ValidatedSchemaSnapshot | null;
-  readonly workingChanges: SemanticDiff | null;
   readonly changeCount: number;
   readonly objectRanges: readonly ObjectSqlRange[];
   readonly revisionBlockers: readonly Exclude<
     RevisionBlocker,
     { kind: "empty-revision-message" }
   >[];
-  readonly migrationSql: string | null;
-  readonly migrationBlocker: string | null;
 }
+
+interface SnapshotlessWorkingBufferAnalysis {
+  readonly state: "invalid-sql" | "unsupported-sql" | "invalid-schema";
+  readonly candidateSnapshot: null;
+  readonly workingChanges: null;
+}
+
+interface SnapshotWorkingBufferAnalysis {
+  readonly candidateSnapshot: ValidatedSchemaSnapshot;
+  readonly workingChanges: SemanticDiff;
+}
+
+interface BlockedWorkingBufferMigration {
+  readonly migrationSql: null;
+  readonly migrationBlocker: string;
+}
+
+interface AvailableWorkingBufferMigration {
+  readonly migrationSql: string;
+  readonly migrationBlocker: null;
+}
+
+export type WorkingBufferAnalysis = WorkingBufferAnalysisBase &
+  (
+    | (SnapshotlessWorkingBufferAnalysis & BlockedWorkingBufferMigration)
+    | (SnapshotWorkingBufferAnalysis &
+        BlockedWorkingBufferMigration & {
+          readonly state:
+            | "clean"
+            | "unresolved-identity-question"
+            | "out-of-date";
+        })
+    | (SnapshotWorkingBufferAnalysis &
+        {
+          readonly state: "valid-working-changes";
+        } & (
+          | BlockedWorkingBufferMigration
+          | AvailableWorkingBufferMigration
+        ))
+  );
 
 const nonblankString = z.string().refine((value) => value.trim().length > 0, {
   message: "must not be blank",
@@ -161,16 +196,20 @@ const identityDecisionSchema = z.discriminatedUnion("kind", [
 ]);
 const editorSelectionSchema = z
   .object({
-    from: z.number(),
-    to: z.number(),
-    scrollTop: z.number(),
+    from: z.number().int().nonnegative(),
+    to: z.number().int().nonnegative(),
+    scrollTop: z.number().int().nonnegative(),
   })
-  .strict();
+  .strict()
+  .refine((selection) => selection.from <= selection.to, {
+    message: "selection start must not exceed selection end",
+  });
+const paneWidthSchema = z.number().int().min(160).max(480);
 const workbenchPaneLayoutSchema = z
   .object({
     profile: z.enum(["desktop", "tablet", "mobile"]),
-    explorerWidthPx: z.number(),
-    inspectorWidthPx: z.number(),
+    explorerWidthPx: paneWidthSchema,
+    inspectorWidthPx: paneWidthSchema,
     explorerCollapsed: z.boolean(),
     inspectorCollapsed: z.boolean(),
     mobileTab: z.enum(["explorer", "editor", "inspector"]),

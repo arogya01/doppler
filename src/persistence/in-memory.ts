@@ -54,6 +54,7 @@ export class InMemoryProjectRepository implements ProjectRepository {
     list: 0,
     load: 0,
     save: 0,
+    "commit-revision": 0,
     "load-working-buffer": 0,
     "save-working-buffer": 0,
     "delete-working-buffer": 0,
@@ -101,6 +102,24 @@ export class InMemoryProjectRepository implements ProjectRepository {
       throw new RepositoryFailure("save", "invalid-project-document");
     }
     this.#documents.set(document.id, cloneDocument(parsed.value));
+  }
+
+  async commitRevision(
+    document: ProjectDocumentV1,
+    branchId: BranchId,
+  ): Promise<void> {
+    const parsed = await validateProjectDocumentIntegrity(document);
+    if (!parsed.ok) {
+      throw new RepositoryFailure(
+        "commit-revision",
+        "invalid-project-document",
+      );
+    }
+    this.#before("commit-revision");
+    const nextDocument = cloneDocument(parsed.value);
+    const bufferKey = workingBufferKey(parsed.value.id, branchId);
+    this.#documents.set(parsed.value.id, nextDocument);
+    this.#buffers.delete(bufferKey);
   }
 
   async loadWorkingBuffer(

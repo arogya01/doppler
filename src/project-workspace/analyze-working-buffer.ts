@@ -14,8 +14,8 @@ import {
   type SemanticProblem,
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
-import { objectOwnerId } from "../semantic-engine/model";
 import { reconcileCandidateSnapshot } from "./identity-reconciliation";
+import { databaseObjectAddressKey } from "./object-address";
 import {
   blockerSentence,
   type ObjectSqlRange,
@@ -49,17 +49,6 @@ function snapshotObject(
     : undefined;
 }
 
-function addressOf(
-  snapshot: SchemaSnapshot,
-  object: DatabaseObject,
-): readonly string[] | undefined {
-  const ownerId = objectOwnerId(object);
-  if (ownerId === undefined) return [object.namespace, object.name];
-  const owner = snapshotObject(snapshot, ownerId);
-  if (!owner || objectOwnerId(owner) !== undefined) return undefined;
-  return [owner.namespace, owner.name, object.name];
-}
-
 function remapObjectRanges(
   imported: SchemaSnapshot,
   reconciled: SchemaSnapshot,
@@ -67,17 +56,17 @@ function remapObjectRanges(
 ): readonly ObjectSqlRange[] {
   const byKey = new Map<string, ObjectId>();
   for (const object of Object.values(reconciled.objects)) {
-    const address = addressOf(reconciled, object);
-    if (!address) continue;
-    byKey.set(JSON.stringify([object.kind, ...address]), object.id);
+    const key = databaseObjectAddressKey(reconciled, object);
+    if (key === undefined) continue;
+    byKey.set(key, object.id);
   }
   const remapped: ObjectSqlRange[] = [];
   for (const range of ranges) {
     const object = snapshotObject(imported, range.objectId);
     if (!object) continue;
-    const address = addressOf(imported, object);
-    if (!address) continue;
-    const objectId = byKey.get(JSON.stringify([object.kind, ...address]));
+    const key = databaseObjectAddressKey(imported, object);
+    if (key === undefined) continue;
+    const objectId = byKey.get(key);
     if (!objectId) continue;
     remapped.push({ objectId, from: range.from, to: range.to });
   }
@@ -88,7 +77,9 @@ function migrationOutcome(
   candidate: ValidatedSchemaSnapshot | null,
   diff: SemanticDiff | null,
   blockers: readonly AnalysisBlocker[],
-): Pick<WorkingBufferAnalysis, "migrationSql" | "migrationBlocker"> {
+):
+  | { readonly migrationSql: null; readonly migrationBlocker: string }
+  | { readonly migrationSql: string; readonly migrationBlocker: null } {
   if (!candidate || blockers.length > 0 || !diff) {
     return {
       migrationSql: null,
@@ -122,6 +113,14 @@ function uniqueBlockers(
     unique.push(blocker);
   }
   return unique;
+}
+
+function firstBlockerSentence(
+  blockers: readonly AnalysisBlocker[],
+  fallback: string,
+): string {
+  const blocker = blockers[0];
+  return blocker === undefined ? fallback : blockerSentence(blocker);
 }
 
 function unsupportedMessage(problem: Extract<ImportSqlProblem, { kind: "unsupported-construct" }>): string {
@@ -164,7 +163,10 @@ function failedImportAnalysis(
       problem.kind === "unsupported-construct",
   );
 
-  let state: WorkingBufferState;
+  let state: Extract<
+    WorkingBufferState,
+    "invalid-sql" | "unsupported-sql" | "invalid-schema"
+  >;
   if (syntax.length > 0) {
     state = "invalid-sql";
     for (const problem of syntax) {
@@ -205,7 +207,11 @@ function failedImportAnalysis(
     changeCount: 0,
     objectRanges: [],
     revisionBlockers: unique,
-    ...migrationOutcome(null, null, unique),
+    migrationSql: null,
+    migrationBlocker: firstBlockerSentence(
+      unique,
+      "The working SQL could not be imported.",
+    ),
   };
 }
 
@@ -240,7 +246,11 @@ function invalidSchemaAnalysis(
     changeCount: 0,
     objectRanges,
     revisionBlockers: unique,
-    ...migrationOutcome(null, null, unique),
+    migrationSql: null,
+    migrationBlocker: firstBlockerSentence(
+      unique,
+      "The candidate snapshot is invalid.",
+    ),
   };
 }
 
@@ -332,7 +342,10 @@ export async function analyzeWorkingBuffer(
     revisionBlockers.push({ kind: "no-working-changes" });
   }
 
-  let state: WorkingBufferState;
+  let state: Exclude<
+    WorkingBufferState,
+    "invalid-sql" | "unsupported-sql" | "invalid-schema"
+  >;
   if (identityQuestions.length > 0) {
     state = "unresolved-identity-question";
   } else if (outOfDate) {
@@ -344,10 +357,9 @@ export async function analyzeWorkingBuffer(
   }
 
   const unique = uniqueBlockers(revisionBlockers);
-  return {
+  const common = {
     buffer: input.buffer,
     outOfDate,
-    state,
     diagnostics,
     identityQuestions,
     candidateSnapshot: validated.value,
@@ -355,6 +367,21 @@ export async function analyzeWorkingBuffer(
     changeCount,
     objectRanges,
     revisionBlockers: unique,
-    ...migrationOutcome(validated.value, compared.value, unique),
+  };
+  if (state === "valid-working-changes") {
+    return {
+      ...common,
+      state,
+      ...migrationOutcome(validated.value, compared.value, unique),
+    };
+  }
+  return {
+    ...common,
+    state,
+    migrationSql: null,
+    migrationBlocker: firstBlockerSentence(
+      unique,
+      "The working changes cannot be migrated.",
+    ),
   };
 }

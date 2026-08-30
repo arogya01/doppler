@@ -38,6 +38,9 @@ export {
   abbreviatedRevisionId,
   formatAge,
   type ContinueWorkingCard,
+  type ProjectHomeActiveMergeRequestRow,
+  type ProjectHomeMergedMergeRequestRow,
+  type ProjectHomeMergeRequestRow,
 } from "./project-home";
 export {
   validateProjectDocumentIntegrity,

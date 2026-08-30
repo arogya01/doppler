@@ -11,6 +11,16 @@ export type MergeRequestUiStatus =
   | "merging"
   | "merged";
 
+type MergeRequestStatusInput<
+  Proposal extends StoredMergeProposalV1 = StoredMergeProposalV1,
+> = {
+  readonly proposal: Proposal;
+  readonly sourceHeadRevisionId: RevisionId;
+  readonly targetHeadRevisionId: RevisionId;
+  readonly analysis: MergeProposalContent | null;
+  readonly pending: boolean;
+};
+
 export function mergeRequestStatusLabel(status: MergeRequestUiStatus): string {
   switch (status) {
     case "draft":
@@ -30,13 +40,22 @@ export function mergeRequestStatusLabel(status: MergeRequestUiStatus): string {
   }
 }
 
-export function mergeRequestUiStatus(input: {
-  readonly proposal: StoredMergeProposalV1;
-  readonly sourceHeadRevisionId: RevisionId;
-  readonly targetHeadRevisionId: RevisionId;
-  readonly analysis: MergeProposalContent | null;
-  readonly pending: boolean;
-}): MergeRequestUiStatus {
+export function mergeRequestUiStatus(
+  input: MergeRequestStatusInput<
+    Extract<StoredMergeProposalV1, { readonly status: "draft" }>
+  >,
+): Exclude<MergeRequestUiStatus, "merged">;
+export function mergeRequestUiStatus(
+  input: MergeRequestStatusInput<
+    Extract<StoredMergeProposalV1, { readonly status: "merged" }>
+  >,
+): "merged";
+export function mergeRequestUiStatus(
+  input: MergeRequestStatusInput,
+): MergeRequestUiStatus;
+export function mergeRequestUiStatus(
+  input: MergeRequestStatusInput,
+): MergeRequestUiStatus {
   if (input.proposal.status === "merged") return "merged";
   if (input.pending) return "checking";
   if (

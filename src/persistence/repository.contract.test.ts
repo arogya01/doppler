@@ -10,10 +10,12 @@ import type { ProjectDocumentV1 } from "../project-workspace/project-document";
 import { createProjectWorkspace } from "../project-workspace/workspace";
 import {
   conflictId,
+  createSemanticEngine,
   projectId,
   proposalId,
   revisionId,
 } from "../semantic-engine";
+import { objectKindRegistry } from "../object-kinds/registry";
 import { InMemoryProjectRepository } from "./in-memory";
 import {
   IndexedDbProjectRepository,
@@ -155,6 +157,58 @@ function forgeOperationEvidence(document: ProjectDocumentV1): ProjectDocumentV1 
   return forged;
 }
 
+function revisionDocument(): ProjectDocumentV1 {
+  const operation = {
+    kind: "rename-object",
+    objectId: commerceIds.customerName,
+    name: "full_name",
+  } as const;
+  const parent = commerceProjectDocument.revisions[commerceProjectIds.leftRevision]!;
+  const applied = createSemanticEngine(objectKindRegistry).applyOperation({
+    snapshot: parent.snapshot,
+    operation,
+  });
+  if (!applied.ok) throw new Error("Expected revision fixture operation to apply");
+  const nextRevisionId = revisionId("revision_atomic_repository");
+  return {
+    ...structuredClone(commerceProjectDocument),
+    updatedAt: "2026-08-29T00:01:00.000Z",
+    revisions: {
+      ...structuredClone(commerceProjectDocument.revisions),
+      [nextRevisionId]: {
+        id: nextRevisionId,
+        parentIds: [commerceProjectIds.leftRevision],
+        snapshot: applied.value.snapshot,
+        evidence: { kind: "operation", operation },
+        message: "Rename customer name",
+        createdAt: "2026-08-29T00:01:00.000Z",
+      },
+    },
+    branches: {
+      ...structuredClone(commerceProjectDocument.branches),
+      [commerceProjectIds.leftBranch]: {
+        ...structuredClone(
+          commerceProjectDocument.branches[commerceProjectIds.leftBranch]!,
+        ),
+        headRevisionId: nextRevisionId,
+      },
+    },
+  };
+}
+
+function workingBuffer(): WorkingBufferRecord {
+  return {
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    baseRevisionId: commerceProjectIds.leftRevision,
+    sql: "CREATE TABLE public.broken (;",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T00:00:00.000Z",
+  };
+}
+
 describe.each([
   ["memory", memoryHarness],
   ["indexeddb", indexedDbHarness],
@@ -275,6 +329,50 @@ describe.each([
     expect(Object.keys(reloaded!.revisions)).toEqual(
       Object.keys(commerceProjectDocument.revisions),
     );
+  });
+
+  test("commits a revision document and removes its branch buffer as one transition", async () => {
+    const repository = track(createHarness());
+    const buffer = workingBuffer();
+    const next = revisionDocument();
+    await repository.save(commerceProjectDocument);
+    await repository.saveWorkingBuffer(buffer);
+
+    await repository.commitRevision(next, commerceProjectIds.leftBranch);
+
+    await expect(repository.load(commerceProjectIds.project)).resolves.toEqual(next);
+    await expect(
+      repository.loadWorkingBuffer(
+        commerceProjectIds.project,
+        commerceProjectIds.leftBranch,
+      ),
+    ).resolves.toBeNull();
+  });
+
+  test("preserves both history and the branch buffer when a revision transition fails", async () => {
+    const repository = track(createHarness());
+    const buffer = workingBuffer();
+    const invalid = { ...revisionDocument(), name: "" };
+    await repository.save(commerceProjectDocument);
+    await repository.saveWorkingBuffer(buffer);
+
+    await expect(
+      repository.commitRevision(invalid, commerceProjectIds.leftBranch),
+    ).rejects.toMatchObject({
+      name: "RepositoryFailure",
+      operation: "commit-revision",
+      reason: "invalid-project-document",
+    });
+
+    await expect(repository.load(commerceProjectIds.project)).resolves.toEqual(
+      commerceProjectDocument,
+    );
+    await expect(
+      repository.loadWorkingBuffer(
+        commerceProjectIds.project,
+        commerceProjectIds.leftBranch,
+      ),
+    ).resolves.toEqual(buffer);
   });
 
   test("lists updated projects first and breaks ties by code-unit id order", async () => {

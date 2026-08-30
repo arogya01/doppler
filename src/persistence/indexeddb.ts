@@ -227,6 +227,37 @@ export class IndexedDbProjectRepository implements ProjectRepository {
     });
   }
 
+  async commitRevision(
+    document: ProjectDocumentV1,
+    branchId: BranchId,
+  ): Promise<void> {
+    const parsed = await validateProjectDocumentIntegrity(document);
+    if (!parsed.ok) {
+      throw new RepositoryFailure(
+        "commit-revision",
+        "invalid-project-document",
+      );
+    }
+    const row: StoredProjectRow = {
+      id: parsed.value.id,
+      name: parsed.value.name,
+      updatedAt: parsed.value.updatedAt,
+      document: structuredClone(parsed.value),
+    };
+
+    await this.#withDatabase("commit-revision", async (database, tables) => {
+      await database.transaction(
+        "rw",
+        tables.projects,
+        tables.workingBuffers,
+        async () => {
+          await tables.projects.put(row);
+          await tables.workingBuffers.delete([parsed.value.id, branchId]);
+        },
+      );
+    });
+  }
+
   async loadWorkingBuffer(
     projectId: ProjectId,
     branchId: BranchId,
