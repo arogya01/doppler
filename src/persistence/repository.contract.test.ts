@@ -407,6 +407,45 @@ describe.each([
   });
 });
 
+test("indexeddb rolls back the project put when branch-buffer deletion fails", async () => {
+  const name = uniqueDatabaseName();
+  const dependencies = {
+    indexedDB: new IDBFactory(),
+    IDBKeyRange,
+    beforeCommitRevisionBufferDelete() {
+      throw new Error("injected buffer deletion failure");
+    },
+  } satisfies IndexedDbDependencies;
+  const repository = track({
+    repository: new IndexedDbProjectRepository(name, dependencies),
+    cleanup: () => deleteDatabase(name, dependencies),
+  });
+  const buffer = workingBuffer();
+  await repository.save(commerceProjectDocument);
+  await repository.saveWorkingBuffer(buffer);
+
+  await expect(
+    repository.commitRevision(
+      revisionDocument(),
+      commerceProjectIds.leftBranch,
+    ),
+  ).rejects.toMatchObject({
+    name: "RepositoryFailure",
+    operation: "commit-revision",
+    reason: "indexeddb-failure",
+  });
+
+  await expect(repository.load(commerceProjectIds.project)).resolves.toEqual(
+    commerceProjectDocument,
+  );
+  await expect(
+    repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).resolves.toEqual(buffer);
+});
+
 interface RawProjectRow {
   readonly id: string;
   readonly name: string;

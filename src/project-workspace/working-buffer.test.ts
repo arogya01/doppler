@@ -80,3 +80,11 @@ test("parseWorkingBuffer accepts inclusive selection and pane-width boundaries",
   };
   expect(parseWorkingBuffer(buffer)).toEqual({ ok: true, value: buffer });
 });
+
+test("parseWorkingBuffer round-trips a fractional browser scroll offset", () => {
+  const buffer = {
+    ...validBuffer(),
+    editorSelection: { from: 7, to: 12, scrollTop: 12.5 },
+  };
+  expect(parseWorkingBuffer(buffer)).toEqual({ ok: true, value: buffer });
+});

@@ -120,7 +120,6 @@ const projectView: Extract<WorkspaceView, { kind: "project-home" }> = {
       ageLabel: "0 minutes ago",
       sourceRevisionId: conflictScenario.pins.right.revisionId,
       targetRevisionId: conflictScenario.pins.left.revisionId,
-      finalizedRevisionId: null,
     },
   ],
   recentRevisions: [
@@ -205,14 +204,23 @@ function branchComparisonView(
 }
 
 type WorkbenchView = Extract<WorkspaceView, { kind: "workbench" }>;
+type WorkingBufferAnalysis = WorkbenchView["analysis"];
+type AnalysisSharedFields = Pick<
+  WorkingBufferAnalysis,
+  | "buffer"
+  | "outOfDate"
+  | "diagnostics"
+  | "identityQuestions"
+  | "changeCount"
+  | "objectRanges"
+  | "revisionBlockers"
+>;
 
-function workbenchView(
-  analysis: Partial<WorkbenchView["analysis"]> = {},
-  view: Partial<Omit<WorkbenchView, "analysis" | "kind">> = {},
-): WorkbenchView {
-  const main = projectView.branches.find((branch) => branch.name === "main")!;
+function analysisSharedFields(
+  overrides: Partial<AnalysisSharedFields> = {},
+): AnalysisSharedFields {
   const source = projectView.branches.find((branch) => branch.name === "checkout")!;
-  const baseAnalysis: WorkbenchView["analysis"] = {
+  return {
     buffer: {
       projectId: projectView.projectId,
       branchId: source.id,
@@ -224,17 +232,150 @@ function workbenchView(
       updatedAt: "2026-08-29T00:00:00.000Z",
     },
     outOfDate: false,
-    state: "clean",
     diagnostics: [],
     identityQuestions: [],
-    candidateSnapshot: null,
-    workingChanges: null,
     changeCount: 0,
     objectRanges: [],
-    revisionBlockers: [{ kind: "no-working-changes" }],
+    revisionBlockers: [],
+    ...overrides,
+  };
+}
+
+function unchangedSnapshotDiff() {
+  return {
+    base: commerceValidatedSnapshot,
+    target: commerceValidatedSnapshot,
+    changes: [],
+  };
+}
+
+function cleanAnalysis(): Extract<
+  WorkingBufferAnalysis,
+  { readonly state: "clean" }
+> {
+  return {
+    ...analysisSharedFields({
+      revisionBlockers: [{ kind: "no-working-changes" }],
+    }),
+    state: "clean",
+    candidateSnapshot: commerceValidatedSnapshot,
+    workingChanges: unchangedSnapshotDiff(),
     migrationSql: null,
     migrationBlocker: "No working changes.",
   };
+}
+
+function invalidSqlAnalysis(): Extract<
+  WorkingBufferAnalysis,
+  { readonly state: "invalid-sql" }
+> {
+  return {
+    ...analysisSharedFields({
+      diagnostics: [
+        { kind: "sql-syntax", message: "SQL parsing failed.", position: 12 },
+      ],
+      revisionBlockers: [{ kind: "sql-parse-failed" }],
+    }),
+    state: "invalid-sql",
+    candidateSnapshot: null,
+    workingChanges: null,
+    migrationSql: null,
+    migrationBlocker: "SQL parsing failed.",
+  };
+}
+
+function unsupportedSqlAnalysis(): Extract<
+  WorkingBufferAnalysis,
+  { readonly state: "unsupported-sql" }
+> {
+  return {
+    ...analysisSharedFields({
+      diagnostics: [
+        {
+          kind: "unsupported-sql",
+          message: "CREATE VIEW is not supported.",
+        },
+      ],
+      revisionBlockers: [{ kind: "unsupported-sql" }],
+    }),
+    state: "unsupported-sql",
+    candidateSnapshot: null,
+    workingChanges: null,
+    migrationSql: null,
+    migrationBlocker: "Unsupported SQL.",
+  };
+}
+
+function invalidSchemaAnalysis(): Extract<
+  WorkingBufferAnalysis,
+  { readonly state: "invalid-schema" }
+> {
+  return {
+    ...analysisSharedFields({
+      diagnostics: [{ kind: "invalid-schema", problems: [] }],
+      revisionBlockers: [{ kind: "invalid-candidate-snapshot" }],
+    }),
+    state: "invalid-schema",
+    candidateSnapshot: null,
+    workingChanges: null,
+    migrationSql: null,
+    migrationBlocker: "The candidate snapshot is invalid.",
+  };
+}
+
+function unresolvedIdentityAnalysis(
+  question: Extract<
+    WorkingBufferAnalysis,
+    { readonly state: "unresolved-identity-question" }
+  >["identityQuestions"][number],
+): Extract<
+  WorkingBufferAnalysis,
+  { readonly state: "unresolved-identity-question" }
+> {
+  return {
+    ...analysisSharedFields({
+      diagnostics: [{ kind: "identity-question", question }],
+      identityQuestions: [question],
+      revisionBlockers: [{ kind: "unresolved-identity-question" }],
+    }),
+    state: "unresolved-identity-question",
+    candidateSnapshot: commerceValidatedSnapshot,
+    workingChanges: unchangedSnapshotDiff(),
+    migrationSql: null,
+    migrationBlocker: "Unresolved identity question.",
+  };
+}
+
+function outOfDateAnalysis(): Extract<
+  WorkingBufferAnalysis,
+  { readonly state: "out-of-date" }
+> {
+  return {
+    ...analysisSharedFields({
+      outOfDate: true,
+      diagnostics: [
+        {
+          kind: "out-of-date",
+          baseRevisionId: commerceProjectIds.baseRevision,
+          branchHeadRevisionId: commerceProjectIds.leftRevision,
+        },
+      ],
+      revisionBlockers: [{ kind: "out-of-date" }],
+    }),
+    state: "out-of-date",
+    candidateSnapshot: commerceValidatedSnapshot,
+    workingChanges: unchangedSnapshotDiff(),
+    migrationSql: null,
+    migrationBlocker: "Working buffer is out of date.",
+  };
+}
+
+function workbenchView(
+  analysis: WorkingBufferAnalysis = cleanAnalysis(),
+  view: Partial<Omit<WorkbenchView, "analysis" | "kind">> = {},
+): WorkbenchView {
+  const main = projectView.branches.find((branch) => branch.name === "main")!;
+  const source = projectView.branches.find((branch) => branch.name === "checkout")!;
   return {
     kind: "workbench",
     projectId: projectView.projectId,
@@ -245,7 +386,7 @@ function workbenchView(
     defaultTargetBranchName: main.name,
     aheadCount: 1,
     behindCount: 0,
-    analysis: { ...baseAnalysis, ...analysis },
+    analysis,
     branches: projectView.branches.map(({ id, name }) => ({ id, name })),
     validationLabel: "Schema valid",
     headSnapshot: commerceValidatedSnapshot,
@@ -258,10 +399,12 @@ function workbenchView(
 }
 
 const customersIndex = commerceValidatedSnapshot.objects[commerceIds.customersNameIndex]!;
-const workbenchViewWithValidChanges = workbenchView({
+const validWorkingChangesAnalysis: Extract<
+  WorkingBufferAnalysis,
+  { readonly state: "valid-working-changes" }
+> = {
+  ...analysisSharedFields({ changeCount: 1 }),
   state: "valid-working-changes",
-  changeCount: 1,
-  revisionBlockers: [],
   candidateSnapshot: commerceValidatedSnapshot,
   workingChanges: {
     base: commerceValidatedSnapshot,
@@ -276,9 +419,13 @@ const workbenchViewWithValidChanges = workbenchView({
       },
     ],
   },
-  migrationSql: 'CREATE INDEX "customers_name_idx" ON "public"."customers" ("name");',
+  migrationSql:
+    'CREATE INDEX "customers_name_idx" ON "public"."customers" ("name");',
   migrationBlocker: null,
-});
+};
+const workbenchViewWithValidChanges = workbenchView(
+  validWorkingChangesAnalysis,
+);
 const workbenchViewClean = workbenchView();
 
 function reviewerWorkspace() {
@@ -2177,11 +2324,7 @@ test("workbench states name blockers without leaving the editor", async () => {
     {
       name: "invalid SQL",
       view: workbenchView(
-        {
-          state: "invalid-sql",
-          diagnostics: [{ kind: "sql-syntax", message: "SQL parsing failed.", position: 12 }],
-          revisionBlockers: [{ kind: "sql-parse-failed" }],
-        },
+        invalidSqlAnalysis(),
         { validationLabel: "Needs attention" },
       ),
       blocker: "SQL parsing failed.",
@@ -2190,11 +2333,7 @@ test("workbench states name blockers without leaving the editor", async () => {
     {
       name: "unsupported SQL",
       view: workbenchView(
-        {
-          state: "unsupported-sql",
-          diagnostics: [{ kind: "unsupported-sql", message: "CREATE VIEW is not supported." }],
-          revisionBlockers: [{ kind: "unsupported-sql" }],
-        },
+        unsupportedSqlAnalysis(),
         { validationLabel: "Needs attention" },
       ),
       blocker: "Unsupported SQL.",
@@ -2203,11 +2342,7 @@ test("workbench states name blockers without leaving the editor", async () => {
     {
       name: "invalid schema",
       view: workbenchView(
-        {
-          state: "invalid-schema",
-          diagnostics: [{ kind: "invalid-schema", problems: [] }],
-          revisionBlockers: [{ kind: "invalid-candidate-snapshot" }],
-        },
+        invalidSchemaAnalysis(),
         { validationLabel: "Needs attention" },
       ),
       blocker: "The candidate snapshot is invalid.",
@@ -2216,13 +2351,7 @@ test("workbench states name blockers without leaving the editor", async () => {
     {
       name: "identity question",
       view: workbenchView(
-        {
-          state: "unresolved-identity-question",
-          identityQuestions: [identityQuestion],
-          diagnostics: [{ kind: "identity-question", question: identityQuestion }],
-          revisionBlockers: [{ kind: "unresolved-identity-question" }],
-          candidateSnapshot: commerceValidatedSnapshot,
-        },
+        unresolvedIdentityAnalysis(identityQuestion),
         { validationLabel: "Needs attention" },
       ),
       blocker: "Unresolved identity question.",
@@ -2231,18 +2360,7 @@ test("workbench states name blockers without leaving the editor", async () => {
     {
       name: "out of date",
       view: workbenchView(
-        {
-          state: "out-of-date",
-          outOfDate: true,
-          diagnostics: [
-            {
-              kind: "out-of-date",
-              baseRevisionId: commerceProjectIds.baseRevision,
-              branchHeadRevisionId: commerceProjectIds.leftRevision,
-            },
-          ],
-          revisionBlockers: [{ kind: "out-of-date" }],
-        },
+        outOfDateAnalysis(),
         { validationLabel: "Needs attention" },
       ),
       blocker: "Working buffer is out of date.",
@@ -2293,7 +2411,7 @@ test("revision bar is busy while create-revision runs", async () => {
   await act(async () => {
     finish({
       ok: true,
-      view: { ...workbenchViewClean, analysis: { ...workbenchViewClean.analysis, state: "clean", changeCount: 0 } },
+      view: workbenchViewClean,
     });
   });
   expect(await screen.findByRole("button", { name: "Create revision" })).toBeDisabled();

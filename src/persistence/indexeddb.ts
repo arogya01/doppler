@@ -17,6 +17,7 @@ export interface IndexedDbDependencies {
   readonly indexedDB: IDBFactory;
   readonly IDBKeyRange: typeof IDBKeyRange;
   readonly addons?: DexieOptions["addons"];
+  readonly beforeCommitRevisionBufferDelete?: () => void | Promise<void>;
 }
 
 interface StoredProjectRow {
@@ -252,6 +253,7 @@ export class IndexedDbProjectRepository implements ProjectRepository {
         tables.workingBuffers,
         async () => {
           await tables.projects.put(row);
+          await this.dependencies.beforeCommitRevisionBufferDelete?.();
           await tables.workingBuffers.delete([parsed.value.id, branchId]);
         },
       );

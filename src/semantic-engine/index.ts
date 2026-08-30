@@ -14,6 +14,7 @@ export {
 } from "./ids";
 export {
   objectAddress,
+  objectAddressParts,
   type ColumnObject,
   type DatabaseObject,
   type ForeignKeyObject,

@@ -124,13 +124,22 @@ interface WorkingBufferAnalysisBase {
   >[];
 }
 
-interface SnapshotlessWorkingBufferAnalysis {
-  readonly state: "invalid-sql" | "unsupported-sql" | "invalid-schema";
+interface SnapshotlessWorkingBufferAnalysis<
+  State extends "invalid-sql" | "unsupported-sql" | "invalid-schema",
+> {
+  readonly state: State;
   readonly candidateSnapshot: null;
   readonly workingChanges: null;
 }
 
-interface SnapshotWorkingBufferAnalysis {
+interface SnapshotWorkingBufferAnalysis<
+  State extends
+    | "clean"
+    | "valid-working-changes"
+    | "unresolved-identity-question"
+    | "out-of-date",
+> {
+  readonly state: State;
   readonly candidateSnapshot: ValidatedSchemaSnapshot;
   readonly workingChanges: SemanticDiff;
 }
@@ -147,18 +156,20 @@ interface AvailableWorkingBufferMigration {
 
 export type WorkingBufferAnalysis = WorkingBufferAnalysisBase &
   (
-    | (SnapshotlessWorkingBufferAnalysis & BlockedWorkingBufferMigration)
-    | (SnapshotWorkingBufferAnalysis &
-        BlockedWorkingBufferMigration & {
-          readonly state:
-            | "clean"
-            | "unresolved-identity-question"
-            | "out-of-date";
-        })
-    | (SnapshotWorkingBufferAnalysis &
-        {
-          readonly state: "valid-working-changes";
-        } & (
+    | (SnapshotlessWorkingBufferAnalysis<"invalid-sql"> &
+        BlockedWorkingBufferMigration)
+    | (SnapshotlessWorkingBufferAnalysis<"unsupported-sql"> &
+        BlockedWorkingBufferMigration)
+    | (SnapshotlessWorkingBufferAnalysis<"invalid-schema"> &
+        BlockedWorkingBufferMigration)
+    | (SnapshotWorkingBufferAnalysis<"clean"> &
+        BlockedWorkingBufferMigration)
+    | (SnapshotWorkingBufferAnalysis<"unresolved-identity-question"> &
+        BlockedWorkingBufferMigration)
+    | (SnapshotWorkingBufferAnalysis<"out-of-date"> &
+        BlockedWorkingBufferMigration)
+    | (SnapshotWorkingBufferAnalysis<"valid-working-changes"> &
+        (
           | BlockedWorkingBufferMigration
           | AvailableWorkingBufferMigration
         ))
@@ -198,7 +209,7 @@ const editorSelectionSchema = z
   .object({
     from: z.number().int().nonnegative(),
     to: z.number().int().nonnegative(),
-    scrollTop: z.number().int().nonnegative(),
+    scrollTop: z.number().nonnegative(),
   })
   .strict()
   .refine((selection) => selection.from <= selection.to, {

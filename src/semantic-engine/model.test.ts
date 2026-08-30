@@ -3,6 +3,7 @@ import {
   branchId,
   conflictId,
   objectAddress,
+  objectAddressParts,
   objectId,
   projectId,
   proposalId,
@@ -1579,6 +1580,40 @@ test("derives a table address from a validated snapshot", () => {
     ok: true,
     value: ["public", "customers"],
   });
+});
+
+test("address parts derive owned-object addresses before snapshot validation", () => {
+  const parentId = objectId("table_address_parts");
+  const childId = objectId("column_address_parts");
+  const child: DatabaseObject = {
+    id: childId,
+    kind: "column",
+    namespace: "public",
+    name: "email",
+    parentId,
+    dataType: "text",
+    nullable: false,
+    position: 0,
+  };
+  const snapshot: SchemaSnapshot = {
+    formatVersion: 1,
+    objects: {
+      [parentId]: {
+        id: parentId,
+        kind: "table",
+        namespace: "public",
+        name: "customers",
+        columnIds: [childId],
+      },
+      [childId]: child,
+    },
+  };
+
+  expect(objectAddressParts(snapshot, child)).toEqual([
+    "public",
+    "customers",
+    "email",
+  ]);
 });
 
 test("address reports a requested ID absent from a validated snapshot", () => {

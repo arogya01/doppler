@@ -375,6 +375,78 @@ test("refresh-proposal clears stale resolutions and persists conflicts that can 
   );
 });
 
+test("refresh-proposal preserves stored review state when semantic re-analysis fails", async () => {
+  const engine = createSemanticEngine(objectKindRegistry);
+  let failMergeAnalysis = false;
+  const failingEngine: SemanticEngine = {
+    applyOperation: engine.applyOperation,
+    compareSnapshots: engine.compareSnapshots,
+    analyzeMerge(input) {
+      return failMergeAnalysis
+        ? {
+            ok: false,
+            problems: [{ kind: "missing-object", objectId: commerceIds.orders }],
+          }
+        : engine.analyzeMerge(input);
+    },
+  };
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({
+    repository,
+    semanticEngine: failingEngine,
+  });
+  const id = proposalId("proposal_failed_refresh");
+  await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: id,
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
+    updatedAt: "2026-08-29T05:10:00.000Z",
+  });
+  await resolveCommerceDemoConflict(
+    workspace,
+    id,
+    "2026-08-29T05:10:30.000Z",
+  );
+  await commitSchemaAction(workspace, {
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    operation: {
+      kind: "rename-object",
+      objectId: commerceIds.orders,
+      name: "purchase_orders",
+    },
+    revisionId: revisionId("revision_failed_refresh_head"),
+    message: "Rename orders",
+    createdAt: "2026-08-29T05:11:00.000Z",
+    updatedAt: "2026-08-29T05:11:00.000Z",
+  });
+  const before = await repository.load(commerceProjectIds.project);
+  if (!before) throw new Error("Expected stored project before refresh");
+  const storedProposal = structuredClone(before.proposals[id]);
+  const savesBeforeRefresh = repository.saveCount;
+  failMergeAnalysis = true;
+
+  expect(await workspace.execute({
+    kind: "refresh-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: id,
+    updatedAt: "2026-08-29T05:12:00.000Z",
+  })).toMatchObject({
+    ok: false,
+    problems: [{ kind: "semantic-calculation-failed" }],
+  });
+
+  const after = await repository.load(commerceProjectIds.project);
+  expect(after?.proposals[id]).toEqual(storedProposal);
+  expect(after?.updatedAt).toBe(before.updatedAt);
+  expect(repository.saveCount).toBe(savesBeforeRefresh);
+});
+
 test("finalize-merge rejects an out-of-date proposal without writing a revision", async () => {
   const repository = new CountingRepository(
     new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),

@@ -12,15 +12,15 @@ import type {
   SemanticResult,
   ValidatedSchemaSnapshot,
 } from "../semantic-engine";
-import { objectOwnerId } from "../semantic-engine/model";
+import {
+  objectAddressParts,
+  objectOwnerId,
+} from "../semantic-engine/model";
 import type {
   IdentityDecision,
   IdentityPairRef,
 } from "../semantic-engine/identity-decision";
-import {
-  databaseObjectAddress,
-  databaseObjectAddressKey,
-} from "./object-address";
+import { databaseObjectAddressKey } from "./object-address";
 
 export interface ReconcileCandidateInput {
   readonly base: ValidatedSchemaSnapshot;
@@ -126,7 +126,7 @@ function findByAddress(
 ): DatabaseObject | undefined {
   return Object.values(snapshot.objects).find((object) => {
     if (object.kind !== kind) return false;
-    const objectAddress = databaseObjectAddress(snapshot, object);
+    const objectAddress = objectAddressParts(snapshot, object);
     return objectAddress !== undefined && addressesEqual(objectAddress, address);
   });
 }
@@ -294,8 +294,8 @@ function identityQuestions(
       if (!shouldOfferIdentityQuestion(evidence, established, removed, added)) {
         continue;
       }
-      const establishedAddress = databaseObjectAddress(base, established);
-      const candidateAddress = databaseObjectAddress(snapshot, candidate);
+      const establishedAddress = objectAddressParts(base, established);
+      const candidateAddress = objectAddressParts(snapshot, candidate);
       if (!establishedAddress || !candidateAddress) continue;
       const covered = decisions.some((decision) =>
         decisionCovers(decision, established.id, candidateAddress),

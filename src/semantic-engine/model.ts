@@ -207,7 +207,7 @@ function ownershipHasCycle(
   return false;
 }
 
-function objectAddressParts(
+export function objectAddressParts(
   snapshot: SchemaSnapshot,
   object: DatabaseObject,
 ): readonly string[] | undefined {
