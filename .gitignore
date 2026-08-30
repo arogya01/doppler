@@ -7,5 +7,9 @@ test-results/
 .DS_Store
 *.local
 
-# Project-local implementation worktrees
+# Project-local implementation worktrees and scratch directories
 .worktrees/
+.arena/
+.superpowers/
+.pnpm-store/
+.vercel/

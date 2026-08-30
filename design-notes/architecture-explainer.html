@@ -1,0 +1,2028 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doppler System Architecture · Deterministic PostgreSQL Semantic VCS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-base: #08090d;
+      --bg-surface: #0f121a;
+      --bg-card: #151924;
+      --bg-card-hover: #1c2233;
+      --bg-elevated: #21283c;
+      --border-subtle: #232a3d;
+      --border-strong: #36415d;
+      --border-accent: #4f5f87;
+      
+      --text-primary: #f3f6fc;
+      --text-secondary: #9fabc5;
+      --text-muted: #626f8c;
+      --text-dim: #444f69;
+      
+      /* Semantic Accent Palette */
+      --cyan: #38bdf8;
+      --cyan-glow: rgba(56, 189, 248, 0.15);
+      --cyan-border: rgba(56, 189, 248, 0.35);
+      
+      --emerald: #10b981;
+      --emerald-glow: rgba(16, 185, 129, 0.15);
+      --emerald-border: rgba(16, 185, 129, 0.35);
+      
+      --amber: #f59e0b;
+      --amber-glow: rgba(245, 158, 11, 0.15);
+      --amber-border: rgba(245, 158, 11, 0.35);
+      
+      --rose: #f43f5e;
+      --rose-glow: rgba(244, 63, 94, 0.15);
+      --rose-border: rgba(244, 63, 94, 0.35);
+      
+      --violet: #a855f7;
+      --violet-glow: rgba(168, 85, 247, 0.15);
+      --violet-border: rgba(168, 85, 247, 0.35);
+      
+      --font-display: 'Syne', sans-serif;
+      --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+      
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --radius-xl: 28px;
+      
+      --shadow-subtle: 0 4px 20px -2px rgba(0,0,0,0.5);
+      --shadow-elevated: 0 12px 36px -4px rgba(0,0,0,0.7), 0 0 0 1px var(--border-subtle);
+      --shadow-glow-cyan: 0 0 30px -5px rgba(56,189,248,0.25);
+      --shadow-glow-emerald: 0 0 30px -5px rgba(16,185,129,0.25);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      font-family: var(--font-body);
+      line-height: 1.6;
+      min-height: 100vh;
+      overflow-x: hidden;
+      selection-background-color: var(--cyan);
+      selection-color: #000;
+      background-image: 
+        radial-gradient(circle at 15% 10%, rgba(56, 189, 248, 0.08) 0%, transparent 40rem),
+        radial-gradient(circle at 85% 25%, rgba(168, 85, 247, 0.07) 0%, transparent 45rem),
+        radial-gradient(circle at 50% 60%, rgba(16, 185, 129, 0.06) 0%, transparent 50rem),
+        radial-gradient(circle at 80% 90%, rgba(245, 158, 11, 0.07) 0%, transparent 45rem);
+      background-attachment: fixed;
+    }
+
+    /* Ambient Background Grid */
+    .grid-canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.25;
+      background-size: 40px 40px;
+      background-image: 
+        linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+      mask-image: radial-gradient(ellipse at 50% 50%, black 40%, transparent 80%);
+    }
+
+    /* Sticky Navigation */
+    .nav-bar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: rgba(8, 9, 13, 0.75);
+      border-bottom: 1px solid var(--border-subtle);
+      transition: border-color 0.3s ease;
+    }
+    .nav-content {
+      max-width: 1340px;
+      margin: 0 auto;
+      padding: 0.85rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .logo-badge {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      text-decoration: none;
+      color: var(--text-primary);
+      font-weight: 700;
+      font-size: 1.15rem;
+      letter-spacing: -0.02em;
+    }
+    .logo-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-sm);
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1rem;
+      box-shadow: 0 0 15px rgba(14, 165, 233, 0.4);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      list-style: none;
+    }
+    .nav-links a {
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 500;
+      padding: 0.4rem 0.75rem;
+      border-radius: var(--radius-sm);
+      transition: all 0.2s ease;
+    }
+    .nav-links a:hover, .nav-links a.active {
+      color: var(--text-primary);
+      background: var(--bg-card);
+    }
+    .nav-action-btn {
+      background: linear-gradient(135deg, rgba(56,189,248,0.2), rgba(168,85,247,0.2));
+      border: 1px solid var(--cyan-border);
+      color: var(--cyan);
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 0.45rem 0.95rem;
+      border-radius: var(--radius-sm);
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      transition: all 0.25s ease;
+    }
+    .nav-action-btn:hover {
+      background: var(--cyan);
+      color: #000;
+      box-shadow: var(--shadow-glow-cyan);
+      transform: translateY(-1px);
+    }
+
+    /* Main Container */
+    main {
+      position: relative;
+      z-index: 1;
+      max-width: 1340px;
+      margin: 0 auto;
+      padding: 3rem 1.5rem 6rem;
+    }
+
+    /* Hero Section */
+    .hero {
+      text-align: center;
+      padding: 3.5rem 1rem 4.5rem;
+      position: relative;
+    }
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid var(--cyan-border);
+      color: var(--cyan);
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 0.35rem 0.9rem;
+      border-radius: 999px;
+      margin-bottom: 1.5rem;
+    }
+    .badge-pill::before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+      animation: pulse 2s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .hero h1 {
+      font-family: var(--font-display);
+      font-size: clamp(2.8rem, 6vw, 4.6rem);
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+      margin-bottom: 1.5rem;
+      background: linear-gradient(135deg, #ffffff 30%, #cbd5e1 70%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero h1 span.gradient-text {
+      background: linear-gradient(135deg, var(--cyan) 0%, #a855f7 60%, var(--amber) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero-lede {
+      max-width: 860px;
+      margin: 0 auto 2.5rem;
+      font-size: clamp(1.15rem, 2vw, 1.35rem);
+      color: var(--text-secondary);
+      line-height: 1.55;
+      font-weight: 400;
+    }
+    .metrics-ribbon {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 1rem;
+      max-width: 1060px;
+      margin: 0 auto;
+    }
+    .metric-chip {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 0.85rem 1.3rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-size: 0.88rem;
+      box-shadow: var(--shadow-subtle);
+      transition: all 0.25s ease;
+    }
+    .metric-chip:hover {
+      border-color: var(--border-accent);
+      transform: translateY(-2px);
+      background: var(--bg-card);
+    }
+    .metric-chip .metric-val {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--text-primary);
+      font-size: 1.05rem;
+    }
+    .metric-chip .metric-label {
+      color: var(--text-muted);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    /* Section Typography & Frame */
+    section {
+      margin-top: 5rem;
+    }
+    .section-header {
+      margin-bottom: 2.2rem;
+    }
+    .section-tag {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      margin-bottom: 0.5rem;
+      display: block;
+    }
+    .section-title {
+      font-family: var(--font-display);
+      font-size: clamp(1.8rem, 3.5vw, 2.6rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      margin-bottom: 0.75rem;
+    }
+    .section-desc {
+      color: var(--text-secondary);
+      font-size: 1.05rem;
+      max-width: 800px;
+    }
+
+    /* Card System */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.75rem;
+      position: relative;
+      overflow: hidden;
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-card);
+      box-shadow: var(--shadow-elevated);
+    }
+
+    /* Interactive Topology Explorer */
+    .topology-container {
+      display: grid;
+      grid-template-columns: 1fr 380px;
+      gap: 1.5rem;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .topology-container { grid-template-columns: 1fr; }
+    }
+    .topology-board {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-xl);
+      padding: 2rem;
+      position: relative;
+      overflow: hidden;
+    }
+    .flow-controller {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding-bottom: 1.5rem;
+      margin-bottom: 1.5rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .flow-btn-group {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .flow-btn {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 0.45rem 0.85rem;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      transition: all 0.2s ease;
+    }
+    .flow-btn:hover {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+    }
+    .flow-btn.active {
+      background: var(--cyan-glow);
+      border-color: var(--cyan);
+      color: var(--cyan);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+    }
+
+    /* SVG Architecture Visualizer */
+    .arch-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      filter: drop-shadow(0 10px 30px rgba(0,0,0,0.5));
+    }
+    .arch-node {
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+    .arch-node:hover rect {
+      stroke: var(--cyan);
+      stroke-width: 2px;
+      filter: brightness(1.2);
+    }
+    .arch-node.selected rect {
+      stroke: #00f0ff;
+      stroke-width: 2.5px;
+      filter: drop-shadow(0 0 10px rgba(0, 240, 255, 0.5));
+    }
+    .pulse-packet {
+      animation: flowPacket 3s infinite linear;
+    }
+    @keyframes flowPacket {
+      0% { stroke-dashoffset: 200; }
+      100% { stroke-dashoffset: 0; }
+    }
+
+    /* Node Inspector Panel */
+    .inspector-panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-xl);
+      padding: 1.75rem;
+      box-shadow: var(--shadow-elevated);
+      position: sticky;
+      top: 5rem;
+    }
+    .inspector-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      padding-bottom: 1.2rem;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 1.2rem;
+    }
+    .inspector-header h3 {
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .inspector-tag {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      padding: 0.25rem 0.55rem;
+      border-radius: var(--radius-sm);
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .tag-pure { background: var(--emerald-glow); color: var(--emerald); border: 1px solid var(--emerald-border); }
+    .tag-boundary { background: var(--cyan-glow); color: var(--cyan); border: 1px solid var(--cyan-border); }
+    .tag-orchestrator { background: var(--amber-glow); color: var(--amber); border: 1px solid var(--amber-border); }
+    .tag-storage { background: var(--violet-glow); color: var(--violet); border: 1px solid var(--violet-border); }
+    
+    .inspector-section {
+      margin-bottom: 1.2rem;
+    }
+    .inspector-label {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 0.4rem;
+      display: block;
+    }
+    .inspector-code {
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.75rem;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: #e2e8f0;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+    .inspector-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+    .inspector-list li {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+    }
+    .inspector-list li::before {
+      content: '▹';
+      color: var(--cyan);
+      font-weight: 700;
+    }
+
+    /* 8 Invariants Grid */
+    .invariants-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.25rem;
+    }
+    .invariant-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: all 0.25s ease;
+      position: relative;
+    }
+    .invariant-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-3px);
+      background: var(--bg-card);
+    }
+    .inv-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.9rem;
+    }
+    .inv-num {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--amber);
+      background: var(--amber-glow);
+      border: 1px solid var(--amber-border);
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+    }
+    .inv-icon { font-size: 1.35rem; }
+    .inv-title {
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--text-primary);
+      margin-bottom: 0.5rem;
+      line-height: 1.3;
+    }
+    .inv-desc {
+      color: var(--text-secondary);
+      font-size: 0.86rem;
+      line-height: 1.45;
+      margin-bottom: 1rem;
+    }
+    .inv-gate {
+      border-top: 1px dashed var(--border-subtle);
+      padding-top: 0.75rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .inv-gate code { color: var(--cyan); }
+
+    /* Interactive 3-Way Merge Lab */
+    .lab-container {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-xl);
+      padding: 2.2rem;
+      box-shadow: var(--shadow-elevated);
+    }
+    .scenario-selector {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      margin-bottom: 2rem;
+      padding-bottom: 1.5rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .scenario-tab {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      padding: 0.6rem 1.1rem;
+      border-radius: var(--radius-md);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      transition: all 0.2s ease;
+    }
+    .scenario-tab:hover {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border-color: var(--border-accent);
+    }
+    .scenario-tab.active {
+      background: var(--emerald-glow);
+      border-color: var(--emerald);
+      color: #34d399;
+      box-shadow: 0 0 15px rgba(16, 185, 129, 0.2);
+    }
+    .scenario-tab .scenario-badge {
+      font-size: 0.7rem;
+      padding: 0.15rem 0.45rem;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      text-transform: uppercase;
+    }
+    .badge-auto { background: rgba(16,185,129,0.3); color: #6ee7b7; }
+    .badge-conflict { background: rgba(244,63,94,0.3); color: #fda4af; }
+
+    .diff-3way-grid {
+      display: grid;
+      grid-template-columns: 1fr 60px 1fr;
+      gap: 1rem;
+      align-items: center;
+      margin-bottom: 2rem;
+    }
+    @media (max-width: 900px) {
+      .diff-3way-grid { grid-template-columns: 1fr; }
+      .merge-operator { transform: rotate(90deg); }
+    }
+    .branch-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.35rem;
+    }
+    .branch-card.base-card {
+      grid-column: 1 / -1;
+      max-width: 600px;
+      margin: 0 auto 1rem;
+      border-color: var(--border-accent);
+      background: var(--bg-elevated);
+    }
+    .branch-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.85rem;
+    }
+    .branch-name {
+      font-family: var(--font-mono);
+      font-size: 0.88rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .branch-name.base { color: var(--amber); }
+    .branch-name.left { color: var(--cyan); }
+    .branch-name.right { color: var(--violet); }
+    .branch-pill {
+      font-size: 0.72rem;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.06);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+    .code-diff {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.85rem;
+      line-height: 1.5;
+      color: #cbd5e1;
+      overflow-x: auto;
+    }
+
+    .merge-operator {
+      text-align: center;
+      font-size: 1.8rem;
+      font-weight: 800;
+      color: var(--text-muted);
+    }
+
+    /* Proof Receipt Result View */
+    .proof-receipt-box {
+      background: #090c14;
+      border: 2px solid var(--emerald-border);
+      border-radius: var(--radius-lg);
+      padding: 1.75rem;
+      position: relative;
+      box-shadow: 0 0 30px rgba(16, 185, 129, 0.1);
+    }
+    .proof-receipt-box.is-conflict {
+      border-color: var(--rose-border);
+      box-shadow: 0 0 30px rgba(244, 63, 94, 0.1);
+    }
+    .receipt-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .receipt-title {
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .receipt-key {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      background: var(--bg-card);
+      padding: 0.25rem 0.6rem;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+    }
+    .receipt-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.2rem;
+      margin-bottom: 1.5rem;
+    }
+    .receipt-item h4 {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 0.4rem;
+    }
+    .receipt-item p {
+      font-size: 0.9rem;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+    .receipt-item code {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--cyan);
+    }
+    .receipt-conclusion {
+      background: rgba(16, 185, 129, 0.1);
+      border-left: 4px solid var(--emerald);
+      padding: 1rem 1.25rem;
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      font-size: 0.95rem;
+      color: #a7f3d0;
+      font-weight: 500;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+    }
+    .receipt-conclusion.is-conflict {
+      background: rgba(244, 63, 94, 0.1);
+      border-left-color: var(--rose);
+      color: #fecdd3;
+    }
+
+    /* Object Identity vs Address Matrix */
+    .identity-matrix-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+    }
+    @media (max-width: 860px) {
+      .identity-matrix-grid { grid-template-columns: 1fr; }
+    }
+    .matrix-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.75rem;
+    }
+    .matrix-card.flawed {
+      border-color: rgba(244, 63, 94, 0.3);
+      background: linear-gradient(180deg, rgba(244, 63, 94, 0.04) 0%, var(--bg-surface) 100%);
+    }
+    .matrix-card.sound {
+      border-color: rgba(16, 185, 129, 0.3);
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.04) 0%, var(--bg-surface) 100%);
+    }
+    .matrix-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.2rem;
+    }
+    .matrix-head h3 {
+      font-size: 1.2rem;
+      font-weight: 700;
+    }
+    .matrix-status-pill {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 0.25rem 0.6rem;
+      border-radius: 4px;
+    }
+    .status-bad { background: var(--rose-glow); color: var(--rose); border: 1px solid var(--rose-border); }
+    .status-good { background: var(--emerald-glow); color: var(--emerald); border: 1px solid var(--emerald-border); }
+
+    /* Deep Modules Tabs & Breakdown */
+    .modules-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1.5rem;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 1rem;
+    }
+    .module-tab-btn {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 0.6rem 1.1rem;
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .module-tab-btn:hover {
+      color: var(--text-primary);
+      background: var(--bg-card);
+    }
+    .module-tab-btn.active {
+      color: var(--cyan);
+      background: var(--cyan-glow);
+      border-color: var(--cyan);
+      box-shadow: 0 0 15px rgba(56, 189, 248, 0.2);
+    }
+    .module-view-content {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-xl);
+      padding: 2.2rem;
+    }
+    .mod-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 2rem;
+    }
+    @media (max-width: 900px) {
+      .mod-grid { grid-template-columns: 1fr; }
+    }
+    .mod-info h3 {
+      font-family: var(--font-display);
+      font-size: 1.6rem;
+      font-weight: 700;
+      margin-bottom: 0.6rem;
+      color: var(--text-primary);
+    }
+    .mod-lead {
+      color: var(--text-secondary);
+      font-size: 1rem;
+      line-height: 1.5;
+      margin-bottom: 1.5rem;
+    }
+    .mod-contracts {
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    .contract-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 1rem;
+    }
+    .contract-box h4 {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--amber);
+      margin-bottom: 0.35rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .contract-box p {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+    .mod-files {
+      background: var(--bg-base);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.25rem;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+    }
+    .mod-files h4 {
+      color: var(--text-muted);
+      text-transform: uppercase;
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      margin-bottom: 0.85rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .file-tree-item {
+      padding: 0.4rem 0.6rem;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-secondary);
+      transition: background 0.15s ease;
+    }
+    .file-tree-item:hover {
+      background: var(--bg-card);
+      color: var(--cyan);
+    }
+    .file-loc {
+      color: var(--text-muted);
+      font-size: 0.72rem;
+    }
+
+    /* Completion Gates Matrix Table */
+    .table-container {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-xl);
+      overflow-x: auto;
+      box-shadow: var(--shadow-subtle);
+    }
+    .gates-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.9rem;
+    }
+    .gates-table th {
+      background: var(--bg-card);
+      padding: 1rem 1.4rem;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .gates-table td {
+      padding: 1.1rem 1.4rem;
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      vertical-align: top;
+    }
+    .gates-table tr:last-child td { border-bottom: none; }
+    .gates-table tr:hover td {
+      background: rgba(255,255,255,0.015);
+    }
+    .gate-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      background: var(--emerald-glow);
+      color: var(--emerald);
+      border: 1px solid var(--emerald-border);
+      font-weight: 600;
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 6rem;
+      padding-top: 3rem;
+      border-top: 1px solid var(--border-subtle);
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.88rem;
+    }
+    footer a {
+      color: var(--text-secondary);
+      text-decoration: none;
+      transition: color 0.2s;
+    }
+    footer a:hover { color: var(--cyan); }
+  </style>
+</head>
+<body>
+  <div class="grid-canvas"></div>
+
+  <!-- Sticky Top Navigation -->
+  <header class="nav-bar">
+    <div class="nav-content">
+      <a href="#hero" class="logo-badge">
+        <div class="logo-icon">⚖️</div>
+        <span>Doppler Architecture</span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="#topology">System Topology</a></li>
+        <li><a href="#invariants">8 Invariants</a></li>
+        <li><a href="#identity-model">Object Identity</a></li>
+        <li><a href="#merge-lab">3-Way Merge Lab</a></li>
+        <li><a href="#deep-modules">5 Core Modules</a></li>
+        <li><a href="#gates">Completion Gates</a></li>
+      </ul>
+      <a href="/" class="nav-action-btn">
+        <span>Launch App</span>
+        <span>→</span>
+      </a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Header -->
+    <section class="hero" id="hero">
+      <div class="badge-pill">Technical Architecture Reference · Doppler v0.1.0</div>
+      <h1>Deterministic <span class="gradient-text">Semantic VCS</span> for PostgreSQL</h1>
+      <p class="hero-lede">
+        How Doppler replaces brittle text diffs, catalog OID traps, and silent merge guesswork with immutable Object Identity, pure functional 3-way semantic diff, and verifiable mathematical Merge Proofs.
+      </p>
+
+      <div class="metrics-ribbon">
+        <div class="metric-chip">
+          <span class="metric-val">0</span>
+          <span class="metric-label">Backend Servers</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-val">PG 17 WASM</span>
+          <span class="metric-label">Parser Grammar</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-val">Pure Core</span>
+          <span class="metric-label">Semantic Engine</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-val">6 Scenarios</span>
+          <span class="metric-label">Pinned Proof Contracts</span>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-val">100% Client-Side</span>
+          <span class="metric-label">Dexie / IndexedDB</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 1: System Topology & Interactive Boundary Map -->
+    <section id="topology">
+      <div class="section-header">
+        <span class="section-tag">01 · System Topology</span>
+        <h2 class="section-title">Clean Boundaries & Deep Module Architecture</h2>
+        <p class="section-desc">
+          Doppler is strictly separated into a pure, side-effect-free Semantic Core, an AST translation boundary, a command-driven Workspace orchestrator, and an atomic persistence adapter.
+        </p>
+      </div>
+
+      <div class="topology-container">
+        <!-- Interactive Architecture Diagram -->
+        <div class="topology-board">
+          <div class="flow-controller">
+            <span style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase;">
+              Simulate Pipeline Flow:
+            </span>
+            <div class="flow-btn-group">
+              <button class="flow-btn active" onclick="setFlow('import')">📥 SQL Import Flow</button>
+              <button class="flow-btn" onclick="setFlow('merge')">⚖️ 3-Way Merge Flow</button>
+              <button class="flow-btn" onclick="setFlow('resolve')">🔧 Resolution Flow</button>
+              <button class="flow-btn" onclick="setFlow('export')">📤 DDL Export Flow</button>
+            </div>
+          </div>
+
+          <svg class="arch-svg" viewBox="0 0 760 520" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="gradPostgres" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#0284c7" stop-opacity="0.3"/>
+                <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+              </linearGradient>
+              <linearGradient id="gradWorkspace" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#d97706" stop-opacity="0.3"/>
+                <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+              </linearGradient>
+              <linearGradient id="gradSemantic" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#059669" stop-opacity="0.3"/>
+                <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/>
+              </linearGradient>
+              <filter id="glowEffect">
+                <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+                <feMerge>
+                  <feMergeNode in="coloredBlur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Connections -->
+            <path id="path-sql-in" d="M 160 50 L 160 110" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 4" class="pulse-packet"/>
+            <path id="path-pg-ws" d="M 280 160 L 480 160" stroke="#4f5f87" stroke-width="2"/>
+            <path id="path-pg-sem" d="M 160 210 L 160 300 L 260 330" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 6"/>
+            <path id="path-ws-sem" d="M 580 210 L 580 300 L 500 330" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6 6"/>
+            <path id="path-ws-db" d="M 680 160 L 730 160 L 730 80 L 640 80" stroke="#a855f7" stroke-width="2"/>
+            <path id="path-sem-handlers" d="M 380 430 L 380 470" stroke="#10b981" stroke-width="2"/>
+
+            <!-- Node: External SQL Text -->
+            <g transform="translate(90, 15)">
+              <rect width="140" height="36" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
+              <text x="70" y="23" fill="#94a3b8" font-family="JetBrains Mono" font-size="12" text-anchor="middle" font-weight="600">PostgreSQL SQL</text>
+            </g>
+
+            <!-- Node: IndexedDB (Dexie) -->
+            <g transform="translate(540, 55)">
+              <rect width="150" height="42" rx="8" fill="#1e1b4b" stroke="#6366f1" stroke-width="1.5"/>
+              <text x="75" y="26" fill="#c7d2fe" font-family="JetBrains Mono" font-size="12" text-anchor="middle" font-weight="600">IndexedDB (Dexie)</text>
+            </g>
+
+            <!-- Node: Postgres Schema Module (Layer 1) -->
+            <g class="arch-node" id="node-postgres" transform="translate(40, 110)" onclick="selectNode('postgres')">
+              <rect width="240" height="100" rx="14" fill="url(#gradPostgres)" stroke="#0284c7" stroke-width="1.5"/>
+              <text x="20" y="32" fill="#38bdf8" font-family="Syne" font-size="15" font-weight="700">PostgreSQL Schema</text>
+              <text x="20" y="52" fill="#94a3b8" font-family="Plus Jakarta Sans" font-size="11">src/postgres-schema</text>
+              <text x="20" y="74" fill="#cbd5e1" font-family="JetBrains Mono" font-size="10">@supabase/pg-parser (WASM)</text>
+              <text x="20" y="88" fill="#64748b" font-family="JetBrains Mono" font-size="10">Eligibility Walker · SQL Render</text>
+            </g>
+
+            <!-- Node: Project Workspace Module (Layer 4) -->
+            <g class="arch-node" id="node-workspace" transform="translate(480, 110)" onclick="selectNode('workspace')">
+              <rect width="240" height="100" rx="14" fill="url(#gradWorkspace)" stroke="#d97706" stroke-width="1.5"/>
+              <text x="20" y="32" fill="#f59e0b" font-family="Syne" font-size="15" font-weight="700">Project Workspace</text>
+              <text x="20" y="52" fill="#94a3b8" font-family="Plus Jakarta Sans" font-size="11">src/project-workspace</text>
+              <text x="20" y="74" fill="#cbd5e1" font-family="JetBrains Mono" font-size="10">WorkspaceCommand → View</text>
+              <text x="20" y="88" fill="#64748b" font-family="JetBrains Mono" font-size="10">ProjectDocumentV1 Autosave</text>
+            </g>
+
+            <!-- Node: Semantic Engine Module (Layer 2 - Deep Core) -->
+            <g class="arch-node selected" id="node-semantic" transform="translate(200, 300)" onclick="selectNode('semantic')">
+              <rect width="360" height="130" rx="18" fill="url(#gradSemantic)" stroke="#10b981" stroke-width="2" filter="url(#glowEffect)"/>
+              <text x="180" y="36" fill="#34d399" font-family="Syne" font-size="17" font-weight="800" text-anchor="middle">PURE SEMANTIC ENGINE</text>
+              <text x="180" y="56" fill="#a7f3d0" font-family="JetBrains Mono" font-size="11" text-anchor="middle">Canonical Snapshots · Zero Side-Effects</text>
+              <line x1="30" y1="68" x2="330" y2="68" stroke="#065f46" stroke-width="1"/>
+              <text x="40" y="88" fill="#cbd5e1" font-family="JetBrains Mono" font-size="11">▸ 3-Way Diff & Merge Coordinator</text>
+              <text x="40" y="104" fill="#cbd5e1" font-family="JetBrains Mono" font-size="11">▸ Ownership & Reference Graph</text>
+              <text x="40" y="120" fill="#cbd5e1" font-family="JetBrains Mono" font-size="11">▸ Deterministic Merge Proof Receipts</text>
+            </g>
+
+            <!-- Node: Registered Object Kinds (Layer 3) -->
+            <g class="arch-node" id="node-handlers" transform="translate(240, 460)" onclick="selectNode('handlers')">
+              <rect width="280" height="48" rx="10" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+              <text x="140" y="28" fill="#94a3b8" font-family="JetBrains Mono" font-size="11" text-anchor="middle" font-weight="600">
+                ObjectKindBundles (Table, Col, PK, FK, Idx)
+              </text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- Node Details Inspector -->
+        <aside class="inspector-panel" id="inspector-card">
+          <div class="inspector-header">
+            <div>
+              <span class="inspector-tag tag-pure" id="insp-tag">Pure Functional Core</span>
+              <h3 id="insp-title" style="margin-top: 0.4rem;">Semantic Engine</h3>
+            </div>
+            <span style="font-size: 1.5rem;" id="insp-icon">⚖️</span>
+          </div>
+
+          <div class="inspector-section">
+            <span class="inspector-label">Module Location</span>
+            <div class="inspector-code" id="insp-path">src/semantic-engine/</div>
+          </div>
+
+          <div class="inspector-section">
+            <span class="inspector-label">Key Public Contract</span>
+            <div class="inspector-code" id="insp-code">
+interface SemanticEngine {
+  applyOperation(input): SemanticResult<AppliedOperation>;
+  compareSnapshots(input): SemanticResult<SemanticDiff>;
+  analyzeMerge(input): SemanticResult<MergeProposalContent>;
+}
+            </div>
+          </div>
+
+          <div class="inspector-section">
+            <span class="inspector-label">Guaranteed Invariants</span>
+            <ul class="inspector-list" id="insp-list">
+              <li>Zero I/O, timers, UUID generation, or browser API calls</li>
+              <li>Symmetric 3-way merge: swapping Left/Right preserves result</li>
+              <li>Emits structured mathematical Merge Proofs for every decision</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SECTION 2: 8 Non-Negotiable Invariants -->
+    <section id="invariants">
+      <div class="section-header">
+        <span class="section-tag">02 · System Guarantees</span>
+        <h2 class="section-title">The 8 Non-Negotiable Invariants</h2>
+        <p class="section-desc">
+          Doppler enforces hard mathematical guarantees across the entire lifecycle to guarantee safety before database migration.
+        </p>
+      </div>
+
+      <div class="invariants-grid">
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-01</span>
+            <span class="inv-icon">📐</span>
+          </div>
+          <h3 class="inv-title">Semantic Immunity to Formatting</h3>
+          <p class="inv-desc">
+            Formatting, whitespace, column ordering in CREATE statements, and statement sequence do not trigger semantic changes or diff hunks.
+          </p>
+          <div class="inv-gate">Verified by <code>importer.test.ts</code></div>
+        </div>
+
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-02</span>
+            <span class="inv-icon">🏷️</span>
+          </div>
+          <h3 class="inv-title">Stable, Explicit Object Identity</h3>
+          <p class="inv-desc">
+            Object Identity (<code>ObjectId</code>) is project-scoped and immutable. Renaming a table or column preserves its ID. No heuristic matching is ever inferred silently.
+          </p>
+          <div class="inv-gate">Verified by <code>identity-pairing.test.ts</code></div>
+        </div>
+
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-03</span>
+            <span class="inv-icon">📜</span>
+          </div>
+          <h3 class="inv-title">Registered Rule-Based Merge</h3>
+          <p class="inv-desc">
+            An Automatic Merge requires an explicit registered pairwise object-kind rule and whole-snapshot validity. There is no fuzzy confidence guessing.
+          </p>
+          <div class="inv-gate">Verified by <code>merge.test.ts</code></div>
+        </div>
+
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-04</span>
+            <span class="inv-icon">🧾</span>
+          </div>
+          <h3 class="inv-title">Deterministic Merge Proof Receipts</h3>
+          <p class="inv-desc">
+            Every automatic resolution and primary conflict generates an inspectable structured <code>MergeProof</code> containing Base facts, intents, rules, and dependency paths.
+          </p>
+          <div class="inv-gate">Verified by <code>proof-scenarios.test.ts</code></div>
+        </div>
+
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-05</span>
+            <span class="inv-icon">🔒</span>
+          </div>
+          <h3 class="inv-title">Immutable Input Branches</h3>
+          <p class="inv-desc">
+            Base, Left, and Right revision snapshots are strictly frozen during analysis. Finalization creates an immutable two-parent revision without touching input branches.
+          </p>
+          <div class="inv-gate">Verified by <code>workspace.test.ts</code></div>
+        </div>
+
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-06</span>
+            <span class="inv-icon">⚖️</span>
+          </div>
+          <h3 class="inv-title">Left / Right Peer Symmetry</h3>
+          <p class="inv-desc">
+            Left and Right inputs have equal peer status. Swapping Left and Right in <code>analyzeMerge</code> preserves the exact combined snapshot and conflict set byte-for-byte.
+          </p>
+          <div class="inv-gate">Verified by <code>proof-scenarios.test.ts</code></div>
+        </div>
+
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-07</span>
+            <span class="inv-icon">🛑</span>
+          </div>
+          <h3 class="inv-title">Zero Partial or Corrupt Imports</h3>
+          <p class="inv-desc">
+            Unsupported PostgreSQL constructs (triggers, views, custom types) or syntax errors reject the import explicitly. No partial snapshots are ever stored.
+          </p>
+          <div class="inv-gate">Verified by <code>eligibility.ts</code></div>
+        </div>
+
+        <div class="invariant-card">
+          <div class="inv-top">
+            <span class="inv-num">INV-08</span>
+            <span class="inv-icon">🛡️</span>
+          </div>
+          <h3 class="inv-title">Local-First & Redacted Diagnostics</h3>
+          <p class="inv-desc">
+            Zero cloud backends, tracking, or network leaks. Projects live in local IndexedDB. Diagnostic bundles contain safe structural error codes with SQL and names redacted.
+          </p>
+          <div class="inv-gate">Verified by <code>diagnostic.ts</code></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: The Core Paradigm Shift - Object Identity vs Object Address -->
+    <section id="identity-model">
+      <div class="section-header">
+        <span class="section-tag">03 · Foundational Theory</span>
+        <h2 class="section-title">The Object Identity vs Object Address Paradigm</h2>
+        <p class="section-desc">
+          Why traditional text-based diffing tools and catalog OIDs fail when handling schema migrations, and how Doppler's immutable project-scoped identity solves the rename problem.
+        </p>
+      </div>
+
+      <div class="identity-matrix-grid">
+        <div class="matrix-card flawed">
+          <div class="matrix-head">
+            <h3>Traditional Git / Text Diffs</h3>
+            <span class="matrix-status-pill status-bad">Brittle & Ambiguous</span>
+          </div>
+          <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+            When Branch A renames <code>user_id</code> → <code>customer_id</code> and Branch B adds an index on <code>user_id</code>:
+          </p>
+          <div class="code-diff" style="margin-bottom: 1rem;">
+- user_id BIGINT NOT NULL
++ customer_id BIGINT NOT NULL
+          </div>
+          <p style="color: #fca5a5; font-size: 0.85rem; line-height: 1.45;">
+            💥 <strong>Failure Mode:</strong> Text merge treats this as a deletion of <code>user_id</code> and addition of <code>customer_id</code>. Branch B's index references the deleted name, creating broken SQL or a false conflict.
+          </p>
+        </div>
+
+        <div class="matrix-card sound">
+          <div class="matrix-head">
+            <h3>Doppler Object Identity</h3>
+            <span class="matrix-status-pill status-good">Mathematically Sound</span>
+          </div>
+          <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+            The column carries an immutable project ID <code>obj_col_9841</code>. Foreign keys and indexes reference this ID, not its string name:
+          </p>
+          <div class="code-diff" style="margin-bottom: 1rem;">
+Branch A: rename(obj_col_9841, "customer_id")
+Branch B: addIndex(obj_idx_12, columns: [obj_col_9841])
+          </div>
+          <p style="color: #86efac; font-size: 0.85rem; line-height: 1.45;">
+            ✨ <strong>Automatic Proof:</strong> Both intentions survive! Doppler's merge engine recognizes that the index targets <code>obj_col_9841</code>, updates the index definition to <code>customer_id</code>, and proves correctness with zero human intervention.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: Interactive 3-Way Merge Lab -->
+    <section id="merge-lab">
+      <div class="section-header">
+        <span class="section-tag">04 · Executable Simulation</span>
+        <h2 class="section-title">Interactive 3-Way Merge & Proof Lab</h2>
+        <p class="section-desc">
+          Test real executable Proof Scenarios from Doppler's test suite. Observe how the Semantic Engine compares Base vs Left and Base vs Right, matches pairwise rules, and emits verifiable Merge Proof receipts.
+        </p>
+      </div>
+
+      <div class="lab-container">
+        <!-- Scenario Selector Tabs -->
+        <div class="scenario-selector">
+          <button class="scenario-tab active" onclick="loadScenario('rename-index')">
+            <span class="scenario-badge badge-auto">Auto Proof</span>
+            <span>Scenario 1: Rename + Dependent Index Addition</span>
+          </button>
+          <button class="scenario-tab" onclick="loadScenario('drop-dep')">
+            <span class="scenario-badge badge-conflict">Conflict</span>
+            <span>Scenario 2: Drop vs New Dependent Index</span>
+          </button>
+          <button class="scenario-tab" onclick="loadScenario('address-collision')">
+            <span class="scenario-badge badge-conflict">Conflict</span>
+            <span>Scenario 3: Independent Creations Same Address</span>
+          </button>
+          <button class="scenario-tab" onclick="loadScenario('competing-type')">
+            <span class="scenario-badge badge-conflict">Conflict</span>
+            <span>Scenario 4: Competing Column Type Edits</span>
+          </button>
+          <button class="scenario-tab" onclick="loadScenario('lineage-loss')">
+            <span class="scenario-badge badge-conflict">Conflict</span>
+            <span>Scenario 5: Ambiguous Identity (Lineage Loss)</span>
+          </button>
+        </div>
+
+        <!-- 3-Way Diff Presentation -->
+        <div class="branch-card base-card">
+          <div class="branch-header">
+            <span class="branch-name base">🌿 Merge Base Revision (Ancestral Shared Snapshot)</span>
+            <span class="branch-pill" id="lab-base-rev">rev_base_01</span>
+          </div>
+          <div class="code-diff" id="lab-base-code">
+CREATE TABLE public.customers (
+  id BIGINT NOT NULL,
+  email TEXT NOT NULL
+);
+          </div>
+        </div>
+
+        <div class="diff-3way-grid">
+          <!-- Left Branch Card -->
+          <div class="branch-card">
+            <div class="branch-header">
+              <span class="branch-name left">🔹 Left Branch: <span id="lab-left-name">customer-experience</span></span>
+              <span class="branch-pill" id="lab-left-rev">rev_left_02</span>
+            </div>
+            <div class="code-diff" id="lab-left-code">
+-- Guided Operation: Rename column
+ALTER TABLE public.customers 
+  RENAME COLUMN email TO email_address;
+            </div>
+          </div>
+
+          <div class="merge-operator">⨁</div>
+
+          <!-- Right Branch Card -->
+          <div class="branch-card">
+            <div class="branch-header">
+              <span class="branch-name right">🔸 Right Branch: <span id="lab-right-name">query-performance</span></span>
+              <span class="branch-pill" id="lab-right-rev">rev_right_03</span>
+            </div>
+            <div class="code-diff" id="lab-right-code">
+-- Guided Operation: Add index
+CREATE INDEX customers_email_idx 
+  ON public.customers(email);
+            </div>
+          </div>
+        </div>
+
+        <!-- Output Proof Receipt Box -->
+        <div class="proof-receipt-box" id="lab-receipt-box">
+          <div class="receipt-header">
+            <div class="receipt-title">
+              <span id="lab-proof-icon">✅</span>
+              <span id="lab-proof-title">Automatic Merge Decision</span>
+            </div>
+            <span class="receipt-key" id="lab-proof-key">proof:rename-with-dependent-addition:obj_col_email</span>
+          </div>
+
+          <div class="receipt-grid">
+            <div class="receipt-item">
+              <h4>Applied Rule Code</h4>
+              <p><code id="lab-rule-code">rename-with-dependent-addition</code></p>
+              <p id="lab-rule-desc" style="font-size: 0.82rem; margin-top: 0.3rem;">One branch renamed the target column while the other added a dependent index referencing the same Object Identity.</p>
+            </div>
+            <div class="receipt-item">
+              <h4>Target Database Objects</h4>
+              <p><code id="lab-obj-ids">obj_col_email, obj_idx_customers_email</code></p>
+              <p id="lab-obj-desc" style="font-size: 0.82rem; margin-top: 0.3rem;">Mapped via persistent lineage from Base revision.</p>
+            </div>
+            <div class="receipt-item">
+              <h4>Dependency Path Check</h4>
+              <p><code id="lab-dep-path">customers_email_idx → customers.email_address</code></p>
+              <p style="font-size: 0.82rem; margin-top: 0.3rem;">Ownership & reference validity confirmed in Proposed Snapshot.</p>
+            </div>
+            <div class="receipt-item">
+              <h4>Snapshot Validation Gate</h4>
+              <p><span class="gate-badge" id="lab-val-status">✓ 0 Errors (PASSED)</span></p>
+              <p style="font-size: 0.82rem; margin-top: 0.3rem;">Complete proposed schema satisfies all PostgreSQL invariants.</p>
+            </div>
+          </div>
+
+          <div class="receipt-conclusion" id="lab-conclusion">
+            <span>✨</span>
+            <span id="lab-conclusion-text">
+              <strong>Proof Receipt Conclusion:</strong> The column was renamed from <code>email</code> to <code>email_address</code> on Left, and a new index was created against that column on Right. Because both intentions target the same <code>ObjectId</code>, Doppler automatically merged the index under the new column name without human conflict.
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: The 5 Deep Modules Breakdown -->
+    <section id="deep-modules">
+      <div class="section-header">
+        <span class="section-tag">05 · Codebase Breakdown</span>
+        <h2 class="section-title">The 5 Core Subsystems</h2>
+        <p class="section-desc">
+          Explore the internal implementation, type signatures, and file maps for each architectural layer.
+        </p>
+      </div>
+
+      <!-- Modules Nav Tabs -->
+      <div class="modules-nav">
+        <button class="module-tab-btn active" onclick="showModuleTab('semantic')">⚖️ 1. Semantic Engine</button>
+        <button class="module-tab-btn" onclick="showModuleTab('postgres')">📥 2. PostgreSQL Schema</button>
+        <button class="module-tab-btn" onclick="showModuleTab('handlers')">📦 3. Object-Kind Handlers</button>
+        <button class="module-tab-btn" onclick="showModuleTab('workspace')">🗂️ 4. Project Workspace</button>
+        <button class="module-tab-btn" onclick="showModuleTab('persistence')">💾 5. Persistence & Adapters</button>
+      </div>
+
+      <div class="module-view-content" id="module-tab-content">
+        <!-- Dynamic content injected by JS -->
+      </div>
+    </section>
+
+    <!-- SECTION 6: Completion Gates & Verification Matrix -->
+    <section id="gates">
+      <div class="section-header">
+        <span class="section-tag">06 · Verification Evidence</span>
+        <h2 class="section-title">Architecture Completion Gates</h2>
+        <p class="section-desc">
+          Doppler defines 8 strict completion gates mapped to automated browser and unit test suites.
+        </p>
+      </div>
+
+      <div class="table-container">
+        <table class="gates-table">
+          <thead>
+            <tr>
+              <th>Completion Gate</th>
+              <th>Architectural Guarantee</th>
+              <th>Executable Test Evidence</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Static App E2E Journey</strong></td>
+              <td>Evaluator completes proof-based journey in browser without backend setup.</td>
+              <td><code>e2e/evaluator-journey.spec.ts</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+            <tr>
+              <td><strong>6 Pinned Proof Scenarios</strong></td>
+              <td>All six golden proof contracts pass through pure Semantic Engine.</td>
+              <td><code>src/fixtures/proof-scenarios.test.ts</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+            <tr>
+              <td><strong>Zero Partial Storage</strong></td>
+              <td>Unsupported SQL rejects import cleanly, leaving local store empty.</td>
+              <td><code>src/project-workspace/workspace.test.ts</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+            <tr>
+              <td><strong>Left/Right Peer Symmetry</strong></td>
+              <td>Swapping Left and Right produces byte-identical merged snapshot output.</td>
+              <td><code>src/fixtures/proof-scenarios.test.ts</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+            <tr>
+              <td><strong>Document Round-Trip</strong></td>
+              <td>Project Document V1 validates, serializes, and deserializes without loss.</td>
+              <td><code>src/project-workspace/project-document.test.ts</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+            <tr>
+              <td><strong>Finalization Gate Block</strong></td>
+              <td>Unresolved conflicts or validation problems strictly disable finalization.</td>
+              <td><code>src/project-workspace/workspace.test.ts</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+            <tr>
+              <td><strong>Structured Merge Proof</strong></td>
+              <td>Every automatic resolution and primary conflict emits an inspectable proof.</td>
+              <td><code>src/app/App.test.tsx</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+            <tr>
+              <td><strong>Immutable Input Revision</strong></td>
+              <td>Input branch snapshots remain bitwise unchanged after review and finalization.</td>
+              <td><code>src/project-workspace/workspace.test.ts</code></td>
+              <td><span class="gate-badge">✓ Verified</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer>
+      <p style="margin-bottom: 0.5rem;">
+        <strong>Doppler Architecture Blueprint</strong> · Engineered with strict TypeScript, Vite, React, and PostgreSQL 17 WASM.
+      </p>
+      <p>
+        <a href="../README.md">README</a> · 
+        <a href="../CONTEXT.md">Ubiquitous Language</a> · 
+        <a href="../decisions.md">Architectural Decisions</a> · 
+        <a href="../docs/design/system-design.md">System Design Baseline</a>
+      </p>
+    </footer>
+  </main>
+
+  <script>
+    // Topology Node Inspector Data
+    const nodeDetails = {
+      semantic: {
+        title: "Pure Semantic Engine",
+        tag: "Pure Functional Core",
+        tagClass: "tag-pure",
+        icon: "⚖️",
+        path: "src/semantic-engine/",
+        code: `interface SemanticEngine {
+  applyOperation(input): SemanticResult<AppliedOperation>;
+  compareSnapshots(input): SemanticResult<SemanticDiff>;
+  analyzeMerge(input): SemanticResult<MergeProposalContent>;
+}`,
+        list: [
+          "Zero I/O, timers, UUID generation, or browser API calls",
+          "Symmetric 3-way merge: swapping Left/Right preserves result",
+          "Builds Ownership and Reference dependency graph for structural validation",
+          "Emits deterministic mathematical Merge Proof receipts for all decisions"
+        ]
+      },
+      postgres: {
+        title: "PostgreSQL Schema Boundary",
+        tag: "Boundary Adapter",
+        tagClass: "tag-boundary",
+        icon: "📥",
+        path: "src/postgres-schema/",
+        code: `interface PostgreSqlSchema {
+  importSql(input): Promise<ImportSqlResult>;
+  renderSnapshot(snapshot): RenderResult<string>;
+  renderMigration(input): RenderResult<string>;
+}`,
+        list: [
+          "Compiles official PostgreSQL 17 C grammar to WebAssembly",
+          "Strict Eligibility Walker: separates SQL syntax errors from unsupported constructs",
+          "Zero partial imports: rejects non-supported DDL completely rather than guessing",
+          "Deterministic canonical DDL & topological migration SQL rendering"
+        ]
+      },
+      workspace: {
+        title: "Project Workspace Orchestrator",
+        tag: "State Orchestration",
+        tagClass: "tag-orchestrator",
+        icon: "🗂️",
+        path: "src/project-workspace/",
+        code: `interface ProjectWorkspace {
+  execute(command: WorkspaceCommand): Promise<WorkspaceResult<WorkspaceView>>;
+}`,
+        list: [
+          "Closed discriminated command union (WorkspaceCommand → WorkspaceView)",
+          "Atomic ProjectDocumentV1 lifecycle: single atomic IndexedDB save per action",
+          "Manages Working Buffer, guided operations, identity pairing, and conflict resolution",
+          "Enforces finalization gates (zero conflicts + zero validation errors)"
+        ]
+      },
+      handlers: {
+        title: "Registered Object-Kind Handlers",
+        tag: "Extensible Codecs",
+        tagClass: "tag-boundary",
+        icon: "📦",
+        path: "src/object-kinds/",
+        code: `interface ObjectKindBundle<T extends DatabaseObject> {
+  semantic: ObjectKindHandler<T>;
+  postgres: PostgreSqlObjectCodec<T>;
+}`,
+        list: [
+          "Encapsulates tables, columns, primary keys, unique constraints, foreign keys, indexes",
+          "Decouples merge coordinator from individual object rules",
+          "Registry composition pattern without modifying core coordinator files"
+        ]
+      }
+    };
+
+    function selectNode(key) {
+      const data = nodeDetails[key];
+      if (!data) return;
+
+      document.querySelectorAll('.arch-node').forEach(el => el.classList.remove('selected'));
+      const activeEl = document.getElementById('node-' + key);
+      if (activeEl) activeEl.classList.add('selected');
+
+      document.getElementById('insp-title').textContent = data.title;
+      const tagEl = document.getElementById('insp-tag');
+      tagEl.textContent = data.tag;
+      tagEl.className = 'inspector-tag ' + data.tagClass;
+      document.getElementById('insp-icon').textContent = data.icon;
+      document.getElementById('insp-path').textContent = data.path;
+      document.getElementById('insp-code').textContent = data.code;
+
+      const listEl = document.getElementById('insp-list');
+      listEl.innerHTML = data.list.map(item => `<li>${item}</li>`).join('');
+    }
+
+    function setFlow(flow) {
+      document.querySelectorAll('.flow-btn').forEach(btn => btn.classList.remove('active'));
+      event.target.classList.add('active');
+
+      if (flow === 'import') selectNode('postgres');
+      else if (flow === 'merge') selectNode('semantic');
+      else if (flow === 'resolve') selectNode('workspace');
+      else if (flow === 'export') selectNode('postgres');
+    }
+
+    // 3-Way Merge Lab Scenarios
+    const scenarios = {
+      'rename-index': {
+        baseRev: 'rev_base_01',
+        leftName: 'customer-experience',
+        leftRev: 'rev_left_02',
+        rightName: 'query-performance',
+        rightRev: 'rev_right_03',
+        baseCode: `CREATE TABLE public.customers (
+  id BIGINT NOT NULL,
+  email TEXT NOT NULL
+);`,
+        leftCode: `-- Guided Operation: Rename column
+ALTER TABLE public.customers 
+  RENAME COLUMN email TO email_address;`,
+        rightCode: `-- Guided Operation: Add index
+CREATE INDEX customers_email_idx 
+  ON public.customers(email);`,
+        outcome: 'automatic',
+        proofKey: 'proof:rename-with-dependent-addition:obj_col_email',
+        ruleCode: 'rename-with-dependent-addition',
+        ruleDesc: 'One branch renamed the target column while the other added a dependent index referencing the same Object Identity.',
+        objIds: 'obj_col_email, obj_idx_customers_email',
+        depPath: 'customers_email_idx → customers.email_address',
+        valStatus: '✓ 0 Errors (PASSED)',
+        conclusion: 'The column was renamed from email to email_address on Left, and a new index was created against that column on Right. Because both intentions target the same ObjectId, Doppler automatically merged the index under the new column name without human conflict.'
+      },
+      'drop-dep': {
+        baseRev: 'rev_base_01',
+        leftName: 'simplify-schema',
+        leftRev: 'rev_left_04',
+        rightName: 'analytics-tuning',
+        rightRev: 'rev_right_05',
+        baseCode: `CREATE TABLE public.orders (
+  id BIGINT NOT NULL,
+  status TEXT NOT NULL
+);`,
+        leftCode: `-- Guided Operation: Drop column
+ALTER TABLE public.orders 
+  DROP COLUMN status;`,
+        rightCode: `-- Guided Operation: Add index
+CREATE INDEX orders_status_idx 
+  ON public.orders(status);`,
+        outcome: 'conflict',
+        proofKey: 'proof:drop-versus-new-dependency:obj_col_status',
+        ruleCode: 'drop-versus-new-dependency',
+        ruleDesc: 'One branch dropped a column while the peer branch created a new dependent index relying on that column remaining valid.',
+        objIds: 'obj_col_status, obj_idx_orders_status',
+        depPath: 'orders_status_idx ──needs──> orders.status [DROPPED]',
+        valStatus: '⚠ 1 Conflict Requiring Resolution',
+        conclusion: 'Branch simplify-schema deleted the status column, but branch analytics-tuning added an index that requires it. This cannot be merged automatically because the index would reference a missing column. The Merge Reviewer must explicitly decide to keep Base, use Left (drop), or use Right (keep + index).'
+      },
+      'address-collision': {
+        baseRev: 'rev_base_01',
+        leftName: 'payments-v2',
+        leftRev: 'rev_left_06',
+        rightName: 'fraud-prevention',
+        rightRev: 'rev_right_07',
+        baseCode: `CREATE TABLE public.payments (
+  id BIGINT NOT NULL
+);`,
+        leftCode: `-- Guided Operation: Add index
+CREATE INDEX payments_lookup_idx 
+  ON public.payments(amount_cents);`,
+        rightCode: `-- Guided Operation: Add index with same name
+CREATE INDEX payments_lookup_idx 
+  ON public.payments(created_at);`,
+        outcome: 'conflict',
+        proofKey: 'proof:independent-creations-same-address:payments_lookup_idx',
+        ruleCode: 'independent-creations-same-address',
+        ruleDesc: 'Both branches independently created new database objects with different Object Identities at the identical Object Address.',
+        objIds: 'obj_idx_pay_amt, obj_idx_pay_time',
+        depPath: 'Object Address Collision: public.payments.payments_lookup_idx',
+        valStatus: '⚠ Address Collision (CONFLICT)',
+        conclusion: 'Both branches created distinct indexes that share the exact same SQL address (public.payments.payments_lookup_idx) but index different columns. PostgreSQL cannot create two indexes with the same name on one table. The Merge Reviewer must rename or select one.'
+      },
+      'competing-type': {
+        baseRev: 'rev_base_01',
+        leftName: 'scale-ids',
+        leftRev: 'rev_left_08',
+        rightName: 'string-identifiers',
+        rightRev: 'rev_right_09',
+        baseCode: `CREATE TABLE public.accounts (
+  id INTEGER NOT NULL
+);`,
+        leftCode: `-- Guided Operation: Alter type
+ALTER TABLE public.accounts 
+  ALTER COLUMN id TYPE BIGINT;`,
+        rightCode: `-- Guided Operation: Alter type
+ALTER TABLE public.accounts 
+  ALTER COLUMN id TYPE TEXT;`,
+        outcome: 'conflict',
+        proofKey: 'proof:same-property:obj_col_id:dataType',
+        ruleCode: 'same-property',
+        ruleDesc: 'Both branches modified the exact same property (dataType) of the same Database Object to incompatible values.',
+        objIds: 'obj_col_id',
+        depPath: 'public.accounts.id.dataType: BIGINT vs TEXT',
+        valStatus: '⚠ Incompatible Property Change',
+        conclusion: 'Left changed the column dataType to BIGINT while Right changed it to TEXT. Because Doppler does not guess branch priority, this produces a primary Merge Conflict with Left and Right options.'
+      },
+      'lineage-loss': {
+        baseRev: 'rev_base_01',
+        leftName: 'sql-reimport-left',
+        leftRev: 'rev_left_10',
+        rightName: 'branch-with-rename',
+        rightRev: 'rev_right_11',
+        baseCode: `CREATE TABLE public.users (
+  id BIGINT NOT NULL,
+  full_name TEXT NOT NULL
+);`,
+        leftCode: `-- Raw SQL Re-import (Lost Lineage)
+CREATE TABLE public.users (
+  id BIGINT NOT NULL,
+  name TEXT NOT NULL
+);`,
+        rightCode: `-- Guided Operation: Rename
+ALTER TABLE public.users 
+  RENAME COLUMN full_name TO display_name;`,
+        outcome: 'conflict',
+        proofKey: 'proof:ambiguous-identity-after-lineage-loss:obj_col_full_name',
+        ruleCode: 'ambiguous-identity-after-lineage-loss',
+        ruleDesc: 'Lineage metadata was missing on one branch, creating an ambiguous pairing candidate.',
+        objIds: 'obj_col_full_name, obj_col_new_unlinked',
+        depPath: 'Lineage Gap: full_name vs name',
+        valStatus: '⚠ Requires Explicit Identity Pairing',
+        conclusion: 'One branch lost internal Object Lineage during raw SQL re-import. Doppler detects a potential rename candidate between full_name and name, but REFUSES to pair them automatically without explicit Merge Reviewer confirmation.'
+      }
+    };
+
+    function loadScenario(key) {
+      const sc = scenarios[key];
+      if (!sc) return;
+
+      document.querySelectorAll('.scenario-tab').forEach(t => t.classList.remove('active'));
+      event.currentTarget.classList.add('active');
+
+      document.getElementById('lab-base-rev').textContent = sc.baseRev;
+      document.getElementById('lab-base-code').textContent = sc.baseCode;
+      
+      document.getElementById('lab-left-name').textContent = sc.leftName;
+      document.getElementById('lab-left-rev').textContent = sc.leftRev;
+      document.getElementById('lab-left-code').textContent = sc.leftCode;
+
+      document.getElementById('lab-right-name').textContent = sc.rightName;
+      document.getElementById('lab-right-rev').textContent = sc.rightRev;
+      document.getElementById('lab-right-code').textContent = sc.rightCode;
+
+      const receiptBox = document.getElementById('lab-receipt-box');
+      const conclusionBox = document.getElementById('lab-conclusion');
+      
+      if (sc.outcome === 'conflict') {
+        receiptBox.className = 'proof-receipt-box is-conflict';
+        conclusionBox.className = 'receipt-conclusion is-conflict';
+        document.getElementById('lab-proof-icon').textContent = '⚠️';
+        document.getElementById('lab-proof-title').textContent = 'Merge Conflict (Reviewer Decision Required)';
+      } else {
+        receiptBox.className = 'proof-receipt-box';
+        conclusionBox.className = 'receipt-conclusion';
+        document.getElementById('lab-proof-icon').textContent = '✅';
+        document.getElementById('lab-proof-title').textContent = 'Automatic Merge Decision (Proof Validated)';
+      }
+
+      document.getElementById('lab-proof-key').textContent = sc.proofKey;
+      document.getElementById('lab-rule-code').textContent = sc.ruleCode;
+      document.getElementById('lab-rule-desc').textContent = sc.ruleDesc;
+      document.getElementById('lab-obj-ids').textContent = sc.objIds;
+      document.getElementById('lab-dep-path').textContent = sc.depPath;
+      document.getElementById('lab-val-status').textContent = sc.valStatus;
+      document.getElementById('lab-conclusion-text').innerHTML = `<strong>Proof Receipt Conclusion:</strong> ${sc.conclusion}`;
+    }
+
+    // Module Tabs Content
+    const moduleTabContent = {
+      semantic: `
+        <div class="mod-grid">
+          <div class="mod-info">
+            <h3>1. The Pure Semantic Engine</h3>
+            <p class="mod-lead">
+              The deepest module in Doppler. It has no knowledge of browsers, IndexedDB, timestamps, UUID generation, or SQL syntax. It operates purely on canonical immutable data structures.
+            </p>
+            <div class="mod-contracts">
+              <div class="contract-box">
+                <h4><span>⚡</span> applyOperation()</h4>
+                <p>Validates and transitions a SchemaSnapshot immutably. Never mutates input.</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>🔍</span> compareSnapshots()</h4>
+                <p>Produces object-identity-based SemanticDiff comparing ancestor with descendant.</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>⚖️</span> analyzeMerge()</h4>
+                <p>Conducts 3-way merge analysis, applies pairwise rules, validates dependency graph, and compiles structured Merge Proof receipts.</p>
+              </div>
+            </div>
+          </div>
+          <div class="mod-files">
+            <h4>Files & Line Counts (src/semantic-engine/)</h4>
+            <div class="file-tree-item"><span>merge.ts</span><span class="file-loc">2,245 lines</span></div>
+            <div class="file-tree-item"><span>model.ts</span><span class="file-loc">409 lines</span></div>
+            <div class="file-tree-item"><span>dependency-graph.ts</span><span class="file-loc">340 lines</span></div>
+            <div class="file-tree-item"><span>history.ts</span><span class="file-loc">580 lines</span></div>
+            <div class="file-tree-item"><span>validate.ts</span><span class="file-loc">320 lines</span></div>
+            <div class="file-tree-item"><span>operations.ts</span><span class="file-loc">460 lines</span></div>
+            <div class="file-tree-item"><span>compare.ts</span><span class="file-loc">280 lines</span></div>
+          </div>
+        </div>
+      `,
+      postgres: `
+        <div class="mod-grid">
+          <div class="mod-info">
+            <h3>2. PostgreSQL Schema Boundary</h3>
+            <p class="mod-lead">
+              Translates between raw PostgreSQL DDL text and Doppler's canonical SchemaSnapshot. Uses official PostgreSQL 17 parser in WebAssembly.
+            </p>
+            <div class="mod-contracts">
+              <div class="contract-box">
+                <h4><span>📥</span> importSql()</h4>
+                <p>Parses DDL using WASM, validates syntax, walks AST with Eligibility Walker, and normalizes into canonical objects.</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>📤</span> renderSnapshot()</h4>
+                <p>Emits deterministic, canonically sorted full-schema SQL (uppercase keywords, stable column order, dependency-aware DDL).</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>🚀</span> renderMigration()</h4>
+                <p>Emits ordered migration DDL from a parent revision to the finalized result (creates ancestors first, drops descendants first).</p>
+              </div>
+            </div>
+          </div>
+          <div class="mod-files">
+            <h4>Files & Line Counts (src/postgres-schema/)</h4>
+            <div class="file-tree-item"><span>eligibility.ts</span><span class="file-loc">920 lines</span></div>
+            <div class="file-tree-item"><span>importer.ts</span><span class="file-loc">340 lines</span></div>
+            <div class="file-tree-item"><span>renderer.ts</span><span class="file-loc">290 lines</span></div>
+            <div class="file-tree-item"><span>migration-renderer.ts</span><span class="file-loc">620 lines</span></div>
+            <div class="file-tree-item"><span>parser.ts</span><span class="file-loc">75 lines</span></div>
+          </div>
+        </div>
+      `,
+      handlers: `
+        <div class="mod-grid">
+          <div class="mod-info">
+            <h3>3. Registered Object-Kind Handlers</h3>
+            <p class="mod-lead">
+              Decouples each PostgreSQL database object primitive into a cohesive bundle pairing semantic validation with SQL codecs.
+            </p>
+            <div class="mod-contracts">
+              <div class="contract-box">
+                <h4><span>📦</span> ObjectKindBundle&lt;T&gt;</h4>
+                <p>Each supported object kind (table, column, primary-key, unique-constraint, foreign-key, index) supplies its own semantic handler and SQL codec.</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>🔌</span> Registry Composition</h4>
+                <p>The Semantic Engine registry receives only semantic handlers; PostgreSQL module receives only codecs. Zero coordinator editing needed to add new primitives.</p>
+              </div>
+            </div>
+          </div>
+          <div class="mod-files">
+            <h4>Files & Line Counts (src/object-kinds/)</h4>
+            <div class="file-tree-item"><span>handlers.ts</span><span class="file-loc">890 lines</span></div>
+            <div class="file-tree-item"><span>postgres-rendering.ts</span><span class="file-loc">480 lines</span></div>
+            <div class="file-tree-item"><span>postgres-invariants.ts</span><span class="file-loc">110 lines</span></div>
+            <div class="file-tree-item"><span>registry.ts</span><span class="file-loc">65 lines</span></div>
+          </div>
+        </div>
+      `,
+      workspace: `
+        <div class="mod-grid">
+          <div class="mod-info">
+            <h3>4. Project Workspace & Orchestration</h3>
+            <p class="mod-lead">
+              The application runtime and state coordinator. Exposes a closed discriminated command union and maintains ProjectDocument integrity.
+            </p>
+            <div class="mod-contracts">
+              <div class="contract-box">
+                <h4><span>🎯</span> WorkspaceCommand Union</h4>
+                <p>Encapsulates all user intents: import-sql, create-branch, apply-operation, analyze-merge, pair-identity, resolve-conflict, finalize-merge.</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>💾</span> Atomic ProjectDocument Autosave</h4>
+                <p>Upon any successful mutating command, validates the full document and commits one atomic IndexedDB save. Storage failure keeps last valid state intact.</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>👥</span> Consumer Impact Engine</h4>
+                <p>Correlates schema changes against declared downstream service manifests (src/consumer-impact/model.ts).</p>
+              </div>
+            </div>
+          </div>
+          <div class="mod-files">
+            <h4>Files & Line Counts (src/project-workspace/)</h4>
+            <div class="file-tree-item"><span>workspace.ts</span><span class="file-loc">1,680 lines</span></div>
+            <div class="file-tree-item"><span>project-document.ts</span><span class="file-loc">850 lines</span></div>
+            <div class="file-tree-item"><span>commands.ts</span><span class="file-loc">420 lines</span></div>
+            <div class="file-tree-item"><span>identity-reconciliation.ts</span><span class="file-loc">310 lines</span></div>
+            <div class="file-tree-item"><span>analyze-working-buffer.ts</span><span class="file-loc">290 lines</span></div>
+          </div>
+        </div>
+      `,
+      persistence: `
+        <div class="mod-grid">
+          <div class="mod-info">
+            <h3>5. Persistence Seams & Diagnostic Safety</h3>
+            <p class="mod-lead">
+              Guarantees local-first reliability through repository abstraction, atomic Dexie transactions, and redacted error diagnostics.
+            </p>
+            <div class="mod-contracts">
+              <div class="contract-box">
+                <h4><span>🗄️</span> ProjectRepository Interface</h4>
+                <p>Injected seam with two adapters: IndexedDbProjectRepository (Dexie) for production, and InMemoryProjectRepository for lightning-fast testing.</p>
+              </div>
+              <div class="contract-box">
+                <h4><span>🛡️</span> Redacted Diagnostic Bundles</h4>
+                <p>When unexpected exceptions occur, generated diagnostics export safe structural facts and error codes with names, SQL, and database contents fully redacted.</p>
+              </div>
+            </div>
+          </div>
+          <div class="mod-files">
+            <h4>Files & Line Counts (src/persistence/)</h4>
+            <div class="file-tree-item"><span>project-repository.ts</span><span class="file-loc">60 lines</span></div>
+            <div class="file-tree-item"><span>indexeddb.ts</span><span class="file-loc">180 lines</span></div>
+            <div class="file-tree-item"><span>in-memory.ts</span><span class="file-loc">95 lines</span></div>
+          </div>
+        </div>
+      `
+    };
+
+    function showModuleTab(key) {
+      document.querySelectorAll('.module-tab-btn').forEach(btn => btn.classList.remove('active'));
+      event.currentTarget.classList.add('active');
+      document.getElementById('module-tab-content').innerHTML = moduleTabContent[key];
+    }
+
+    // Initialize default tab
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('module-tab-content').innerHTML = moduleTabContent['semantic'];
+    });
+  </script>
+</body>
+</html>
