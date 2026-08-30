@@ -232,6 +232,39 @@ test("an unrelated pointer ending does not cancel the active drag", () => {
   expect(studio).toHaveAttribute("data-pan-y", "30");
 });
 
+test("pointer capture retargeting still selects the originally pressed object", () => {
+  const onSelectObject = vi.fn();
+  render(
+    <SchemaStudio
+      mode="workbench"
+      head={commerceValidatedSnapshot}
+      candidate={commerceValidatedSnapshot}
+      changes={[]}
+      onSelectObject={onSelectObject}
+    />,
+  );
+  const studio = studioGraph();
+  Object.defineProperties(studio, {
+    setPointerCapture: { configurable: true, value: vi.fn() },
+    releasePointerCapture: { configurable: true, value: vi.fn() },
+  });
+  const orders = screen.getByRole("button", { name: "public.orders" });
+
+  fireEvent.pointerDown(orders, {
+    clientX: 20,
+    clientY: 20,
+    pointerId: 11,
+    buttons: 1,
+  });
+  fireEvent.pointerUp(studio, {
+    clientX: 20,
+    clientY: 20,
+    pointerId: 11,
+  });
+
+  expect(onSelectObject).toHaveBeenCalledWith(commerceIds.orders);
+});
+
 test("merge-request Schema Studio defaults to proposed vs target and can show each snapshot", async () => {
   const user = userEvent.setup();
   renderMergeStudio();

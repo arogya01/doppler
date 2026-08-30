@@ -115,6 +115,7 @@ export function SchemaStudio(props: SchemaStudioProps) {
   const [focusTableId, setFocusTableId] = useState<ObjectId | null>(null);
   const dragRef = useRef<{
     pointerId: number;
+    pressedObjectId: ObjectId | null;
     x: number;
     y: number;
     panX: number;
@@ -200,6 +201,7 @@ export function SchemaStudio(props: SchemaStudioProps) {
     if (event.button !== 0) return;
     dragRef.current = {
       pointerId: event.pointerId,
+      pressedObjectId: objectIdFromTarget(event.target),
       x: event.clientX,
       y: event.clientY,
       panX,
@@ -229,8 +231,7 @@ export function SchemaStudio(props: SchemaStudioProps) {
     dragRef.current = null;
     releaseDragCapture(event.currentTarget, event.pointerId);
     if (drag.moved) return;
-    const objectId = objectIdFromTarget(event.target);
-    if (objectId) onSelectObject?.(objectId);
+    if (drag.pressedObjectId) onSelectObject?.(drag.pressedObjectId);
   }
 
   function onPointerCancel(event: PointerEvent<HTMLDivElement>) {
