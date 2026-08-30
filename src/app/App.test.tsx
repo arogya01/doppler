@@ -1,3 +1,7 @@
+import { startCompletion } from "@codemirror/autocomplete";
+import { undo } from "@codemirror/commands";
+import { openSearchPanel } from "@codemirror/search";
+import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
@@ -1409,8 +1413,25 @@ function schemaEditor() {
   return screen.getByRole("textbox", { name: "schema.sql" });
 }
 
+function schemaEditorView() {
+  const editor = schemaEditor().closest(".cm-editor") ?? schemaEditor();
+  const view = EditorView.findFromDOM(editor);
+  if (!view) throw new Error("Expected a CodeMirror editor view");
+  return view;
+}
+
 async function setSchemaSql(sql: string) {
-  fireEvent.change(schemaEditor(), { target: { value: sql } });
+  const textarea = schemaEditor();
+  if (textarea instanceof HTMLTextAreaElement) {
+    fireEvent.change(textarea, { target: { value: sql } });
+    return;
+  }
+  await act(async () => {
+    const view = schemaEditorView();
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: sql },
+    });
+  });
 }
 
 test("workbench header shows the source branch, relation, and validation", async () => {
@@ -1511,7 +1532,7 @@ test("revision bar names the blocker next to Create revision", async () => {
   expect(within(bar).getByText("No working changes.")).toBeVisible();
   expect(within(bar).getByText("No working changes.")).not.toHaveAttribute("title");
 
-  const original = (schemaEditor() as HTMLTextAreaElement).value;
+  const original = schemaEditorView().state.doc.toString();
   await setSchemaSql("CREATE TABLE public.broken (;");
   expect(
     await within(bar).findByText("SQL parsing failed.", {}, { timeout: 8000 }),
@@ -1595,7 +1616,7 @@ test("selecting a revision shows a read-only snapshot, parent diff, and export a
 
   await user.click(screen.getByRole("button", { name: "Remove orders.status" }));
   expect(screen.getByText("Viewing revision Remove orders.status")).toBeVisible();
-  expect(schemaEditor()).toHaveAttribute("readonly");
+  expect(schemaEditor()).toHaveAttribute("aria-readonly", "true");
   expect(screen.getByRole("region", { name: "Parent diff" })).toBeVisible();
   expect(screen.getByText("operation")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Export schema" }));
@@ -1685,3 +1706,109 @@ test("structured actions are disabled when SQL is invalid", async () => {
     ),
   ).toBeVisible();
 });
+
+test("schema.sql editor highlights PostgreSQL and exposes line numbers", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  const editor = schemaEditor();
+  expect(editor.closest(".cm-editor") ?? editor).toHaveClass("cm-editor");
+  expect(document.querySelector(".cm-lineNumbers")).not.toBeNull();
+});
+
+test("typing CREATE TABLE offers schema, table, and type completions", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  await user.click(schemaEditor());
+  await setSchemaSql("CREATE TABLE ");
+  await act(async () => {
+    startCompletion(schemaEditorView());
+  });
+  expect(
+    await screen.findByRole("listbox", {}, { timeout: 4000 }),
+  ).toBeVisible();
+  expect(screen.getByRole("option", { name: "public" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "orders" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "uuid" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "text" })).toBeVisible();
+});
+
+test("diagnostics are live, listed, and associated with SQL", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  await setSchemaSql("CREATE TABLE public.broken (;");
+  expect(
+    await screen.findAllByText("SQL parsing failed.", {}, { timeout: 8000 }),
+  ).not.toHaveLength(0);
+  expect(document.querySelector("[aria-live='polite']")).not.toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
+  const panel = screen.getByRole("tabpanel");
+  expect(within(panel).getByText("SQL parsing failed.")).toBeVisible();
+  expect(within(panel).getByText(/Character/)).toBeVisible();
+  expect(within(panel).getByText(/Fix the SQL syntax/)).toBeVisible();
+}, 15000);
+
+test("selecting schema objects jumps the editor to their SQL range", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  const tree = screen.getByRole("tree", { name: "Schema" });
+  for (const name of [
+    "public",
+    "orders",
+    "orders.id",
+    "orders_pkey",
+    "orders_customer_fkey",
+    "customers_name_idx",
+  ]) {
+    await user.click(within(tree).getByRole("treeitem", { name }));
+    expect(within(tree).getByRole("treeitem", { name })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  }
+  const view = schemaEditorView();
+  const selected = view.state.sliceDoc(
+    view.state.selection.main.from,
+    view.state.selection.main.to,
+  );
+  expect(selected.toLowerCase()).toMatch(/index|customers_name_idx/);
+});
+
+test("change markers label added, removed, and changed lines", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  const original = schemaEditorView().state.doc.toString();
+  await setSchemaSql(
+    `${original}\nCREATE INDEX "orders_checkout_idx" ON "public"."orders" ("id");`,
+  );
+  expect(
+    await screen.findAllByLabelText("Added lines"),
+  ).not.toHaveLength(0);
+  expect(screen.getAllByLabelText("Removed lines").length).toBeGreaterThan(0);
+  expect(screen.getAllByLabelText("Changed lines").length).toBeGreaterThan(0);
+});
+
+test("find, escape, and undo keep the working SQL", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  const original = schemaEditorView().state.doc.toString();
+  await user.click(schemaEditor());
+  await act(async () => {
+    openSearchPanel(schemaEditorView());
+  });
+  expect(await screen.findByLabelText("Find")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByLabelText("Find")).not.toBeInTheDocument();
+  expect(schemaEditorView().state.doc.toString()).toBe(original);
+
+  await setSchemaSql(`${original}\n`);
+  await act(async () => {
+    undo(schemaEditorView());
+  });
+  expect(schemaEditorView().state.doc.toString()).toBe(original);
+}, 15000);

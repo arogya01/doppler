@@ -100,6 +100,12 @@ test("identical SQL to the branch head is a clean buffer", async () => {
   expect(analysis.changeCount).toBe(0);
   expect(analysis.revisionBlockers).toContainEqual({ kind: "no-working-changes" });
   expect(analysis.candidateSnapshot).not.toBeNull();
+  const range = analysis.objectRanges.find(
+    (entry) => entry.objectId === commerceIds.customers,
+  );
+  expect(range).toBeDefined();
+  expect(range!.from).toBeLessThan(range!.to);
+  expect(rendered.value.slice(range!.from, range!.to)).toContain("customers");
 });
 
 test("valid add-column SQL yields working changes and preserves original ids", async () => {

@@ -26,6 +26,25 @@ function fixedIdSource(): () => ReturnType<typeof objectId> {
   return () => objectId(`object-${++next}`);
 }
 
+test("importSql includes objectRanges covering CREATE TABLE customers", async () => {
+  const result = await postgresSchema.importSql({
+    sql: commerceSql,
+    nextId: fixedIdSource(),
+  });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  const customers = Object.values(result.value.snapshot.objects).find(
+    (object) => object.kind === "table" && object.name === "customers",
+  );
+  expect(customers).toBeDefined();
+  const range = result.value.objectRanges.find(
+    (entry) => entry.objectId === customers!.id,
+  );
+  expect(range).toBeDefined();
+  expect(range!.from).toBeLessThan(range!.to);
+  expect(commerceSql.slice(range!.from, range!.to)).toContain("customers");
+});
+
 test("imports supported tables, keys, foreign keys, and indexes", async () => {
   const result = await postgresSchema.importSql({
     sql: commerceSql,

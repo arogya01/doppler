@@ -11,23 +11,22 @@ type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
 
 interface ExplorerProps {
   readonly view: Workbench;
-  readonly selectedObjectId: ObjectId | null;
+  readonly selectedNodeId: string | null;
   readonly selectedRevisionId: RevisionId | null;
-  readonly onSelectObject: (objectId: ObjectId) => void;
+  readonly onSelectNode: (nodeId: string, objectId: ObjectId | null) => void;
   readonly onSelectRevision: (revisionId: RevisionId) => void;
 }
 
 function TreeNode({
   node,
-  selectedObjectId,
-  onSelectObject,
+  selectedNodeId,
+  onSelectNode,
 }: {
   readonly node: SchemaTreeNode;
-  readonly selectedObjectId: ObjectId | null;
-  readonly onSelectObject: (objectId: ObjectId) => void;
+  readonly selectedNodeId: string | null;
+  readonly onSelectNode: (nodeId: string, objectId: ObjectId | null) => void;
 }) {
-  const selected =
-    node.objectId !== null && node.objectId === selectedObjectId;
+  const selected = node.id === selectedNodeId;
   return (
     <li
       role="treeitem"
@@ -37,7 +36,7 @@ function TreeNode({
       aria-expanded={node.children.length > 0 ? true : undefined}
       onClick={(event) => {
         event.stopPropagation();
-        if (node.objectId) onSelectObject(node.objectId);
+        onSelectNode(node.id, node.objectId);
       }}
     >
       <span className="workbench-tree-label">{node.label}</span>
@@ -47,8 +46,8 @@ function TreeNode({
             <TreeNode
               key={child.id}
               node={child}
-              selectedObjectId={selectedObjectId}
-              onSelectObject={onSelectObject}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={onSelectNode}
             />
           ))}
         </ul>
@@ -59,9 +58,9 @@ function TreeNode({
 
 export function Explorer({
   view,
-  selectedObjectId,
+  selectedNodeId,
   selectedRevisionId,
-  onSelectObject,
+  onSelectNode,
   onSelectRevision,
 }: ExplorerProps) {
   const snapshot = view.analysis.candidateSnapshot;
@@ -86,7 +85,7 @@ export function Explorer({
                 <button
                   type="button"
                   className="workbench-list-button"
-                  onClick={() => onSelectObject(change.objectId)}
+                  onClick={() => onSelectNode(change.objectId, change.objectId)}
                 >
                   <span>{changeObjectLabel(change, snapshot)}</span>
                   <span className="workbench-change-type">
@@ -113,8 +112,8 @@ export function Explorer({
               <TreeNode
                 key={node.id}
                 node={node}
-                selectedObjectId={selectedObjectId}
-                onSelectObject={onSelectObject}
+                selectedNodeId={selectedNodeId}
+                onSelectNode={onSelectNode}
               />
             ))}
           </ul>

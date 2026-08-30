@@ -13,6 +13,7 @@ import type {
 import { Explorer } from "./Explorer";
 import { Inspector, type InspectorTab } from "./Inspector";
 import { RevisionBar } from "./RevisionBar";
+import { SqlEditor } from "./SqlEditor";
 
 type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
 const mobileTabs = ["explorer", "editor", "inspector"] as const;
@@ -92,6 +93,7 @@ export function WorkbenchView({
   const [sql, setSql] = useState(view.analysis.buffer.sql);
   const [message, setMessage] = useState("");
   const [selectedObjectId, setSelectedObjectId] = useState<ObjectId | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedRevisionId, setSelectedRevisionId] = useState<RevisionId | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("Changes");
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
@@ -133,6 +135,7 @@ export function WorkbenchView({
     setSql(view.analysis.buffer.sql);
     setEditorSelection(view.analysis.buffer.editorSelection);
     setSelectedObjectId(null);
+    setSelectedNodeId(null);
     setSelectedRevisionId(null);
   }, [view.analysis.buffer.sql, view.branchId]);
 
@@ -200,14 +203,6 @@ export function WorkbenchView({
     setMobileTab(tab);
     setExplorerOpen(tab === "explorer");
     setInspectorOpen(tab === "inspector");
-  }
-
-  function persistSelection(target: HTMLTextAreaElement) {
-    setEditorSelection({
-      from: target.selectionStart,
-      to: target.selectionEnd,
-      scrollTop: target.scrollTop,
-    });
   }
 
   const desktopColumns =
@@ -311,9 +306,10 @@ export function WorkbenchView({
         </div>
         <Explorer
           view={view}
-          selectedObjectId={selectedObjectId}
+          selectedNodeId={selectedNodeId}
           selectedRevisionId={selectedRevisionId}
-          onSelectObject={(objectId) => {
+          onSelectNode={(nodeId, objectId) => {
+            setSelectedNodeId(nodeId);
             setSelectedObjectId(objectId);
             setSelectedRevisionId(null);
             setInspectorTab("Changes");
@@ -321,6 +317,7 @@ export function WorkbenchView({
           onSelectRevision={(revisionId) => {
             setSelectedRevisionId(revisionId);
             setSelectedObjectId(null);
+            setSelectedNodeId(null);
             setInspectorTab("Changes");
           }}
         />
@@ -367,19 +364,19 @@ export function WorkbenchView({
             Viewing revision {selectedRevision.message}
           </p>
         ) : null}
-        <textarea
-          aria-label="schema.sql"
-          className="workbench-sql-editor"
-          value={editorValue}
+        <SqlEditor
+          sql={editorValue}
           readOnly={readOnly}
-          aria-readonly={readOnly}
-          onChange={(event) => {
+          diagnostics={view.analysis.diagnostics}
+          objectRanges={view.analysis.objectRanges}
+          selectedObjectId={selectedObjectId}
+          baseSql={view.baseSql}
+          snapshot={snapshot}
+          onChange={(nextSql, selection) => {
             if (readOnly) return;
-            setSql(event.target.value);
-            persistSelection(event.currentTarget);
+            setSql(nextSql);
+            setEditorSelection(selection);
           }}
-          onSelect={(event) => persistSelection(event.currentTarget)}
-          onScroll={(event) => persistSelection(event.currentTarget)}
         />
       </section>
 

@@ -1,14 +1,18 @@
 import type { ImportSqlProblem, ImportSqlResult } from "../postgres-schema";
 import {
   validateSchemaSnapshot,
+  type DatabaseObject,
   type ObjectId,
   type RevisionId,
+  type SchemaSnapshot,
   type SemanticEngine,
   type SemanticProblem,
   type ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import { objectOwnerId } from "../semantic-engine/model";
 import { reconcileCandidateSnapshot } from "./identity-reconciliation";
 import {
+  type ObjectSqlRange,
   type RevisionBlocker,
   type WorkingBufferAnalysis,
   type WorkingBufferRecord,
@@ -29,6 +33,50 @@ export interface AnalyzeWorkingBufferInput {
 }
 
 type AnalysisBlocker = Exclude<RevisionBlocker, { kind: "empty-revision-message" }>;
+
+function snapshotObject(
+  snapshot: SchemaSnapshot,
+  id: ObjectId,
+): DatabaseObject | undefined {
+  return Object.prototype.hasOwnProperty.call(snapshot.objects, id)
+    ? snapshot.objects[id]
+    : undefined;
+}
+
+function addressOf(
+  snapshot: SchemaSnapshot,
+  object: DatabaseObject,
+): readonly string[] | undefined {
+  const ownerId = objectOwnerId(object);
+  if (ownerId === undefined) return [object.namespace, object.name];
+  const owner = snapshotObject(snapshot, ownerId);
+  if (!owner || objectOwnerId(owner) !== undefined) return undefined;
+  return [owner.namespace, owner.name, object.name];
+}
+
+function remapObjectRanges(
+  imported: SchemaSnapshot,
+  reconciled: SchemaSnapshot,
+  ranges: readonly ObjectSqlRange[],
+): readonly ObjectSqlRange[] {
+  const byKey = new Map<string, ObjectId>();
+  for (const object of Object.values(reconciled.objects)) {
+    const address = addressOf(reconciled, object);
+    if (!address) continue;
+    byKey.set(JSON.stringify([object.kind, ...address]), object.id);
+  }
+  const remapped: ObjectSqlRange[] = [];
+  for (const range of ranges) {
+    const object = snapshotObject(imported, range.objectId);
+    if (!object) continue;
+    const address = addressOf(imported, object);
+    if (!address) continue;
+    const objectId = byKey.get(JSON.stringify([object.kind, ...address]));
+    if (!objectId) continue;
+    remapped.push({ objectId, from: range.from, to: range.to });
+  }
+  return remapped;
+}
 
 function uniqueBlockers(
   blockers: readonly AnalysisBlocker[],
@@ -131,6 +179,7 @@ function invalidSchemaAnalysis(
   outOfDate: boolean,
   branchHeadRevisionId: RevisionId,
   problems: readonly SemanticProblem[],
+  objectRanges: readonly ObjectSqlRange[] = [],
 ): WorkingBufferAnalysis {
   const diagnostics: WorkingDiagnostic[] = [];
   const revisionBlockers: AnalysisBlocker[] = [];
@@ -153,7 +202,7 @@ function invalidSchemaAnalysis(
     candidateSnapshot: null,
     workingChanges: null,
     changeCount: 0,
-    objectRanges: [],
+    objectRanges,
     revisionBlockers: uniqueBlockers(revisionBlockers),
   };
 }
@@ -180,12 +229,20 @@ export async function analyzeWorkingBuffer(
     candidate: imported.value.snapshot,
     decisions: input.buffer.identityDecisions,
   });
+  const objectRanges = reconciled.ok
+    ? remapObjectRanges(
+        imported.value.snapshot,
+        reconciled.value.snapshot,
+        imported.value.objectRanges,
+      )
+    : imported.value.objectRanges;
   if (!reconciled.ok) {
     return invalidSchemaAnalysis(
       input.buffer,
       outOfDate,
       input.branchHeadRevisionId,
       reconciled.problems,
+      objectRanges,
     );
   }
 
@@ -196,6 +253,7 @@ export async function analyzeWorkingBuffer(
       outOfDate,
       input.branchHeadRevisionId,
       validated.problems,
+      objectRanges,
     );
   }
 
@@ -228,6 +286,7 @@ export async function analyzeWorkingBuffer(
       outOfDate,
       input.branchHeadRevisionId,
       compared.problems,
+      objectRanges,
     );
   }
 
@@ -256,7 +315,7 @@ export async function analyzeWorkingBuffer(
     candidateSnapshot: validated.value,
     workingChanges: compared.value,
     changeCount,
-    objectRanges: [],
+    objectRanges,
     revisionBlockers: uniqueBlockers(revisionBlockers),
   };
 }
