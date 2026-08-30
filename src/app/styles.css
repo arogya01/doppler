@@ -304,6 +304,29 @@
   max-height: 36px;
 }
 
+.home-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--row-dense);
+  padding: var(--space-3) 0;
+}
+
+.revision-graph {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.new-branch-dialog {
+  width: min(100% - var(--space-6), 28rem);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-overlay);
+  background: var(--surface-raised);
+  padding: var(--space-5);
+  box-shadow: 0 12px 32px rgb(17 19 24 / 0.12);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;

@@ -59,41 +59,74 @@ function analyze(resolved: boolean): MergeProposalContent {
 }
 const unresolvedConflictProposal = analyze(false);
 
-const projectView: Extract<WorkspaceView, { kind: "project" }> = {
-  kind: "project",
+const projectView: Extract<WorkspaceView, { kind: "project-home" }> = {
+  kind: "project-home",
   projectId: projectId("project_ui"),
   name: "Checkout schema",
+  defaultTargetBranchId: branchId("branch_main"),
+  defaultTargetBranchName: "main",
+  saveState: "saved",
+  continueWorking: {
+    kind: "recent-branch",
+    branchId: conflictScenario.pins.right.branchId,
+    branchName: "reporting",
+  },
   branches: [
-    {
-      id: branchId("branch_main"),
-      name: "main",
-      headRevisionId: conflictScenario.pins.baseRevisionId,
-      headSnapshot: unresolvedConflictProposal.base,
-    },
     {
       id: conflictScenario.pins.left.branchId,
       name: "checkout",
       headRevisionId: conflictScenario.pins.left.revisionId,
-      headSnapshot: unresolvedConflictProposal.left,
+      headMessage: "Remove orders.status",
+      aheadCount: 1,
+      behindCount: 0,
+      workingChangeCount: 0,
+      nextAction: "open-workbench",
+    },
+    {
+      id: branchId("branch_main"),
+      name: "main",
+      headRevisionId: conflictScenario.pins.baseRevisionId,
+      headMessage: "Import PostgreSQL schema",
+      aheadCount: 0,
+      behindCount: 0,
+      workingChangeCount: 0,
+      nextAction: "open-workbench",
     },
     {
       id: conflictScenario.pins.right.branchId,
       name: "reporting",
       headRevisionId: conflictScenario.pins.right.revisionId,
-      headSnapshot: unresolvedConflictProposal.right,
+      headMessage: "Add orders_status_idx",
+      aheadCount: 1,
+      behindCount: 0,
+      workingChangeCount: 0,
+      nextAction: "open-workbench",
     },
   ],
-  proposals: [
+  mergeRequests: [
     {
       id: proposalId("proposal_ui_review"),
       title: "reporting -> checkout",
-      status: "draft",
-      unresolvedConflictCount: 1,
-      ready: false,
-      sourceBranchId: conflictScenario.pins.right.branchId,
       sourceBranchName: "reporting",
-      targetBranchId: conflictScenario.pins.left.branchId,
       targetBranchName: "checkout",
+      status: "conflicts",
+      conflictCount: 1,
+      createdAt: "2026-08-25T00:03:00.000Z",
+      ageLabel: "0 minutes ago",
+      sourceRevisionId: conflictScenario.pins.right.revisionId,
+      targetRevisionId: conflictScenario.pins.left.revisionId,
+      finalizedRevisionId: null,
+    },
+  ],
+  recentRevisions: [
+    {
+      id: conflictScenario.pins.right.revisionId,
+      message: "Add orders_status_idx",
+      branchName: "reporting",
+      authorLabel: "Local user",
+      createdAt: "2026-08-25T00:02:00.000Z",
+      parentCount: 1,
+      abbreviatedId: conflictScenario.pins.right.revisionId.slice(-12),
     },
   ],
 };
@@ -148,12 +181,13 @@ function branchComparisonView(
     comparisonBasis: "unique-shared-ancestor",
     ancestorToFirstDiff: proposal.leftDiff,
     ancestorToSecondDiff: proposal.rightDiff,
+    branches: projectView.branches.map(({ id, name }) => ({ id, name })),
   };
 }
 
 function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
-  const main = projectView.branches[0]!;
-  const source = projectView.branches[1]!;
+  const main = projectView.branches.find((branch) => branch.name === "main")!;
+  const source = projectView.branches.find((branch) => branch.name === "checkout")!;
   return {
     kind: "workbench",
     projectId: projectView.projectId,
@@ -263,7 +297,7 @@ test("shell uses the locked workbench tokens, spacing scale, and sentence-case t
   expect(getComputedStyle(pill!).borderRadius).toBe("999px");
   expect(getComputedStyle(document.querySelector(".dense-row")!).minHeight).toMatch(/32px|36px/);
 
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
   expect(within(screen.getByRole("banner")).getByText("Saving")).toBeVisible();
   await act(async () => {
     resolveReview({ ok: true, view: reviewView(false) });
@@ -299,7 +333,7 @@ test("reveals proof evidence and enables finalization only after resolution", as
   render(<App workspace={workspace} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
   expect(screen.getByText("1 decision needs you")).toBeVisible();
   expect(screen.getByRole("button", { name: "Finalize merge" })).toBeDisabled();
@@ -321,7 +355,7 @@ test("keeps the fixed finalization gate blocked while a decision is unresolved",
   render(<App workspace={workspace} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
   const gate = screen.getByRole("contentinfo", { name: "Finalize merge" });
   expect(within(gate).getByText("Finalization blocked")).toBeVisible();
@@ -364,7 +398,7 @@ test("shows only declarations matching the selected proof and states the evidenc
   render(<App workspace={{ execute }} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
   const region = screen.getByRole("complementary", { name: "Application evidence" });
   expect(within(region).getByText("Application evidence, not Merge Proof")).toBeVisible();
@@ -401,7 +435,7 @@ test("opens finalization in a native dialog", async () => {
   const { container } = render(<App workspace={workspace} />);
 
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
   await user.click(screen.getByRole("button", { name: "Finalize merge" }));
 
@@ -437,7 +471,7 @@ test("keeps unsupported SQL editable and reports its exact parser path", async (
   render(<App workspace={{ execute }} />);
 
   await user.type(screen.getByLabelText("PostgreSQL schema SQL"), "CREATE VIEW active_orders AS SELECT 1;");
-  await user.click(screen.getByRole("button", { name: "Import schema" }));
+  await user.click(screen.getByRole("button", { name: "Import PostgreSQL schema" }));
 
   expect(screen.getByText(/CREATE VIEW is not supported/)).toBeVisible();
   expect(screen.getByText(/stmts\[0\]\.stmt\.ViewStmt/)).toBeVisible();
@@ -486,7 +520,7 @@ test("shows an automatic-only proposal as immediately ready", async () => {
   const user = userEvent.setup();
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
   expect(screen.getByText("Ready to finalize")).toBeVisible();
   expect(screen.getByRole("button", { name: "Finalize merge" })).toBeEnabled();
@@ -596,7 +630,7 @@ test("recovers a stale resolution by reopening the pinned proposal", async () =>
   });
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
 
   expect(screen.getByText(/review changed while you were working/i)).toBeVisible();
@@ -609,7 +643,7 @@ test("progressively discloses the structured proof without replacing its conclus
   const { workspace } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
   const proof = reviewView(false).proposal.proofs.find(({ status }) => status === "unresolved")!;
 
   expect(screen.getByRole("heading", { name: proof.conclusion })).toBeVisible();
@@ -658,6 +692,7 @@ test("uses semantic landmarks and native controls at the narrow layout boundary"
   expect(screen.getByRole("main")).toHaveClass("min-h-dvh");
   expect(container.querySelector("[class*='overflow-x']")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
   expect(screen.getByLabelText("First branch")).toBeInstanceOf(HTMLSelectElement);
   expect(screen.getByLabelText("Second branch")).toBeInstanceOf(HTMLSelectElement);
 });
@@ -692,7 +727,7 @@ test("rejects a second review command while the first is still active", async ()
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
 
-  const reviewButton = screen.getByRole("button", { name: "Resume review" });
+  const reviewButton = screen.getByRole("button", { name: "Open merge request" });
   act(() => {
     reviewButton.click();
     reviewButton.click();
@@ -714,7 +749,7 @@ test("creates one named result branch and shows its canonical SQL", async () => 
   const { workspace, commands } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
   await user.click(screen.getByRole("button", { name: "Finalize merge" }));
   await user.clear(screen.getByLabelText("Result branch name"));
@@ -746,7 +781,7 @@ test("reports syntax positions and keeps retry choices beside the failed action"
   });
   const { unmount } = render(<App workspace={{ execute }} />);
   await user.type(screen.getByLabelText("PostgreSQL schema SQL"), "CREATE TABLE broken (");
-  await user.click(screen.getByRole("button", { name: "Import schema" }));
+  await user.click(screen.getByRole("button", { name: "Import PostgreSQL schema" }));
   expect(screen.getByText(/Unexpected token at character 21/)).toBeVisible();
   unmount();
 
@@ -769,7 +804,7 @@ test("submits supported SQL without duplicating the engine's identity allocation
     screen.getByLabelText("PostgreSQL schema SQL"),
     "CREATE TABLE public.items (id uuid PRIMARY KEY);",
   );
-  await user.click(screen.getByRole("button", { name: "Import schema" }));
+  await user.click(screen.getByRole("button", { name: "Import PostgreSQL schema" }));
 
   expect(screen.getByRole("heading", { name: "Checkout schema" })).toBeVisible();
   expect(execute).toHaveBeenCalledOnce();
@@ -785,91 +820,18 @@ test("creates a branch from the selected branch's latest head", async () => {
   });
   render(<App workspace={{ execute }} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.selectOptions(screen.getByLabelText("Starting branch"), "checkout");
-  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
-  await user.clear(screen.getByLabelText("New object name"));
-  await user.type(screen.getByLabelText("New object name"), "renamed_object");
-  await user.click(screen.getByRole("button", { name: "Apply change" }));
-  await user.type(screen.getByLabelText("New branch name"), "after-change");
-  await user.click(screen.getByRole("button", { name: "Create branch" }));
+  await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "New branch" }));
+  const dialog = screen.getByRole("dialog", { name: "New branch" });
+  await user.type(within(dialog).getByLabelText("Branch name"), "after-change");
+  await user.selectOptions(within(dialog).getByLabelText("Starting branch"), "checkout");
+  await user.click(within(dialog).getByRole("button", { name: "Create branch" }));
 
-  expect(
-    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
-  ).toMatchObject({
-    kind: "apply-schema-action",
-    operation: { kind: "rename-object", name: "renamed_object" },
-  });
   expect(
     execute.mock.calls.find(([command]) => command.kind === "create-branch")?.[0],
   ).toMatchObject({
     kind: "create-branch",
+    branchName: "after-change",
     fromRevisionId: conflictScenario.pins.left.revisionId,
-  });
-});
-
-test("changing column nullability preserves its current data type", async () => {
-  const user = userEvent.setup();
-  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => ({
-    ok: true,
-    view: command.kind === "reset-demo" ? projectView : projectView,
-  }));
-  render(<App workspace={{ execute }} />);
-  await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
-  await user.selectOptions(screen.getByLabelText("Change type"), "change-column");
-  await user.selectOptions(
-    screen.getByLabelText("Object to change"),
-    "column_order_customer_id",
-  );
-
-  expect(screen.getByLabelText("Data type")).toHaveValue("uuid");
-  await user.click(screen.getByLabelText("Nullable"));
-  await user.click(screen.getByRole("button", { name: "Apply change" }));
-  expect(
-    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
-  ).toMatchObject({
-    kind: "apply-schema-action",
-    operation: {
-      kind: "change-column",
-      objectId: objectId("column_order_customer_id"),
-      nullable: true,
-    },
-  });
-  expect(
-    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
-  ).not.toHaveProperty("operation.dataType");
-});
-
-test("uses canonical addresses to distinguish duplicate object names", async () => {
-  const user = userEvent.setup();
-  const execute = vi.fn(async (_command: WorkspaceCommand): Promise<WorkspaceResult> => ({
-    ok: true,
-    view: projectView,
-  }));
-  render(<App workspace={{ execute }} />);
-  await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
-
-  const objectSelect = screen.getByLabelText("Object to change");
-  const labels = within(objectSelect)
-    .getAllByRole("option")
-    .map((option) => option.textContent);
-  expect(labels).toContain("public.customers.id · column");
-  expect(labels).toContain("public.orders.id · column");
-  expect(labels).not.toContain("public.id · column");
-
-  await user.selectOptions(objectSelect, "column_order_id");
-  await user.type(screen.getByLabelText("New object name"), "order_key");
-  await user.click(screen.getByRole("button", { name: "Apply change" }));
-  expect(
-    execute.mock.calls.find(([command]) => command.kind === "apply-schema-action")?.[0],
-  ).toMatchObject({
-    kind: "apply-schema-action",
-    operation: {
-      kind: "rename-object",
-      objectId: objectId("column_order_id"),
-      name: "order_key",
-    },
   });
 });
 
@@ -1020,23 +982,46 @@ test("gives an empty local workspace one clear way to import", async () => {
   expect(screen.getByRole("heading", { name: "Start from SQL" })).toBeVisible();
 });
 
-test("imports SQL, creates two branches, applies guided changes, and compares both intentions from base", async () => {
+test("imports SQL, creates two branches, and compares both intentions from base", async () => {
   const user = userEvent.setup();
-  const base = unresolvedConflictProposal.base;
-  let branches: Extract<WorkspaceView, { kind: "project" }>["branches"] = [
+  const mainId = branchId("branch_import_main");
+  let branches: Extract<WorkspaceView, { kind: "project-home" }>["branches"] = [
     {
-      id: branchId("branch_import_main"),
+      id: mainId,
       name: "main",
       headRevisionId: conflictScenario.pins.baseRevisionId,
-      headSnapshot: base,
+      headMessage: "Import PostgreSQL schema",
+      aheadCount: 0,
+      behindCount: 0,
+      workingChangeCount: 0,
+      nextAction: "open-workbench",
     },
   ];
-  const project = (): Extract<WorkspaceView, { kind: "project" }> => ({
-    kind: "project",
+  const project = (): Extract<WorkspaceView, { kind: "project-home" }> => ({
+    kind: "project-home",
     projectId: projectId("project_import_journey"),
     name: "Imported checkout",
+    defaultTargetBranchId: mainId,
+    defaultTargetBranchName: "main",
+    saveState: "saved",
+    continueWorking: {
+      kind: "recent-branch",
+      branchId: branches[branches.length - 1]!.id,
+      branchName: branches[branches.length - 1]!.name,
+    },
     branches,
-    proposals: [],
+    mergeRequests: [],
+    recentRevisions: [
+      {
+        id: conflictScenario.pins.baseRevisionId,
+        message: "Import PostgreSQL schema",
+        branchName: "main",
+        authorLabel: "Local user",
+        createdAt: "2026-08-25T00:00:00.000Z",
+        parentCount: 0,
+        abbreviatedId: conflictScenario.pins.baseRevisionId.slice(-12),
+      },
+    ],
   });
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
     if (command.kind === "import-sql") return { ok: true, view: project() };
@@ -1047,12 +1032,15 @@ test("imports SQL, creates two branches, applies guided changes, and compares bo
           id: command.branchId,
           name: command.branchName,
           headRevisionId: command.fromRevisionId,
-          headSnapshot: base,
+          headMessage: "Import PostgreSQL schema",
+          aheadCount: 0,
+          behindCount: 0,
+          workingChangeCount: 0,
+          nextAction: "open-workbench",
         },
       ];
       return { ok: true, view: project() };
     }
-    if (command.kind === "apply-schema-action") return { ok: true, view: project() };
     if (command.kind === "compare-branches") {
       const first = branches.find(({ id }) => id === command.firstBranchId)!;
       const second = branches.find(({ id }) => id === command.secondBranchId)!;
@@ -1073,6 +1061,7 @@ test("imports SQL, creates two branches, applies guided changes, and compares bo
             revisionId: second.headRevisionId,
             revisionMessage: "",
           },
+          branches: branches.map(({ id, name }) => ({ id, name })),
         },
       };
     }
@@ -1084,31 +1073,24 @@ test("imports SQL, creates two branches, applies guided changes, and compares bo
     screen.getByLabelText("PostgreSQL schema SQL"),
     "CREATE TABLE public.items (id uuid PRIMARY KEY);",
   );
-  await user.click(screen.getByRole("button", { name: "Import schema" }));
-  expect(screen.getByText("Create your first branch")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Import PostgreSQL schema" }));
+  expect(screen.getByRole("heading", { name: "Continue working on main" })).toBeVisible();
+  expect(screen.queryByText("Create your first branch")).not.toBeInTheDocument();
 
-  await user.clear(screen.getByLabelText("New branch name"));
-  await user.type(screen.getByLabelText("New branch name"), "checkout");
-  await user.click(screen.getByRole("button", { name: "Create branch" }));
-  await user.clear(screen.getByLabelText("New branch name"));
-  await user.type(screen.getByLabelText("New branch name"), "reporting");
-  await user.click(screen.getByRole("button", { name: "Create branch" }));
-
-  await user.selectOptions(screen.getByLabelText("Change branch"), "checkout");
-  await user.selectOptions(screen.getByLabelText("Object to change"), "column_order_status");
-  await user.clear(screen.getByLabelText("New object name"));
-  await user.type(screen.getByLabelText("New object name"), "checkout_status");
-  await user.click(screen.getByRole("button", { name: "Apply change" }));
-  await user.selectOptions(screen.getByLabelText("Change branch"), "reporting");
-  await user.clear(screen.getByLabelText("New object name"));
-  await user.type(screen.getByLabelText("New object name"), "reporting_status");
-  await user.click(screen.getByRole("button", { name: "Apply change" }));
+  await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "New branch" }));
+  let dialog = screen.getByRole("dialog", { name: "New branch" });
+  await user.type(within(dialog).getByLabelText("Branch name"), "checkout");
+  await user.click(within(dialog).getByRole("button", { name: "Create branch" }));
+  await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "New branch" }));
+  dialog = screen.getByRole("dialog", { name: "New branch" });
+  await user.clear(within(dialog).getByLabelText("Branch name"));
+  await user.type(within(dialog).getByLabelText("Branch name"), "reporting");
+  await user.click(within(dialog).getByRole("button", { name: "Create branch" }));
 
   await user.click(screen.getByRole("button", { name: "Compare branches" }));
   expect(screen.getByRole("heading", { name: "Shared ancestor → checkout" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Shared ancestor → reporting" })).toBeVisible();
   expect(execute.mock.calls.filter(([command]) => command.kind === "create-branch")).toHaveLength(2);
-  expect(execute.mock.calls.filter(([command]) => command.kind === "apply-schema-action")).toHaveLength(2);
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "compare-branches" });
 });
 
@@ -1117,7 +1099,7 @@ test("renders the proposed snapshot from the merge result", async () => {
   const { workspace } = reviewerWorkspace();
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
-  await user.click(screen.getByRole("button", { name: "Resume review" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
 
   expect(screen.getByRole("heading", { name: "Proposed snapshot" })).toBeVisible();
   expect(screen.getByText("public.customers")).toBeVisible();
@@ -1127,19 +1109,18 @@ test("renders the proposed snapshot from the merge result", async () => {
 test("exports a finalized schema and a migration from the selected pinned parent", async () => {
   const user = userEvent.setup();
   const finalizedRevisionId = conflictScenario.pins.baseRevisionId;
-  const finalizedProject: Extract<WorkspaceView, { kind: "project" }> = {
+  const finalizedProject: Extract<WorkspaceView, { kind: "project-home" }> = {
     ...projectView,
-    proposals: [
+    mergeRequests: [
       {
         id: proposalId("proposal_finalized_ui"),
         title: "reporting -> checkout",
-        status: "merged",
-        unresolvedConflictCount: 0,
-        ready: true,
-        sourceBranchId: conflictScenario.pins.right.branchId,
         sourceBranchName: "reporting",
-        targetBranchId: conflictScenario.pins.left.branchId,
         targetBranchName: "checkout",
+        status: "merged",
+        conflictCount: 0,
+        createdAt: "2026-08-25T00:04:00.000Z",
+        ageLabel: "0 minutes ago",
         sourceRevisionId: conflictScenario.pins.right.revisionId,
         targetRevisionId: conflictScenario.pins.left.revisionId,
         finalizedRevisionId,
@@ -1243,4 +1224,157 @@ test("shows structured semantic problem codes and object identities", async () =
   expect(screen.getByText("dependency-cycle")).toBeVisible();
   expect(screen.getByText(/column_order_status/)).toBeVisible();
   expect(screen.getByText(/index_orders_status/)).toBeVisible();
+});
+
+function recordingWorkspace(inner: ProjectWorkspace) {
+  const commands: WorkspaceCommand[] = [];
+  return {
+    commands,
+    workspace: {
+      async execute(command: WorkspaceCommand) {
+        commands.push(command);
+        return inner.execute(command);
+      },
+    } satisfies ProjectWorkspace,
+  };
+}
+
+test("project home opens on current work instead of an import form", async () => {
+  const user = userEvent.setup();
+  const workspace = createProjectWorkspace({
+    repository: new InMemoryProjectRepository(),
+    demoProject: commerceProjectDocument,
+  });
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+
+  expect(screen.getByRole("heading", { name: "Doppler Commerce Demo" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: /review schema changes with proof/i })).toBeNull();
+  expect(within(screen.getByRole("banner")).getByText("main")).toBeVisible();
+  const continueCard = screen.getByRole("region", { name: "Continue working on reporting" });
+  expect(within(continueCard).getByRole("heading", { name: "Continue working on reporting" })).toBeVisible();
+  expect(within(continueCard).getByRole("button", { name: "Open workbench" })).toBeVisible();
+  expect(within(continueCard).getByRole("button", { name: "Create branch" })).toBeVisible();
+
+  const checkoutRow = screen.getByRole("listitem", { name: /checkout/i });
+  expect(within(checkoutRow).getByText("Remove orders.status")).toBeVisible();
+  expect(within(checkoutRow).getByText("1 revision ahead")).toBeVisible();
+  expect(within(checkoutRow).getByRole("button", { name: "Open workbench" })).toBeVisible();
+  const checkoutId = commerceProjectIds.leftRevision.slice(-12);
+  const checkoutIdNode = within(checkoutRow).getByText(checkoutId);
+  expect(checkoutIdNode).toHaveClass("font-mono");
+  expect(checkoutRow).not.toHaveAccessibleName(new RegExp(commerceProjectIds.leftRevision));
+
+  expect(screen.getByText("No open merge requests.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Add orders_status_idx" })).toBeVisible();
+  const revisionList = screen.getByRole("heading", { name: "Recent revisions" }).closest("section");
+  if (!revisionList) throw new Error("Expected recent revisions section");
+  const revisionRow = within(revisionList).getByRole("listitem", { name: "Add orders_status_idx" });
+  expect(within(revisionRow).getByText("Local user")).toBeVisible();
+  expect(within(revisionRow).getByLabelText("Revision graph")).toHaveAttribute(
+    "data-parent-count",
+    "1",
+  );
+  expect(within(revisionRow).getByText(commerceProjectIds.rightRevision.slice(-12))).toHaveClass(
+    "font-mono",
+  );
+
+  expect(within(screen.getByRole("banner")).getByRole("button", { name: "New branch" })).toBeVisible();
+  const compareButton = screen.getByRole("button", { name: "Compare branches" });
+  expect(compareButton).toBeVisible();
+  const checkoutWorkbench = within(checkoutRow).getByRole("button", { name: "Open workbench" });
+  expect(
+    checkoutWorkbench.compareDocumentPosition(compareButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("continue-working card shows invalid SQL and open workbench", async () => {
+  const user = userEvent.setup();
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql: "CREATE TABLE public.broken (;",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  });
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  await user.click(screen.getByRole("button", { name: "Open Doppler Commerce Demo" }));
+
+  const continueCard = screen.getByRole("region", { name: /Continue working on checkout/ });
+  expect(within(continueCard).getByRole("heading", { name: /Continue working on checkout/ })).toBeVisible();
+  expect(within(continueCard).getByText(/Invalid SQL/)).toBeVisible();
+  expect(within(continueCard).getByRole("button", { name: "Open workbench" })).toBeVisible();
+});
+
+test("empty workspace copy names the first import action", async () => {
+  render(<App workspace={{ execute: async () => ({ ok: true, view: { kind: "project-list", projects: [] } }) }} />);
+  expect(
+    screen.getByText("Import a supported PostgreSQL schema to create a local project."),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Import PostgreSQL schema" })).toBeVisible();
+});
+
+test("importing a one-table schema lands on project home for main", async () => {
+  const user = userEvent.setup();
+  const workspace = createProjectWorkspace({
+    repository: new InMemoryProjectRepository(),
+    nextObjectId: (() => {
+      let n = 0;
+      return () => objectId(`home_import_${++n}`);
+    })(),
+  });
+  render(<App workspace={workspace} />);
+  await user.clear(screen.getByLabelText("Project name"));
+  await user.type(screen.getByLabelText("Project name"), "One table");
+  await user.type(
+    screen.getByLabelText("PostgreSQL schema SQL"),
+    "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+  );
+  await user.click(screen.getByRole("button", { name: "Import PostgreSQL schema" }));
+
+  expect(screen.getByRole("heading", { name: "One table" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Continue working on main" })).toBeVisible();
+  expect(screen.queryByText("Create your first branch")).not.toBeInTheDocument();
+});
+
+test("compare branches is a read-only two-endpoint tool", async () => {
+  const user = userEvent.setup();
+  const { workspace, commands } = recordingWorkspace(
+    createProjectWorkspace({
+      repository: new InMemoryProjectRepository(),
+      demoProject: commerceProjectDocument,
+    }),
+  );
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Compare branches" }));
+  expect(screen.getByRole("heading", { name: "Compare branches" })).toBeVisible();
+  expect(
+    screen.getByText(/Read-only comparison against the unique shared ancestor/i),
+  ).toBeVisible();
+  expect(screen.getByLabelText("First branch")).toHaveDisplayValue("checkout");
+  expect(screen.getByLabelText("Second branch")).toHaveDisplayValue("reporting");
+  expect(screen.queryByRole("heading", { name: /Base →/ })).toBeNull();
+  expect(screen.queryByText(/^Left$/)).toBeNull();
+  expect(screen.queryByText(/^Right$/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Review merge" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open merge request" })).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("Source branch"), "reporting");
+  await user.selectOptions(screen.getByLabelText("Target branch"), "checkout");
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  expect(commands.map(({ kind }) => kind)).toContain("open-merge-request");
+  expect(commands.filter(({ kind }) => kind === "open-merge-request")).toEqual([
+    expect.objectContaining({
+      sourceBranchId: commerceProjectIds.rightBranch,
+      targetBranchId: commerceProjectIds.leftBranch,
+    }),
+  ]);
 });

@@ -546,7 +546,7 @@ test("finalizes a merge by advancing the target and leaving the source unchanged
 
   expect(await workspace.execute({ kind: "reset-demo" })).toMatchObject({
     ok: true,
-    view: { kind: "project", projectId: commerceProjectIds.project },
+    view: { kind: "project-home", projectId: commerceProjectIds.project },
   });
   const analyzed = await workspace.execute({
     kind: "open-merge-request",
@@ -734,7 +734,7 @@ test("pins proposal revisions even when an input branch later moves and saves ea
   });
 });
 
-test("project branches expose isolated head snapshots for guided operations", async () => {
+test("project home branch rows do not share records with storage", async () => {
   const repository = new InMemoryProjectRepository({
     documents: [commerceProjectDocument],
   });
@@ -743,8 +743,8 @@ test("project branches expose isolated head snapshots for guided operations", as
     kind: "open-project",
     projectId: commerceProjectIds.project,
   });
-  if (!opened.ok || opened.view.kind !== "project") {
-    throw new Error("Expected project view");
+  if (!opened.ok || opened.view.kind !== "project-home") {
+    throw new Error("Expected project-home view");
   }
   const left = opened.view.branches.find(
     ({ id }) => id === commerceProjectIds.leftBranch,
@@ -752,24 +752,20 @@ test("project branches expose isolated head snapshots for guided operations", as
   expect(left).toMatchObject({
     id: commerceProjectIds.leftBranch,
     headRevisionId: commerceProjectIds.leftRevision,
-    headSnapshot:
-      commerceProjectDocument.revisions[commerceProjectIds.leftRevision]!
-        .snapshot,
+    headMessage: "Remove orders.status",
   });
-  (left as any).headSnapshot.objects[commerceIds.orders].columnIds = [];
+  (left as { headMessage: string }).headMessage = "mutated";
 
   const reopened = await workspace.execute({
     kind: "open-project",
     projectId: commerceProjectIds.project,
   });
-  if (!reopened.ok || reopened.view.kind !== "project") {
-    throw new Error("Expected reopened project view");
+  if (!reopened.ok || reopened.view.kind !== "project-home") {
+    throw new Error("Expected reopened project-home view");
   }
   expect(reopened.view.branches.find(
     ({ id }) => id === commerceProjectIds.leftBranch,
-  )?.headSnapshot.objects[commerceIds.orders]).toMatchObject({
-    columnIds: [commerceIds.orderId, commerceIds.orderCustomerId],
-  });
+  )?.headMessage).toBe("Remove orders.status");
 });
 
 test("reset demo views cannot corrupt the reusable canonical demo snapshot", async () => {
@@ -777,24 +773,22 @@ test("reset demo views cannot corrupt the reusable canonical demo snapshot", asy
   const repository = new InMemoryProjectRepository();
   const workspace = createProjectWorkspace({ repository, demoProject });
   const first = await workspace.execute({ kind: "reset-demo" });
-  if (!first.ok || first.view.kind !== "project") {
+  if (!first.ok || first.view.kind !== "project-home") {
     throw new Error("Expected first demo reset");
   }
   const left = first.view.branches.find(
     ({ id }) => id === commerceProjectIds.leftBranch,
   );
-  (left as any).headSnapshot.objects[commerceIds.orders].columnIds = [];
+  (left as { name: string }).name = "mutated";
 
   const second = await workspace.execute({ kind: "reset-demo" });
-  expect(second).toMatchObject({ ok: true, view: { kind: "project" } });
-  if (!second.ok || second.view.kind !== "project") {
+  expect(second).toMatchObject({ ok: true, view: { kind: "project-home" } });
+  if (!second.ok || second.view.kind !== "project-home") {
     throw new Error("Expected second demo reset");
   }
   expect(second.view.branches.find(
     ({ id }) => id === commerceProjectIds.leftBranch,
-  )?.headSnapshot.objects[commerceIds.orders]).toMatchObject({
-    columnIds: [commerceIds.orderId, commerceIds.orderCustomerId],
-  });
+  )?.name).toBe("checkout");
   const stored = await repository.load(commerceProjectIds.project);
   expect(stored).toEqual(commerceProjectDocument);
   expect(await validateProjectDocumentIntegrity(stored)).toMatchObject({ ok: true });
@@ -955,10 +949,11 @@ test("persists valid resolutions and rejects duplicate or stale ones without sav
   })).toMatchObject({
     ok: true,
     view: {
-      proposals: [{
+      kind: "project-home",
+      mergeRequests: [{
         id: proposalId("proposal_conflict"),
-        unresolvedConflictCount: 1,
-        ready: false,
+        status: "conflicts",
+        conflictCount: 1,
       }],
     },
   });
@@ -1224,14 +1219,14 @@ test("runs the import, branch, operation, compare, merge, finalize, and SQL expo
     createdAt: "2026-08-25T02:00:00.000Z",
     updatedAt: "2026-08-25T02:00:00.000Z",
   });
-  expect(imported).toMatchObject({ ok: true, view: { kind: "project" } });
+  expect(imported).toMatchObject({ ok: true, view: { kind: "project-home" } });
   expect(await workspace.execute({ kind: "list-projects" })).toMatchObject({
     ok: true,
     view: { kind: "project-list", projects: [{ id: project, name: "Journey" }] },
   });
   expect(await workspace.execute({ kind: "open-project", projectId: project })).toMatchObject({
     ok: true,
-    view: { kind: "project", projectId: project },
+    view: { kind: "project-home", projectId: project },
   });
 
   const leftBranch = branchId("journey_left");
@@ -1534,7 +1529,7 @@ test("imports supported SQL with an injected object ID factory", async () => {
     branchName: "main",
     createdAt: "2026-08-25T02:13:00.000Z",
     updatedAt: "2026-08-25T02:13:00.000Z",
-  })).toMatchObject({ ok: true, view: { kind: "project", projectId: project } });
+  })).toMatchObject({ ok: true, view: { kind: "project-home", projectId: project } });
   expect(calls).toBe(3);
   expect(Object.keys((await repository.load(project))!.revisions[revision]!
     .snapshot.objects)).toEqual([
@@ -1659,16 +1654,14 @@ test("resumes a persisted draft from exact pins and stored resolutions after rel
   })).toMatchObject({
     ok: true,
     view: {
-      kind: "project",
-      proposals: [{
+      kind: "project-home",
+      mergeRequests: [{
         id: proposalId("proposal_resumable"),
-        status: "draft",
-        unresolvedConflictCount: 1,
-        ready: false,
-        sourceBranchId: commerceProjectIds.rightBranch,
+        status: "conflicts",
+        conflictCount: 1,
         sourceBranchName: "reporting",
-        targetBranchId: commerceProjectIds.leftBranch,
         targetBranchName: "checkout",
+        title: "reporting -> checkout",
       }],
     },
   });
@@ -2425,5 +2418,233 @@ test("apply-schema-action is blocked when working SQL cannot be parsed", async (
   expect(
     Object.keys((await repository.load(commerceProjectIds.project))!.revisions),
   ).toEqual(Object.keys(commerceProjectDocument.revisions));
+});
+
+test("open-project lands on project home with continue-working for the latest branch head", async () => {
+  const workspace = createProjectWorkspace({
+    repository: new InMemoryProjectRepository({
+      documents: [commerceProjectDocument],
+    }),
+  });
+  const opened = await workspace.execute({
+    kind: "open-project",
+    projectId: commerceProjectIds.project,
+  });
+  expect(opened).toMatchObject({
+    ok: true,
+    view: {
+      kind: "project-home",
+      projectId: commerceProjectIds.project,
+      name: "Doppler Commerce Demo",
+      defaultTargetBranchId: commerceProjectIds.mainBranch,
+      defaultTargetBranchName: "main",
+      saveState: "saved",
+      continueWorking: {
+        kind: "recent-branch",
+        branchId: commerceProjectIds.rightBranch,
+        branchName: "reporting",
+      },
+      branches: [
+        expect.objectContaining({
+          id: commerceProjectIds.leftBranch,
+          name: "checkout",
+          headRevisionId: commerceProjectIds.leftRevision,
+          headMessage: "Remove orders.status",
+          aheadCount: 1,
+          behindCount: 0,
+          workingChangeCount: 0,
+          nextAction: "open-workbench",
+        }),
+        expect.objectContaining({
+          id: commerceProjectIds.mainBranch,
+          name: "main",
+          headMessage: "Import PostgreSQL schema",
+          aheadCount: 0,
+          behindCount: 0,
+          nextAction: "open-workbench",
+        }),
+        expect.objectContaining({
+          id: commerceProjectIds.rightBranch,
+          name: "reporting",
+          headMessage: "Add orders_status_idx",
+          aheadCount: 1,
+          behindCount: 0,
+          nextAction: "open-workbench",
+        }),
+      ],
+      mergeRequests: [],
+      recentRevisions: [
+        expect.objectContaining({
+          id: commerceProjectIds.rightRevision,
+          message: "Add orders_status_idx",
+          branchName: "reporting",
+          authorLabel: "Local user",
+          parentCount: 1,
+          abbreviatedId: commerceProjectIds.rightRevision.slice(-12),
+        }),
+        expect.objectContaining({
+          id: commerceProjectIds.leftRevision,
+          message: "Remove orders.status",
+          branchName: "checkout",
+          authorLabel: "Local user",
+          parentCount: 1,
+          abbreviatedId: commerceProjectIds.leftRevision.slice(-12),
+        }),
+        expect.objectContaining({
+          id: commerceProjectIds.baseRevision,
+          message: "Import PostgreSQL schema",
+          branchName: "main",
+          authorLabel: "Local user",
+          parentCount: 0,
+          abbreviatedId: commerceProjectIds.baseRevision.slice(-12),
+        }),
+      ],
+    },
+  });
+  if (!opened.ok || opened.view.kind !== "project-home") {
+    throw new Error("Expected project-home");
+  }
+  expect(opened.view.continueWorking).not.toBeNull();
+});
+
+test("open-project surfaces invalid working SQL on the continue-working card", async () => {
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql: "CREATE TABLE public.broken (;",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  });
+  expect(
+    await workspace.execute({
+      kind: "open-project",
+      projectId: commerceProjectIds.project,
+    }),
+  ).toMatchObject({
+    ok: true,
+    view: {
+      kind: "project-home",
+      continueWorking: {
+        kind: "working-changes",
+        branchId: commerceProjectIds.leftBranch,
+        branchName: "checkout",
+        state: "invalid-sql",
+      },
+      branches: expect.arrayContaining([
+        expect.objectContaining({
+          id: commerceProjectIds.leftBranch,
+          name: "checkout",
+          nextAction: "continue-working",
+        }),
+      ]),
+    },
+  });
+});
+
+test("reset-demo continue-working is never null and prefers reporting", async () => {
+  const workspace = createProjectWorkspace({
+    repository: new InMemoryProjectRepository(),
+    demoProject: commerceProjectDocument,
+  });
+  expect(await workspace.execute({ kind: "reset-demo" })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "project-home",
+      continueWorking: {
+        kind: "recent-branch",
+        branchName: "reporting",
+      },
+    },
+  });
+});
+
+test("imported project with only main continues on that branch", async () => {
+  const workspace = createProjectWorkspace({
+    repository: new CountingRepository(),
+  });
+  const imported = await workspace.execute({
+    kind: "import-sql",
+    projectId: projectId("project_home_import"),
+    projectName: "One table",
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    objectIds: [
+      objectId("home_table_items"),
+      objectId("home_column_id"),
+      objectId("home_pk_items"),
+    ],
+    revisionId: revisionId("home_import_revision"),
+    branchId: branchId("home_import_main"),
+    branchName: "main",
+    createdAt: "2026-08-29T06:00:00.000Z",
+    updatedAt: "2026-08-29T06:00:00.000Z",
+  });
+  expect(imported).toMatchObject({
+    ok: true,
+    view: {
+      kind: "project-home",
+      name: "One table",
+      defaultTargetBranchName: "main",
+      continueWorking: {
+        kind: "recent-branch",
+        branchName: "main",
+      },
+      branches: [
+        expect.objectContaining({
+          name: "main",
+          headMessage: "Import PostgreSQL schema",
+          nextAction: "open-workbench",
+        }),
+      ],
+      mergeRequests: [],
+    },
+  });
+});
+
+test("open-project lists directional merge requests with ui status", async () => {
+  const repository = new InMemoryProjectRepository();
+  const workspace = createProjectWorkspace({
+    repository,
+    demoProject: commerceProjectDocument,
+  });
+  await workspace.execute({ kind: "reset-demo" });
+  await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_home_list"),
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
+    updatedAt: "2026-08-25T00:03:00.000Z",
+  });
+  expect(
+    await workspace.execute({
+      kind: "open-project",
+      projectId: commerceProjectIds.project,
+    }),
+  ).toMatchObject({
+    ok: true,
+    view: {
+      kind: "project-home",
+      mergeRequests: [
+        {
+          id: proposalId("proposal_home_list"),
+          title: "reporting -> checkout",
+          sourceBranchName: "reporting",
+          targetBranchName: "checkout",
+          status: "conflicts",
+          conflictCount: 1,
+          createdAt: "2026-08-25T00:03:00.000Z",
+          ageLabel: "0 minutes ago",
+        },
+      ],
+    },
+  });
 });
 

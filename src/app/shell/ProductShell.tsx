@@ -17,7 +17,7 @@ const inspectorTabs = [
 type InspectorTab = (typeof inspectorTabs)[number];
 
 export function surfaceForView(view: WorkspaceView | null): ProductSurface {
-  if (view?.kind === "project") return "home";
+  if (view?.kind === "project-home") return "home";
   if (view?.kind === "workbench") return "workbench";
   if (view?.kind === "review") return "merge-request";
   return "supporting";

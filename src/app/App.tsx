@@ -1,5 +1,6 @@
+import { useRef, useState } from "react";
 import type { ProjectWorkspace, WorkspaceView } from "../project-workspace/commands";
-import { BranchesView } from "./branches/BranchesView";
+import type { BranchId, RevisionId } from "../semantic-engine";
 import { CompareView } from "./compare/CompareView";
 import { ExportView } from "./export/ExportView";
 import { ImportView } from "./import/ImportView";
@@ -7,6 +8,7 @@ import { MergeReviewView } from "./merge-review/MergeReviewView";
 import { ProblemPanel } from "./ProblemPanel";
 import { FatalRecovery } from "./ErrorBoundary";
 import { ProjectListView } from "./projects/ProjectListView";
+import { ProjectHomeView } from "./project-home/ProjectHomeView";
 import type { SaveState } from "./AppHeader";
 import { createBrowserRuntime, type WorkspaceRuntime } from "./runtime";
 import {
@@ -17,22 +19,116 @@ import {
 import { useWorkspace } from "./use-workspace";
 import "./styles.css";
 
-function projectNameFor(view: WorkspaceView | null): string | null {
-  if (view?.kind === "project") return view.name;
+type ProjectHome = Extract<WorkspaceView, { kind: "project-home" }>;
+
+function projectNameFor(
+  view: WorkspaceView | null,
+  remembered: ProjectHome | null,
+): string | null {
+  if (view?.kind === "project-home") return view.name;
   if (view?.kind === "workbench") return view.projectName;
-  return null;
+  return remembered?.name ?? null;
 }
 
-function defaultTargetBranchNameFor(view: WorkspaceView | null): string | null {
+function defaultTargetBranchNameFor(
+  view: WorkspaceView | null,
+  remembered: ProjectHome | null,
+): string | null {
   if (view?.kind === "workbench") return view.defaultTargetBranchName;
-  if (view?.kind === "project") {
-    return (
-      view.branches.find((branch) => branch.name === "main")?.name ??
-      view.branches[0]?.name ??
-      null
-    );
-  }
-  return null;
+  if (view?.kind === "project-home") return view.defaultTargetBranchName;
+  return remembered?.defaultTargetBranchName ?? null;
+}
+
+function defaultCompareEndpoints(
+  view: ProjectHome,
+): readonly [BranchId, BranchId] | null {
+  const others = view.branches.filter(
+    (branch) => branch.id !== view.defaultTargetBranchId,
+  );
+  const pool = others.length >= 2 ? others : view.branches;
+  const first = pool[0];
+  const second = pool[1];
+  if (!first || !second) return null;
+  return [first.id, second.id];
+}
+
+function NewBranchDialog({
+  open,
+  pending,
+  branches,
+  defaultBranchId,
+  onClose,
+  onCreate,
+}: {
+  readonly open: boolean;
+  readonly pending: boolean;
+  readonly branches: ProjectHome["branches"];
+  readonly defaultBranchId: BranchId | null;
+  readonly onClose: () => void;
+  readonly onCreate: (name: string, fromRevisionId: RevisionId) => void;
+}) {
+  const [name, setName] = useState("");
+  const fallbackId = branches[0]?.id ?? "";
+  const [fromBranchId, setFromBranchId] = useState<BranchId | "">(
+    defaultBranchId ?? fallbackId,
+  );
+  const source =
+    branches.find((branch) => branch.id === fromBranchId) ??
+    branches.find((branch) => branch.id === defaultBranchId) ??
+    branches[0];
+  if (!open) return null;
+  return (
+    <dialog className="new-branch-dialog" open aria-labelledby="new-branch-title">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (name.trim() && source) {
+            onCreate(name.trim(), source.headRevisionId);
+            setName("");
+            onClose();
+          }
+        }}
+      >
+        <h2 id="new-branch-title" className="section-title">
+          New branch
+        </h2>
+        <label className="field-label mt-4 grid gap-2">
+          Branch name
+          <input
+            className="field"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <label className="field-label mt-4 grid gap-2">
+          Starting branch
+          <select
+            className="field"
+            value={source?.id ?? ""}
+            onChange={(event) => setFromBranchId(event.target.value as BranchId)}
+          >
+            {branches.map((branch) => (
+              <option key={branch.id} value={branch.id}>
+                {branch.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="mt-5 flex gap-3">
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={pending || !name.trim() || !source}
+          >
+            Create branch
+          </button>
+          <button type="button" className="secondary-button" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
 }
 
 const defaultRuntime = createBrowserRuntime();
@@ -45,6 +141,10 @@ interface AppProps {
 export function App({ workspace, runtime = defaultRuntime }: AppProps) {
   const state = useWorkspace(workspace);
   const view = state.view;
+  const rememberedHome = useRef<ProjectHome | null>(null);
+  if (view?.kind === "project-home") rememberedHome.current = view;
+  const home = view?.kind === "project-home" ? view : rememberedHome.current;
+  const [newBranchOpen, setNewBranchOpen] = useState(false);
   const projectIdForRecovery =
     view && "projectId" in view ? view.projectId : null;
   const reviewForRecovery = view?.kind === "review" ? view : null;
@@ -54,13 +154,29 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
       ? "offline"
       : "saved";
   const shell = {
-    projectName: projectNameFor(view),
-    defaultTargetBranchName: defaultTargetBranchNameFor(view),
+    projectName: projectNameFor(view, rememberedHome.current),
+    defaultTargetBranchName: defaultTargetBranchNameFor(
+      view,
+      rememberedHome.current,
+    ),
     saveState,
     surface: surfaceForView(view),
     announcement: state.announcement,
     onImport: state.resetView,
+    ...(home ? { onNewBranch: () => setNewBranchOpen(true) } : {}),
   };
+
+  function createBranch(name: string, fromRevisionId: RevisionId) {
+    if (!home) return;
+    void state.run({
+      kind: "create-branch",
+      projectId: home.projectId,
+      branchId: runtime.branchId(),
+      branchName: name,
+      fromRevisionId,
+      updatedAt: runtime.now(),
+    });
+  }
 
   if (state.fatal) {
     return (
@@ -140,42 +256,33 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
 
       {view?.kind === "workbench" ? <WorkbenchFrame view={view} /> : null}
 
-      {view?.kind === "project" ? (
-        <BranchesView
+      {view?.kind === "project-home" ? (
+        <ProjectHomeView
           view={view}
           pending={state.pending}
-          onCreateBranch={(branchName, fromRevisionId) =>
+          onOpenWorkbench={(branchId) =>
             void state.run({
-              kind: "create-branch",
-              projectId: view.projectId,
-              branchId: runtime.branchId(),
-              branchName,
-              fromRevisionId,
-              updatedAt: runtime.now(),
-            })
-          }
-          onApplyOperation={(branchId, operation) => {
-            void state.run({
-              kind: "apply-schema-action",
+              kind: "open-workbench",
               projectId: view.projectId,
               branchId,
-              operation,
-              updatedAt: runtime.now(),
-            });
-          }}
-          onCompare={(firstBranchId, secondBranchId) =>
+            })
+          }
+          onCreateBranch={() => setNewBranchOpen(true)}
+          onCompareBranches={() => {
+            const endpoints = defaultCompareEndpoints(view);
+            if (!endpoints) return;
             void state.run({
               kind: "compare-branches",
               projectId: view.projectId,
-              firstBranchId,
-              secondBranchId,
-            })
-          }
-          onOpenProposal={(proposal) =>
+              firstBranchId: endpoints[0],
+              secondBranchId: endpoints[1],
+            });
+          }}
+          onOpenMergeRequest={(proposalId) =>
             void state.run({
               kind: "open-proposal",
               projectId: view.projectId,
-              proposalId: proposal.id,
+              proposalId,
             })
           }
           onExportProject={() =>
@@ -184,19 +291,19 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
               projectId: view.projectId,
             })
           }
-          onExportSchema={(proposal) =>
+          onExportSchema={(revisionId) =>
             void state.run({
               kind: "prepare-schema-export",
               projectId: view.projectId,
-              revisionId: proposal.finalizedRevisionId,
+              revisionId,
             })
           }
-          onExportMigration={(proposal, fromRevisionId) =>
+          onExportMigration={(fromRevisionId, toRevisionId) =>
             void state.run({
               kind: "prepare-migration-export",
               projectId: view.projectId,
               fromRevisionId,
-              toRevisionId: proposal.finalizedRevisionId,
+              toRevisionId,
             })
           }
         />
@@ -206,6 +313,27 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
         <CompareView
           view={view}
           pending={state.pending}
+          onChangeEndpoints={(firstBranchId, secondBranchId) =>
+            void state.run({
+              kind: "compare-branches",
+              projectId: view.projectId,
+              firstBranchId,
+              secondBranchId,
+            })
+          }
+          onOpenMergeRequest={(sourceBranchId, targetBranchId) => {
+            const source = view.branches.find((branch) => branch.id === sourceBranchId);
+            const target = view.branches.find((branch) => branch.id === targetBranchId);
+            void state.run({
+              kind: "open-merge-request",
+              projectId: view.projectId,
+              proposalId: runtime.proposalId(),
+              sourceBranchId,
+              targetBranchId,
+              title: `${source?.name ?? "source"} -> ${target?.name ?? "target"}`,
+              updatedAt: runtime.now(),
+            });
+          }}
         />
       ) : null}
 
@@ -246,6 +374,15 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
           }
         />
       ) : null}
+
+      <NewBranchDialog
+        open={newBranchOpen}
+        pending={state.pending}
+        branches={home?.branches ?? []}
+        defaultBranchId={home?.defaultTargetBranchId ?? null}
+        onClose={() => setNewBranchOpen(false)}
+        onCreate={createBranch}
+      />
     </ProductShell>
   );
 }

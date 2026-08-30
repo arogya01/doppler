@@ -27,7 +27,6 @@ export {
 } from "./workspace";
 export {
   type ProjectWorkspace,
-  type ProjectBranchView,
   type ProposalSummary,
   type WorkspaceCommand,
   type WorkspaceExportView,
@@ -35,6 +34,11 @@ export {
   type WorkspaceResult,
   type WorkspaceView,
 } from "./commands";
+export {
+  abbreviatedRevisionId,
+  formatAge,
+  type ContinueWorkingCard,
+} from "./project-home";
 export {
   validateProjectDocumentIntegrity,
   type InvalidStoredOperationRevisionProblem,

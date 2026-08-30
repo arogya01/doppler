@@ -16,8 +16,8 @@ export function ImportView({ pending, onLoadDemo, onListProjects, onImportSql, o
   return (
     <section aria-labelledby="doppler-heading" className="page-view">
       <p className="page-eyebrow">Doppler</p>
-      <h1 id="doppler-heading" className="page-title">Import a PostgreSQL schema</h1>
-      <p className="page-subtitle">Import supported PostgreSQL SQL to create a local project, then edit schema.sql on a branch.</p>
+      <h1 id="doppler-heading" className="page-title">Import PostgreSQL schema</h1>
+      <p className="page-subtitle">Import a supported PostgreSQL schema to create a local project.</p>
       <div className="mt-8 flex flex-wrap gap-3">
         <button type="button" className="primary-button" onClick={onLoadDemo} disabled={pending}>Load demo project</button>
         <button type="button" className="secondary-button" onClick={onListProjects} disabled={pending}>Open saved projects</button>
@@ -32,7 +32,7 @@ export function ImportView({ pending, onLoadDemo, onListProjects, onImportSql, o
             <label className="field-label grid gap-2">Initial branch name<input className="field" value={branchName} onChange={(event) => setBranchName(event.target.value)} /></label>
           </div>
           <label className="field-label mt-4 grid gap-2">PostgreSQL schema SQL<textarea className="field min-h-52 resize-y font-mono text-xs leading-6" value={sql} onChange={(event) => setSql(event.target.value)} spellCheck={false} /></label>
-          <button type="submit" className="primary-button mt-4" disabled={pending || sql.trim().length === 0}>Import schema</button>
+          <button type="submit" className="primary-button mt-4" disabled={pending || sql.trim().length === 0}>Import PostgreSQL schema</button>
         </form>
 
         <form className="border-t border-neutral-200 pt-8 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8" onSubmit={(event) => { event.preventDefault(); onImportProject(projectJson); }}>

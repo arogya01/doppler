@@ -45,14 +45,18 @@ import {
 } from "./project-document";
 import { validateProjectDocumentIntegrity } from "./project-integrity";
 import {
-  projectView,
   type ProjectWorkspace,
-  type ProposalSummary,
   type WorkspaceCommand,
   type WorkspaceProblem,
   type WorkspaceResult,
   type WorkspaceView,
 } from "./commands";
+import {
+  assembleProjectHomeView,
+  formatAge,
+  isDirtyWorkingBuffer,
+  type DirtyWorkingBuffer,
+} from "./project-home";
 
 export interface CreateProjectWorkspaceInput {
   readonly repository: ProjectRepository;
@@ -336,60 +340,36 @@ function analyzeStoredProposal(
       });
 }
 
-function reviewerProjectView(
+function homeMergeRequests(
   semanticEngine: SemanticEngine,
-  postgresAdapter: typeof postgresSchema,
   document: ProjectDocumentV1,
-): Extract<WorkspaceView, { kind: "project" }> {
-  return projectView(document, (proposal) => {
+): Extract<WorkspaceView, { kind: "project-home" }>["mergeRequests"] {
+  return Object.values(document.proposals).map((proposal) => {
+    const source = document.branches[proposal.sourceBranchId];
+    const target = document.branches[proposal.targetBranchId];
     const analysis = analyzeStoredProposal(semanticEngine, document, proposal);
-    if (!analysis.ok) {
-      return proposalSummary(document, proposal, null, null);
-    }
-    const presentation = reviewPresentation(
-      semanticEngine,
-      postgresAdapter,
-      document,
+    const status = mergeRequestUiStatus({
       proposal,
-      analysis.value,
-    );
-    return proposalSummary(
-      document,
-      proposal,
-      analysis.value.conflicts.length,
-      presentation.ready,
-    );
+      sourceHeadRevisionId: source?.headRevisionId ?? proposal.sourceRevisionId,
+      targetHeadRevisionId: target?.headRevisionId ?? proposal.targetRevisionId,
+      analysis: analysis.ok ? analysis.value : null,
+      pending: false,
+    });
+    return {
+      id: proposal.id,
+      title: proposal.title,
+      sourceBranchName: source?.name ?? "",
+      targetBranchName: target?.name ?? "",
+      status,
+      conflictCount: analysis.ok ? analysis.value.conflicts.length : 0,
+      createdAt: document.updatedAt,
+      ageLabel: formatAge(document.updatedAt, document.updatedAt),
+      sourceRevisionId: proposal.sourceRevisionId,
+      targetRevisionId: proposal.targetRevisionId,
+      finalizedRevisionId:
+        proposal.status === "merged" ? proposal.finalizedRevisionId : null,
+    };
   });
-}
-
-function proposalSummary(
-  document: ProjectDocumentV1,
-  proposal: StoredMergeProposalV1,
-  unresolvedConflictCount: number | null,
-  ready: boolean | null,
-): ProposalSummary {
-  const common = {
-    id: proposal.id,
-    title: proposal.title,
-    unresolvedConflictCount,
-    ready,
-    sourceBranchId: proposal.sourceBranchId,
-    sourceBranchName: document.branches[proposal.sourceBranchId]!.name,
-    targetBranchId: proposal.targetBranchId,
-    targetBranchName: document.branches[proposal.targetBranchId]!.name,
-  };
-  return proposal.status === "merged"
-    ? {
-        ...common,
-        status: proposal.status,
-        sourceRevisionId: proposal.sourceRevisionId,
-        targetRevisionId: proposal.targetRevisionId,
-        finalizedRevisionId: proposal.finalizedRevisionId,
-      }
-    : {
-        ...common,
-        status: proposal.status,
-      };
 }
 
 function compareCodeUnits(left: string, right: string): number {
@@ -498,7 +478,9 @@ function finalizedProposalForRevision(
 async function validatedSave(
   repository: ProjectRepository,
   candidate: ProjectDocumentV1,
-  viewForDocument: (savedDocument: ProjectDocumentV1) => WorkspaceView,
+  viewForDocument: (
+    savedDocument: ProjectDocumentV1,
+  ) => WorkspaceView | Promise<WorkspaceView>,
 ): Promise<WorkspaceResult> {
   const parsed = await validateProjectDocumentIntegrity(candidate);
   if (!parsed.ok) {
@@ -507,13 +489,12 @@ async function validatedSave(
       problems: parsed.problems,
     });
   }
-  const view = viewForDocument(parsed.value);
   try {
     await repository.save(parsed.value);
-    return { ok: true, view };
   } catch (error) {
     return persistenceFailure(error, "save");
   }
+  return { ok: true, view: await viewForDocument(parsed.value) };
 }
 
 function withRevision(
@@ -680,13 +661,88 @@ export function createProjectWorkspace(
       }
     }
 
+    async function projectHomeViewFor(
+      currentDocument: ProjectDocumentV1,
+    ): Promise<Extract<WorkspaceView, { kind: "project-home" }> | WorkspaceFailure> {
+      const dirtyBuffers: Record<string, DirtyWorkingBuffer> = {};
+      for (const branch of Object.values(currentDocument.branches)) {
+        let stored: WorkingBufferRecord | null;
+        try {
+          stored = await repository.loadWorkingBuffer(
+            currentDocument.id,
+            branch.id,
+          );
+        } catch (error) {
+          return persistenceFailure(error, "load-working-buffer");
+        }
+        if (!stored) continue;
+        const head = revisionById(currentDocument, branch.headRevisionId);
+        if (isFailure(head)) return head;
+        const rendered = postgresAdapter.renderSnapshot(head.snapshot);
+        const headSql = rendered.ok ? rendered.value : "";
+        if (!isDirtyWorkingBuffer(stored, headSql)) continue;
+        const baseRevision = revisionById(currentDocument, stored.baseRevisionId);
+        if (isFailure(baseRevision)) return baseRevision;
+        const analysis = await analyzeWorkingBuffer({
+          buffer: stored,
+          branchHeadRevisionId: branch.headRevisionId,
+          baseSnapshot: baseRevision.snapshot,
+          importSql: postgresAdapter.importSql,
+          nextObjectId: objectIdFactory,
+          compareSnapshots: semanticEngine.compareSnapshots,
+        });
+        dirtyBuffers[branch.id] = { buffer: stored, analysis };
+      }
+      const defaultTarget = ownValue(
+        currentDocument.branches,
+        currentDocument.defaultTargetBranchId,
+      );
+      const relations: Record<string, { ahead: number; behind: number }> = {};
+      for (const branch of Object.values(currentDocument.branches)) {
+        relations[branch.id] = defaultTarget
+          ? branchRelation(
+              branch.headRevisionId,
+              defaultTarget.headRevisionId,
+              currentDocument.revisions,
+            )
+          : { ahead: 0, behind: 0 };
+      }
+      return assembleProjectHomeView({
+        document: currentDocument,
+        relations,
+        dirtyBuffers,
+        mergeRequests: homeMergeRequests(semanticEngine, currentDocument),
+      });
+    }
+
+    async function projectHomeResult(
+      currentDocument: ProjectDocumentV1,
+    ): Promise<WorkspaceResult> {
+      const view = await projectHomeViewFor(currentDocument);
+      return isFailure(view) ? view : { ok: true, view };
+    }
+
+    async function persistThenHome(
+      candidate: ProjectDocumentV1,
+    ): Promise<WorkspaceResult> {
+      const parsed = await validateProjectDocumentIntegrity(candidate);
+      if (!parsed.ok) {
+        return failure({
+          kind: "invalid-project-transition",
+          problems: parsed.problems,
+        });
+      }
+      try {
+        await repository.save(parsed.value);
+      } catch (error) {
+        return persistenceFailure(error, "save");
+      }
+      return projectHomeResult(parsed.value);
+    }
+
     if (command.kind === "reset-demo") {
       if (!demoProject) return failure({ kind: "demo-project-unavailable" });
-      return validatedSave(
-        repository,
-        demoProject,
-        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
-      );
+      return persistThenHome(demoProject);
     }
 
     if (command.kind === "import-project-json") {
@@ -697,11 +753,7 @@ export function createProjectWorkspace(
           problems: parsed.problems,
         });
       }
-      return validatedSave(
-        repository,
-        parsed.value,
-        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
-      );
+      return persistThenHome(parsed.value);
     }
 
     if (command.kind === "import-sql") {
@@ -722,18 +774,14 @@ export function createProjectWorkspace(
         nextObjectId,
       );
       if (!imported.ok) return imported;
-      return validatedSave(
-        repository,
-        imported.document,
-        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
-      );
+      return persistThenHome(imported.document);
     }
 
     const document = await loadProject(command.projectId);
     if (isFailure(document)) return document;
 
     if (command.kind === "open-project") {
-      return { ok: true, view: reviewerProjectView(semanticEngine, postgresAdapter, document) };
+      return projectHomeResult(document);
     }
 
     if (command.kind === "open-proposal") {
@@ -808,11 +856,7 @@ export function createProjectWorkspace(
         updatedAt: command.updatedAt,
         branches: { ...document.branches, [branch.id]: branch },
       };
-      return validatedSave(
-        repository,
-        next,
-        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
-      );
+      return persistThenHome(next);
     }
 
     if (command.kind === "apply-schema-action") {
@@ -995,6 +1039,7 @@ export function createProjectWorkspace(
             revisionId: second.id,
             revisionMessage: second.message,
           },
+          branches: workbenchBranches(document),
           comparisonBasis: "unique-shared-ancestor",
           ancestorToFirstDiff: ancestorToFirst.value,
           ancestorToSecondDiff: ancestorToSecond.value,
@@ -1125,11 +1170,7 @@ export function createProjectWorkspace(
       );
       if (!analysis.ok) {
         const stale = conflictResolutionFailure(analysis, proposal.id);
-        const saved = await validatedSave(
-          repository,
-          next,
-          () => reviewerProjectView(semanticEngine, postgresAdapter, next),
-        );
+        const saved = await persistThenHome(next);
         if (!saved.ok) return saved;
         return stale?.failure ?? analysis;
       }

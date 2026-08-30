@@ -1,0 +1,386 @@
+import { useState } from "react";
+import type {
+  ContinueWorkingCard,
+  ProjectHomeMergeRequestRow,
+  WorkspaceView,
+} from "../../project-workspace/commands";
+import type { MergeRequestUiStatus } from "../../project-workspace/merge-request-status";
+import type { WorkingBufferState } from "../../project-workspace/working-buffer";
+import type { BranchId, ProposalId, RevisionId } from "../../semantic-engine";
+
+type ProjectHome = Extract<WorkspaceView, { kind: "project-home" }>;
+
+interface ProjectHomeViewProps {
+  readonly view: ProjectHome;
+  readonly pending: boolean;
+  readonly onOpenWorkbench: (branchId: BranchId) => void;
+  readonly onCreateBranch: () => void;
+  readonly onCompareBranches: () => void;
+  readonly onOpenMergeRequest: (proposalId: ProposalId) => void;
+  readonly onExportProject: () => void;
+  readonly onExportSchema: (revisionId: RevisionId) => void;
+  readonly onExportMigration: (fromRevisionId: RevisionId, toRevisionId: RevisionId) => void;
+}
+
+function workingStateLabel(state: WorkingBufferState): string {
+  switch (state) {
+    case "invalid-sql":
+      return "Invalid SQL";
+    case "unsupported-sql":
+      return "Unsupported SQL";
+    case "invalid-schema":
+      return "Invalid schema";
+    case "unresolved-identity-question":
+      return "Unresolved identity question";
+    case "out-of-date":
+      return "Out of date";
+    case "valid-working-changes":
+    case "clean":
+      return "Schema valid";
+  }
+}
+
+function relationLabel(ahead: number, behind: number): string {
+  const parts: string[] = [];
+  if (ahead > 0) {
+    parts.push(`${ahead} revision${ahead === 1 ? "" : "s"} ahead`);
+  }
+  if (behind > 0) {
+    parts.push(`${behind} revision${behind === 1 ? "" : "s"} behind`);
+  }
+  return parts.length > 0 ? parts.join(", ") : "Up to date";
+}
+
+function mergeRequestStatusLabel(status: MergeRequestUiStatus): string {
+  switch (status) {
+    case "draft":
+      return "Draft";
+    case "checking":
+    case "merging":
+      return "Checking";
+    case "ready":
+      return "Ready";
+    case "conflicts":
+    case "invalid-proposed-schema":
+      return "Conflicts";
+    case "out-of-date":
+      return "Out of date";
+    case "merged":
+      return "Merged";
+  }
+}
+
+function continueHeading(card: ContinueWorkingCard): string {
+  if (card.kind === "create-branch") return "Create a branch";
+  if (card.kind === "working-changes") {
+    return `Continue working on ${card.branchName}`;
+  }
+  return `Continue working on ${card.branchName}`;
+}
+
+function MergedExports({
+  request,
+  pending,
+  onExportSchema,
+  onExportMigration,
+}: {
+  readonly request: ProjectHomeMergeRequestRow;
+  readonly pending: boolean;
+  readonly onExportSchema: (revisionId: RevisionId) => void;
+  readonly onExportMigration: (fromRevisionId: RevisionId, toRevisionId: RevisionId) => void;
+}) {
+  const [fromSide, setFromSide] = useState<"target" | "source">("target");
+  const fromRevisionId =
+    fromSide === "target" ? request.targetRevisionId : request.sourceRevisionId;
+  const toRevisionId = request.finalizedRevisionId;
+  if (!fromRevisionId || !toRevisionId) return null;
+  return (
+    <div className="mt-4 flex flex-col gap-3 border-t border-neutral-200 pt-4 sm:flex-row sm:items-end">
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={pending}
+        onClick={() => onExportSchema(toRevisionId)}
+      >
+        Export {request.targetBranchName} schema
+      </button>
+      <label className="field-label grid gap-2">
+        Migration starting branch
+        <select
+          className="field"
+          value={fromSide}
+          onChange={(event) => setFromSide(event.target.value as "target" | "source")}
+        >
+          <option value="target">{request.targetBranchName}</option>
+          <option value="source">{request.sourceBranchName}</option>
+        </select>
+      </label>
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={pending}
+        onClick={() => onExportMigration(fromRevisionId, toRevisionId)}
+      >
+        Export migration
+      </button>
+    </div>
+  );
+}
+
+function RevisionGraph({ parentCount }: { readonly parentCount: number }) {
+  const merge = parentCount >= 2;
+  return (
+    <svg
+      aria-label="Revision graph"
+      data-parent-count={parentCount}
+      width="12"
+      height="24"
+      viewBox="0 0 12 24"
+      className="revision-graph"
+    >
+      <circle cx="6" cy="12" r="3.5" fill="currentColor" />
+      {merge ? (
+        <>
+          <circle cx="3" cy="5" r="2" fill="currentColor" />
+          <circle cx="9" cy="5" r="2" fill="currentColor" />
+          <path
+            d="M3 7v3c0 2 3 2 3 2M9 7v3c0 2-3 2-3 2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+        </>
+      ) : (
+        <path
+          d="M6 2v7M6 16v6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
+      )}
+    </svg>
+  );
+}
+
+export function ProjectHomeView({
+  view,
+  pending,
+  onOpenWorkbench,
+  onCreateBranch,
+  onCompareBranches,
+  onOpenMergeRequest,
+  onExportProject,
+  onExportSchema,
+  onExportMigration,
+}: ProjectHomeViewProps) {
+  const continueCard = view.continueWorking;
+  const continueBranchId =
+    continueCard.kind === "create-branch" ? null : continueCard.branchId;
+
+  return (
+    <section aria-labelledby="project-home-heading" className="page-view">
+      <div className="flex flex-col gap-4 border-b border-neutral-200 pb-8 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 id="project-home-heading" className="page-title">
+            {view.name}
+          </h1>
+          <p className="page-subtitle">
+            Default target{" "}
+            <span className="font-mono">{view.defaultTargetBranchName}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          className="secondary-button shrink-0"
+          disabled={pending}
+          onClick={onExportProject}
+        >
+          Export project backup
+        </button>
+      </div>
+
+      <section
+        className="mt-8"
+        aria-labelledby="continue-working-heading"
+      >
+        <h2 id="continue-working-heading" className="section-title">
+          {continueHeading(continueCard)}
+        </h2>
+        {continueCard.kind === "working-changes" ? (
+          <p className="muted-copy mt-2 text-sm">
+            {continueCard.changeCount} working change
+            {continueCard.changeCount === 1 ? "" : "s"}
+            {" · "}
+            <span>{workingStateLabel(continueCard.state)}</span>
+          </p>
+        ) : null}
+        <div className="mt-4 flex flex-wrap gap-3">
+          {continueBranchId ? (
+            <button
+              type="button"
+              className="primary-button"
+              disabled={pending}
+              onClick={() => onOpenWorkbench(continueBranchId)}
+            >
+              Open workbench
+            </button>
+          ) : null}
+          {continueCard.kind !== "working-changes" ? (
+            <button
+              type="button"
+              className={continueBranchId ? "secondary-button" : "primary-button"}
+              disabled={pending}
+              onClick={onCreateBranch}
+            >
+              Create branch
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="mt-10" aria-labelledby="branches-heading">
+        <h2 id="branches-heading" className="section-title">
+          Branches
+        </h2>
+        <ul className="mt-4 divide-y divide-neutral-200 border-y border-neutral-200">
+          {view.branches.map((branch) => (
+            <li
+              key={branch.id}
+              className="home-row"
+              aria-label={`${branch.name}: ${branch.headMessage}`}
+            >
+              <div className="min-w-0">
+                <p className="font-medium">{branch.name}</p>
+                <p className="muted-copy mt-1 truncate text-sm">
+                  {branch.headMessage}
+                </p>
+                <p className="muted-copy mt-1 text-xs">
+                  {relationLabel(branch.aheadCount, branch.behindCount)}
+                  {branch.nextAction === "continue-working"
+                    ? " · Working changes"
+                    : ""}
+                </p>
+                <p className="mt-1 font-mono text-xs text-neutral-500" aria-hidden="true">
+                  {branch.headRevisionId.slice(-12)}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="secondary-button shrink-0"
+                disabled={pending}
+                onClick={() => {
+                  if (branch.nextAction === "open-merge-request") {
+                    const request = view.mergeRequests.find(
+                      (entry) =>
+                        entry.sourceBranchName === branch.name &&
+                        entry.status !== "merged",
+                    );
+                    if (request) onOpenMergeRequest(request.id);
+                    return;
+                  }
+                  onOpenWorkbench(branch.id);
+                }}
+              >
+                {branch.nextAction === "open-merge-request"
+                  ? "Open merge request"
+                  : "Open workbench"}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          className="secondary-button mt-4"
+          disabled={pending || view.branches.length < 2}
+          onClick={onCompareBranches}
+        >
+          Compare branches
+        </button>
+      </section>
+
+      <section className="mt-10" aria-labelledby="merge-requests-heading">
+        <h2 id="merge-requests-heading" className="section-title">
+          Merge requests
+        </h2>
+        {view.mergeRequests.length === 0 ? (
+          <p className="muted-copy mt-4 text-sm">No open merge requests.</p>
+        ) : (
+          <ul className="mt-4 divide-y divide-neutral-200 border-y border-neutral-200">
+            {view.mergeRequests.map((request) => (
+              <li
+                key={request.id}
+                className="border-b border-neutral-200 py-4 last:border-b-0"
+                aria-label={`${request.sourceBranchName} -> ${request.targetBranchName}`}
+              >
+                <div className="home-row">
+                  <div className="min-w-0">
+                    <p className="font-medium">
+                      {request.sourceBranchName} {"->"} {request.targetBranchName}
+                    </p>
+                    <p className="muted-copy mt-1 truncate text-sm">{request.title}</p>
+                    <p className="muted-copy mt-1 text-xs">
+                      {mergeRequestStatusLabel(request.status)}
+                      {request.conflictCount > 0
+                        ? ` · ${request.conflictCount} conflict${request.conflictCount === 1 ? "" : "s"}`
+                        : ""}
+                      {" · "}
+                      {request.ageLabel}
+                    </p>
+                  </div>
+                  {request.status !== "merged" ? (
+                    <button
+                      type="button"
+                      className="secondary-button shrink-0"
+                      disabled={pending}
+                      onClick={() => onOpenMergeRequest(request.id)}
+                    >
+                      Open merge request
+                    </button>
+                  ) : null}
+                </div>
+                {request.status === "merged" ? (
+                  <MergedExports
+                    request={request}
+                    pending={pending}
+                    onExportSchema={onExportSchema}
+                    onExportMigration={onExportMigration}
+                  />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="mt-10" aria-labelledby="recent-revisions-heading">
+        <h2 id="recent-revisions-heading" className="section-title">
+          Recent revisions
+        </h2>
+        <ul className="mt-4 divide-y divide-neutral-200 border-y border-neutral-200">
+          {view.recentRevisions.map((revision) => (
+            <li
+              key={revision.id}
+              className="home-row"
+              aria-label={revision.message}
+            >
+              <RevisionGraph parentCount={revision.parentCount} />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-medium">{revision.message}</h3>
+                <p className="muted-copy mt-1 text-xs">
+                  {revision.branchName}
+                  {" · "}
+                  <span>{revision.authorLabel}</span>
+                  {" · "}
+                  {revision.createdAt}
+                </p>
+                <p className="mt-1 font-mono text-xs text-neutral-500" aria-hidden="true">
+                  {revision.abbreviatedId}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </section>
+  );
+}
