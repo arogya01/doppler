@@ -31,16 +31,23 @@ test("Schema Studio props reject mixed workbench and merge-review snapshots", ()
     changes: [],
   } satisfies SchemaStudioProps;
 
+  // @ts-expect-error Workbench mode cannot carry merge-review snapshots.
   const mixed: SchemaStudioProps = {
     ...workbench,
-    // @ts-expect-error Workbench mode cannot carry merge-review snapshots.
     target: commerceValidatedSnapshot,
   };
+  const predeclaredMixed = {
+    ...workbench,
+    target: commerceValidatedSnapshot,
+  };
+  // @ts-expect-error Predeclared values cannot mix opposite-mode snapshots either.
+  const rejectedPredeclared: SchemaStudioProps = predeclaredMixed;
   expect([workbench.mode, mergeReview.mode, mixed.mode]).toEqual([
     "workbench",
     "merge-review",
     "workbench",
   ]);
+  expect(rejectedPredeclared.mode).toBe("workbench");
 });
 
 function studioGraph() {
@@ -191,6 +198,38 @@ test("pointer cancellation clears the drag without applying later movement", () 
   expect(releasePointerCapture).toHaveBeenCalledWith(7);
   expect(studio).toHaveAttribute("data-pan-x", "0");
   expect(studio).toHaveAttribute("data-pan-y", "0");
+});
+
+test("an unrelated pointer ending does not cancel the active drag", () => {
+  renderWorkbenchStudio();
+  const studio = studioGraph();
+  const setPointerCapture = vi.fn();
+  const releasePointerCapture = vi.fn();
+  Object.defineProperties(studio, {
+    setPointerCapture: { configurable: true, value: setPointerCapture },
+    releasePointerCapture: { configurable: true, value: releasePointerCapture },
+  });
+
+  fireEvent.pointerDown(studio, {
+    clientX: 10,
+    clientY: 12,
+    pointerId: 7,
+    buttons: 1,
+  });
+  fireEvent.pointerUp(studio, { pointerId: 8 });
+  fireEvent.pointerMove(studio, {
+    clientX: 50,
+    clientY: 42,
+    pointerId: 7,
+    buttons: 1,
+  });
+  fireEvent.pointerUp(studio, { pointerId: 7 });
+
+  expect(setPointerCapture).toHaveBeenCalledWith(7);
+  expect(releasePointerCapture).toHaveBeenCalledTimes(1);
+  expect(releasePointerCapture).toHaveBeenCalledWith(7);
+  expect(studio).toHaveAttribute("data-pan-x", "40");
+  expect(studio).toHaveAttribute("data-pan-y", "30");
 });
 
 test("merge-request Schema Studio defaults to proposed vs target and can show each snapshot", async () => {

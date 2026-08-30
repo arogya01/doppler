@@ -37,6 +37,10 @@ export type SchemaStudioProps = SchemaStudioSharedProps &
         readonly mode: "workbench";
         readonly head: ValidatedSchemaSnapshot;
         readonly candidate: ValidatedSchemaSnapshot | null;
+        readonly base?: never;
+        readonly target?: never;
+        readonly source?: never;
+        readonly result?: never;
       }
     | {
         readonly mode: "merge-review";
@@ -44,6 +48,8 @@ export type SchemaStudioProps = SchemaStudioSharedProps &
         readonly target: ValidatedSchemaSnapshot;
         readonly source: ValidatedSchemaSnapshot;
         readonly result: SchemaSnapshot;
+        readonly head?: never;
+        readonly candidate?: never;
       }
   );
 
@@ -219,8 +225,8 @@ export function SchemaStudio(props: SchemaStudioProps) {
 
   function onPointerUp(event: PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
-    dragRef.current = null;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
     releaseDragCapture(event.currentTarget, event.pointerId);
     if (drag.moved) return;
     const objectId = objectIdFromTarget(event.target);
