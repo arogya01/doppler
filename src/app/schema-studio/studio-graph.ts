@@ -312,5 +312,3 @@ export function buildStudioGraph(input: {
     height: Math.max(namespaceY, 240),
   };
 }
-
-

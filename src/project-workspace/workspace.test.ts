@@ -145,6 +145,7 @@ test("open-merge-request stores a directional source into target proposal", asyn
     proposals: {
       [proposalId("proposal_demo")]: {
         title: "reporting -> checkout",
+        createdAt: "2026-08-29T05:00:00.000Z",
         sourceBranchId: commerceProjectIds.rightBranch,
         targetBranchId: commerceProjectIds.leftBranch,
         sourceRevisionId: commerceProjectIds.rightRevision,
@@ -2810,6 +2811,7 @@ test("open-project lists directional merge requests with ui status", async () =>
   const workspace = createProjectWorkspace({
     repository,
     demoProject: commerceProjectDocument,
+    now: () => "2026-08-25T01:03:00.000Z",
   });
   await workspace.execute({ kind: "reset-demo" });
   await workspace.execute({
@@ -2838,8 +2840,59 @@ test("open-project lists directional merge requests with ui status", async () =>
           targetBranchName: "checkout",
           status: "conflicts",
           conflictCount: 1,
+          ageKind: "known",
           createdAt: "2026-08-25T00:03:00.000Z",
-          ageLabel: "0 minutes ago",
+          ageLabel: "1 hour ago",
+        },
+      ],
+      recentRevisions: expect.arrayContaining([
+        expect.objectContaining({
+          id: commerceProjectIds.rightRevision,
+          createdAt: "2026-08-25T00:02:00.000Z",
+          relativeTimeLabel: "1 hour ago",
+        }),
+      ]),
+    },
+  });
+});
+
+test("legacy merge requests keep their age explicitly unavailable", async () => {
+  const id = proposalId("proposal_legacy_age");
+  const legacyProject: ProjectDocumentV1 = {
+    ...commerceProjectDocument,
+    proposals: {
+      [id]: {
+        id,
+        title: "reporting -> checkout",
+        baseRevisionId: commerceProjectIds.baseRevision,
+        sourceBranchId: commerceProjectIds.rightBranch,
+        targetBranchId: commerceProjectIds.leftBranch,
+        sourceRevisionId: commerceProjectIds.rightRevision,
+        targetRevisionId: commerceProjectIds.leftRevision,
+        resolutions: [],
+        status: "draft",
+      },
+    },
+  };
+  const workspace = createProjectWorkspace({
+    repository: new InMemoryProjectRepository({ documents: [legacyProject] }),
+    now: () => "2026-08-25T01:03:00.000Z",
+  });
+
+  expect(
+    await workspace.execute({
+      kind: "open-project",
+      projectId: commerceProjectIds.project,
+    }),
+  ).toMatchObject({
+    ok: true,
+    view: {
+      mergeRequests: [
+        {
+          id,
+          ageKind: "unavailable",
+          createdAt: null,
+          ageLabel: "Age unavailable",
         },
       ],
     },

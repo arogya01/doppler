@@ -56,6 +56,7 @@ import {
   formatAge,
   isDirtyWorkingBuffer,
   type DirtyWorkingBuffer,
+  type ProjectHomeMergeRequestAge,
 } from "./project-home";
 
 export interface CreateProjectWorkspaceInput {
@@ -65,6 +66,7 @@ export interface CreateProjectWorkspaceInput {
   readonly postgresAdapter?: typeof postgresSchema;
   readonly nextObjectId?: () => ObjectId;
   readonly consumerInventory?: ConsumerEvidence;
+  readonly now?: () => string;
 }
 
 const defaultEngine = createSemanticEngine(objectKindRegistry);
@@ -363,19 +365,31 @@ function analyzeStoredProposal(
 function homeMergeRequests(
   semanticEngine: SemanticEngine,
   document: ProjectDocumentV1,
+  viewedAt: string,
 ): Extract<WorkspaceView, { kind: "project-home" }>["mergeRequests"] {
   return Object.values(document.proposals).map((proposal) => {
     const source = document.branches[proposal.sourceBranchId];
     const target = document.branches[proposal.targetBranchId];
     const analysis = analyzeStoredProposal(semanticEngine, document, proposal);
+    const age: ProjectHomeMergeRequestAge =
+      proposal.createdAt === undefined
+        ? {
+            ageKind: "unavailable",
+            createdAt: null,
+            ageLabel: "Age unavailable",
+          }
+        : {
+            ageKind: "known",
+            createdAt: proposal.createdAt,
+            ageLabel: formatAge(proposal.createdAt, viewedAt),
+          };
     const baseRow = {
       id: proposal.id,
       title: proposal.title,
       sourceBranchName: source?.name ?? "",
       targetBranchName: target?.name ?? "",
       conflictCount: analysis.ok ? analysis.value.conflicts.length : 0,
-      createdAt: document.updatedAt,
-      ageLabel: formatAge(document.updatedAt, document.updatedAt),
+      ...age,
       sourceRevisionId: proposal.sourceRevisionId,
       targetRevisionId: proposal.targetRevisionId,
     };
@@ -702,6 +716,7 @@ export function createProjectWorkspace(
     postgresAdapter = postgresSchema,
     nextObjectId,
     consumerInventory = { kind: "unavailable" },
+    now = () => new Date().toISOString(),
   } = input;
   let workingObjectSequence = 0;
   const objectIdFactory =
@@ -741,6 +756,7 @@ export function createProjectWorkspace(
     async function projectHomeViewFor(
       currentDocument: ProjectDocumentV1,
     ): Promise<Extract<WorkspaceView, { kind: "project-home" }> | WorkspaceFailure> {
+      const viewedAt = now();
       const dirtyBuffers: Record<string, DirtyWorkingBuffer> = {};
       for (const branch of Object.values(currentDocument.branches)) {
         let stored: WorkingBufferRecord | null;
@@ -788,7 +804,8 @@ export function createProjectWorkspace(
         document: currentDocument,
         relations,
         dirtyBuffers,
-        mergeRequests: homeMergeRequests(semanticEngine, currentDocument),
+        mergeRequests: homeMergeRequests(semanticEngine, currentDocument, viewedAt),
+        viewedAt,
       });
     }
 
@@ -1172,6 +1189,7 @@ export function createProjectWorkspace(
         targetBranchId: targetBranch.id,
         sourceRevisionId: sourceBranch.headRevisionId,
         targetRevisionId: targetBranch.headRevisionId,
+        createdAt: command.updatedAt,
         resolutions: [],
         status: "draft",
       };

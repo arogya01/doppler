@@ -11,9 +11,37 @@ import { InMemoryProjectRepository } from "../../persistence/in-memory";
 import { createProjectWorkspace } from "../../project-workspace/workspace";
 import { objectId } from "../../semantic-engine";
 import { App } from "../App";
-import { SchemaStudio } from "./SchemaStudio";
+import { SchemaStudio, type SchemaStudioProps } from "./SchemaStudio";
 
 const addedIndex = commerceValidatedSnapshot.objects[commerceIds.customersNameIndex]!;
+
+test("Schema Studio props reject mixed workbench and merge-review snapshots", () => {
+  const workbench = {
+    mode: "workbench",
+    head: commerceValidatedSnapshot,
+    candidate: null,
+    changes: [],
+  } satisfies SchemaStudioProps;
+  const mergeReview = {
+    mode: "merge-review",
+    base: commerceValidatedSnapshot,
+    target: commerceValidatedSnapshot,
+    source: commerceValidatedSnapshot,
+    result: commerceValidatedSnapshot,
+    changes: [],
+  } satisfies SchemaStudioProps;
+
+  const mixed: SchemaStudioProps = {
+    ...workbench,
+    // @ts-expect-error Workbench mode cannot carry merge-review snapshots.
+    target: commerceValidatedSnapshot,
+  };
+  expect([workbench.mode, mergeReview.mode, mixed.mode]).toEqual([
+    "workbench",
+    "merge-review",
+    "workbench",
+  ]);
+});
 
 function studioGraph() {
   return screen.getByLabelText("Schema Studio");
@@ -38,14 +66,38 @@ function renderWorkbenchStudio() {
   );
 }
 
+test("Schema Studio objects can be selected from the keyboard", async () => {
+  const user = userEvent.setup();
+  const onSelectObject = vi.fn();
+  render(
+    <SchemaStudio
+      mode="workbench"
+      head={commerceValidatedSnapshot}
+      candidate={commerceValidatedSnapshot}
+      changes={[]}
+      onSelectObject={onSelectObject}
+    />,
+  );
+
+  const orders = screen.getByRole("button", { name: "public.orders" });
+  orders.focus();
+  await user.keyboard("{Enter}");
+  expect(onSelectObject).toHaveBeenLastCalledWith(commerceIds.orders);
+
+  const status = screen.getByRole("button", { name: "status" });
+  status.focus();
+  await user.keyboard(" ");
+  expect(onSelectObject).toHaveBeenLastCalledWith(commerceIds.orderStatus);
+});
+
 function renderMergeStudio() {
   return render(
     <SchemaStudio
-      mode="proposed-vs-target"
-      ancestor={commerceValidatedSnapshot}
+      mode="merge-review"
+      base={commerceValidatedSnapshot}
       target={commerceValidatedSnapshot}
       source={commerceValidatedSnapshot}
-      proposed={commerceValidatedSnapshot}
+      result={commerceValidatedSnapshot}
       changes={[]}
     />,
   );
@@ -109,6 +161,36 @@ test("zoom and pan stay in local camera state", async () => {
   fireEvent.pointerUp(studio, { clientX: 40, clientY: 27, pointerId: 1 });
   expect(studio).toHaveAttribute("data-pan-x", "30");
   expect(studio).toHaveAttribute("data-pan-y", "15");
+});
+
+test("pointer cancellation clears the drag without applying later movement", () => {
+  renderWorkbenchStudio();
+  const studio = studioGraph();
+  const setPointerCapture = vi.fn();
+  const releasePointerCapture = vi.fn();
+  Object.defineProperties(studio, {
+    setPointerCapture: { configurable: true, value: setPointerCapture },
+    releasePointerCapture: { configurable: true, value: releasePointerCapture },
+  });
+
+  fireEvent.pointerDown(studio, {
+    clientX: 10,
+    clientY: 12,
+    pointerId: 7,
+    buttons: 1,
+  });
+  fireEvent.pointerCancel(studio, { pointerId: 7 });
+  fireEvent.pointerMove(studio, {
+    clientX: 50,
+    clientY: 42,
+    pointerId: 7,
+    buttons: 1,
+  });
+
+  expect(setPointerCapture).toHaveBeenCalledWith(7);
+  expect(releasePointerCapture).toHaveBeenCalledWith(7);
+  expect(studio).toHaveAttribute("data-pan-x", "0");
+  expect(studio).toHaveAttribute("data-pan-y", "0");
 });
 
 test("merge-request Schema Studio defaults to proposed vs target and can show each snapshot", async () => {

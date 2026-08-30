@@ -1,8 +1,16 @@
-import { useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type WheelEvent,
+} from "react";
 import type {
   ObjectId,
   SchemaSnapshot,
   SemanticChange,
+  ValidatedSchemaSnapshot,
 } from "../../semantic-engine";
 import {
   buildStudioGraph,
@@ -10,26 +18,36 @@ import {
   type StudioChangeMark,
 } from "./studio-graph";
 
-export type SchemaStudioMode =
-  | "workbench"
-  | "proposed-vs-target"
-  | "ancestor"
+type MergeReviewFocus =
+  | "result-vs-target"
+  | "base"
   | "target"
   | "source"
-  | "proposed";
+  | "result";
 
-interface SchemaStudioProps {
-  readonly mode?: SchemaStudioMode;
-  readonly head?: SchemaSnapshot | null;
-  readonly candidate?: SchemaSnapshot | null;
-  readonly ancestor?: SchemaSnapshot | null;
-  readonly target?: SchemaSnapshot | null;
-  readonly source?: SchemaSnapshot | null;
-  readonly proposed?: SchemaSnapshot | null;
-  readonly changes?: readonly SemanticChange[];
+interface SchemaStudioSharedProps {
+  readonly changes: readonly SemanticChange[];
   readonly selectedObjectId?: ObjectId | null;
   readonly onSelectObject?: (objectId: ObjectId) => void;
 }
+
+export type SchemaStudioProps = SchemaStudioSharedProps &
+  (
+    | {
+        readonly mode: "workbench";
+        readonly head: ValidatedSchemaSnapshot;
+        readonly candidate: ValidatedSchemaSnapshot | null;
+      }
+    | {
+        readonly mode: "merge-review";
+        readonly base: ValidatedSchemaSnapshot;
+        readonly target: ValidatedSchemaSnapshot;
+        readonly source: ValidatedSchemaSnapshot;
+        readonly result: SchemaSnapshot;
+      }
+  );
+
+type MergeReviewProps = Extract<SchemaStudioProps, { readonly mode: "merge-review" }>;
 
 const ZOOM_FACTOR = 1.2;
 const PAN_THRESHOLD = 3;
@@ -39,48 +57,52 @@ function formatZoom(step: number): string {
   return String(Number(value.toFixed(4)));
 }
 
-function snapshotsFor(
-  focus: SchemaStudioMode,
-  props: SchemaStudioProps,
-): {
-  readonly primary: SchemaSnapshot | null;
-  readonly comparison: SchemaSnapshot | null;
-} {
+function displayedFocus(
+  focus: "workbench" | MergeReviewFocus,
+): "workbench" | "proposed-vs-target" | "ancestor" | "target" | "source" | "proposed" {
   switch (focus) {
     case "workbench":
-      return {
-        primary: props.candidate ?? props.head ?? null,
-        comparison: props.candidate ? props.head ?? null : null,
-      };
-    case "proposed-vs-target":
-      return {
-        primary: props.proposed ?? null,
-        comparison: props.target ?? null,
-      };
-    case "ancestor":
-      return { primary: props.ancestor ?? null, comparison: null };
+      return "workbench";
+    case "result-vs-target":
+      return "proposed-vs-target";
+    case "base":
+      return "ancestor";
     case "target":
-      return { primary: props.target ?? null, comparison: null };
     case "source":
-      return { primary: props.source ?? null, comparison: null };
-    case "proposed":
-      return { primary: props.proposed ?? null, comparison: null };
+      return focus;
+    case "result":
+      return "proposed";
   }
 }
 
-export function SchemaStudio({
-  mode = "workbench",
-  head = null,
-  candidate = null,
-  ancestor = null,
-  target = null,
-  source = null,
-  proposed = null,
-  changes = [],
-  selectedObjectId = null,
-  onSelectObject,
-}: SchemaStudioProps) {
-  const [focus, setFocus] = useState<SchemaStudioMode>(mode);
+function mergeSnapshotsFor(
+  focus: MergeReviewFocus,
+  props: MergeReviewProps,
+): {
+  readonly primary: SchemaSnapshot;
+  readonly comparison: SchemaSnapshot | null;
+} {
+  switch (focus) {
+    case "result-vs-target":
+      return {
+        primary: props.result,
+        comparison: props.target,
+      };
+    case "base":
+      return { primary: props.base, comparison: null };
+    case "target":
+      return { primary: props.target, comparison: null };
+    case "source":
+      return { primary: props.source, comparison: null };
+    case "result":
+      return { primary: props.result, comparison: null };
+  }
+}
+
+export function SchemaStudio(props: SchemaStudioProps) {
+  const { changes, selectedObjectId = null, onSelectObject } = props;
+  const [mergeFocus, setMergeFocus] =
+    useState<MergeReviewFocus>("result-vs-target");
   const [zoomStep, setZoomStep] = useState(0);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
@@ -94,15 +116,14 @@ export function SchemaStudio({
     moved: boolean;
   } | null>(null);
   const zoom = ZOOM_FACTOR ** zoomStep;
-  const snapshots = snapshotsFor(focus, {
-    mode,
-    head,
-    candidate,
-    ancestor,
-    target,
-    source,
-    proposed,
-  });
+  const focus = props.mode === "workbench" ? "workbench" : mergeFocus;
+  const snapshots =
+    props.mode === "workbench"
+      ? {
+          primary: props.candidate ?? props.head,
+          comparison: props.candidate ? props.head : null,
+        }
+      : mergeSnapshotsFor(mergeFocus, props);
   const unfiltered = useMemo(
     () =>
       buildStudioGraph({
@@ -123,7 +144,7 @@ export function SchemaStudio({
       }),
     [snapshots.primary, snapshots.comparison, changes, focusTableId],
   );
-  const showSnapshotControls = mode !== "workbench";
+  const showSnapshotControls = props.mode === "merge-review";
 
   function zoomBy(delta: number) {
     setZoomStep((step) => Math.min(8, Math.max(-8, step + delta)));
@@ -139,7 +160,34 @@ export function SchemaStudio({
     if (!(targetNode instanceof Element)) return null;
     const node = targetNode.closest("[data-object-id]");
     const value = node?.getAttribute("data-object-id");
-    return value ? (value as ObjectId) : null;
+    if (!value) return null;
+    for (const edge of graph.edges) {
+      if (edge.objectId === value) return edge.objectId;
+    }
+    for (const graphNode of graph.nodes) {
+      if (graphNode.objectId === value) return graphNode.objectId;
+      for (const row of graphNode.rows) {
+        if (row.objectId === value) return row.objectId;
+      }
+    }
+    return null;
+  }
+
+  function selectFromKeyboard(
+    event: KeyboardEvent<SVGElement>,
+    objectId: ObjectId,
+  ) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onSelectObject?.(objectId);
+  }
+
+  function releaseDragCapture(
+    currentTarget: HTMLDivElement,
+    pointerId: number,
+  ) {
+    currentTarget.releasePointerCapture?.(pointerId);
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -173,9 +221,17 @@ export function SchemaStudio({
     const drag = dragRef.current;
     dragRef.current = null;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    releaseDragCapture(event.currentTarget, event.pointerId);
     if (drag.moved) return;
     const objectId = objectIdFromTarget(event.target);
     if (objectId) onSelectObject?.(objectId);
+  }
+
+  function onPointerCancel(event: PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    releaseDragCapture(event.currentTarget, event.pointerId);
   }
 
   function onWheel(event: WheelEvent<HTMLDivElement>) {
@@ -220,47 +276,39 @@ export function SchemaStudio({
           <div className="schema-studio-snapshots" role="group" aria-label="Schema Studio snapshots">
             <button
               type="button"
-              aria-pressed={focus === "proposed-vs-target"}
-              onClick={() => setFocus("proposed-vs-target")}
+              aria-pressed={focus === "result-vs-target"}
+              onClick={() => setMergeFocus("result-vs-target")}
             >
               Proposed vs target
             </button>
-            {ancestor ? (
-              <button
-                type="button"
-                aria-pressed={focus === "ancestor"}
-                onClick={() => setFocus("ancestor")}
-              >
-                Ancestor
-              </button>
-            ) : null}
-            {target ? (
-              <button
-                type="button"
-                aria-pressed={focus === "target"}
-                onClick={() => setFocus("target")}
-              >
-                Target
-              </button>
-            ) : null}
-            {source ? (
-              <button
-                type="button"
-                aria-pressed={focus === "source"}
-                onClick={() => setFocus("source")}
-              >
-                Source
-              </button>
-            ) : null}
-            {proposed ? (
-              <button
-                type="button"
-                aria-pressed={focus === "proposed"}
-                onClick={() => setFocus("proposed")}
-              >
-                Proposed
-              </button>
-            ) : null}
+            <button
+              type="button"
+              aria-pressed={focus === "base"}
+              onClick={() => setMergeFocus("base")}
+            >
+              Ancestor
+            </button>
+            <button
+              type="button"
+              aria-pressed={focus === "target"}
+              onClick={() => setMergeFocus("target")}
+            >
+              Target
+            </button>
+            <button
+              type="button"
+              aria-pressed={focus === "source"}
+              onClick={() => setMergeFocus("source")}
+            >
+              Source
+            </button>
+            <button
+              type="button"
+              aria-pressed={focus === "result"}
+              onClick={() => setMergeFocus("result")}
+            >
+              Proposed
+            </button>
           </div>
         ) : null}
       </div>
@@ -268,13 +316,14 @@ export function SchemaStudio({
         className="schema-studio-graph"
         aria-label="Schema Studio"
         tabIndex={0}
-        data-mode={focus}
+        data-mode={displayedFocus(focus)}
         data-zoom={formatZoom(zoomStep)}
         data-pan-x={String(panX)}
         data-pan-y={String(panY)}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onWheel={onWheel}
         onKeyDown={(event) => {
           if (event.key === "+" || event.key === "=") {
@@ -294,7 +343,7 @@ export function SchemaStudio({
           viewBox={`0 0 ${graph.width} ${graph.height}`}
           width="100%"
           height="100%"
-          role="presentation"
+          aria-label="Schema objects"
         >
           <g transform={`translate(${panX} ${panY}) scale(${zoom})`}>
             {graph.edges.map((edge) => (
@@ -305,6 +354,10 @@ export function SchemaStudio({
                 data-change={edge.change}
                 d={`M ${edge.x1} ${edge.y1} C ${(edge.x1 + edge.x2) / 2} ${edge.y1}, ${(edge.x1 + edge.x2) / 2} ${edge.y2}, ${edge.x2} ${edge.y2}`}
                 className="schema-studio-edge"
+                role="button"
+                tabIndex={0}
+                aria-label={edge.name}
+                onKeyDown={(event) => selectFromKeyboard(event, edge.objectId)}
               >
                 <title>{edge.name}</title>
               </path>
@@ -324,6 +377,12 @@ export function SchemaStudio({
                   height={node.height}
                   rx="0"
                   className="schema-studio-node-card"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={node.label}
+                  onKeyDown={(event) =>
+                    selectFromKeyboard(event, node.objectId)
+                  }
                 />
                 <text x={10} y={18} className="schema-studio-node-title">
                   {node.label}
@@ -340,6 +399,7 @@ export function SchemaStudio({
                     y={HEADER_OFFSET + index * 18}
                     width={node.width}
                     selected={selectedObjectId === row.objectId}
+                    onSelectObject={onSelectObject}
                   />
                 ))}
               </g>
@@ -358,6 +418,7 @@ function OwnedRow({
   y,
   width,
   selected,
+  onSelectObject,
 }: {
   readonly row: {
     readonly objectId: ObjectId;
@@ -367,12 +428,22 @@ function OwnedRow({
   readonly y: number;
   readonly width: number;
   readonly selected: boolean;
+  readonly onSelectObject: ((objectId: ObjectId) => void) | undefined;
 }) {
   return (
     <g
       data-object-id={row.objectId}
       data-change={row.change}
       data-selected={selected ? "true" : undefined}
+      role="button"
+      tabIndex={0}
+      aria-label={row.name}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSelectObject?.(row.objectId);
+      }}
     >
       {selected || row.change ? (
         <rect

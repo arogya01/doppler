@@ -116,6 +116,7 @@ const projectView: Extract<WorkspaceView, { kind: "project-home" }> = {
       targetBranchName: "checkout",
       status: "conflicts",
       conflictCount: 1,
+      ageKind: "known",
       createdAt: "2026-08-25T00:03:00.000Z",
       ageLabel: "0 minutes ago",
       sourceRevisionId: conflictScenario.pins.right.revisionId,
@@ -129,6 +130,7 @@ const projectView: Extract<WorkspaceView, { kind: "project-home" }> = {
       branchName: "reporting",
       authorLabel: "Local user",
       createdAt: "2026-08-25T00:02:00.000Z",
+      relativeTimeLabel: "1 minute ago",
       parentCount: 1,
       abbreviatedId: conflictScenario.pins.right.revisionId.slice(-12),
     },
@@ -168,7 +170,9 @@ function reviewView(
     status: proposal.conflicts.length === 0 ? "ready" : "conflicts",
     ready: proposal.conflicts.length === 0 && proposal.validation.every(({ ok }) => ok),
     migrationBlocker: null,
-    migrationSql: null,
+    migrationSql: resolved
+      ? 'ALTER TABLE "public"."orders" ADD COLUMN "status" text;'
+      : null,
     targetToResultDiff: targetToResultDiff(proposal),
     finalizedRevisionId: null,
     consumerEvidence,
@@ -559,7 +563,7 @@ test("opens a directional merge request with branch-named conflict copy", async 
   expect(within(tabs).getByRole("tab", { name: "Schema diff" })).toBeVisible();
   expect(within(tabs).getByRole("tab", { name: "Schema Studio" })).toBeVisible();
   expect(within(tabs).getByRole("tab", { name: "Migration SQL" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Migration SQL" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("tab", { name: "Migration SQL" })).toBeDisabled();
 
   const overview = screen.getByRole("tabpanel", { name: "Overview" });
   const headings = within(overview).getAllByRole("heading").map((heading) => heading.textContent ?? "");
@@ -598,10 +602,12 @@ test("schema diff compares the target as before with synchronized SQL panes", as
   expect(screen.getByRole("region", { name: "Schema diff" })).toBeVisible();
   expect(screen.getByText("Before · checkout")).toBeVisible();
   expect(screen.getByText("After · proposed result")).toBeVisible();
-  const cards = screen.getAllByRole("article", { name: /added|removed|renamed|changed/i });
+  const cards = screen.getAllByRole("button", { name: /added|removed|renamed|changed/i });
   expect(cards.length).toBeGreaterThan(0);
-  expect(screen.getByRole("article", { name: "Added public.orders.status" })).toBeVisible();
-  await user.click(screen.getByRole("article", { name: "Added public.orders.status" }));
+  const addedStatus = screen.getByRole("button", { name: "Added public.orders.status" });
+  expect(addedStatus).toBeVisible();
+  addedStatus.focus();
+  await user.keyboard("{Enter}");
   const beforeSql = screen.getByLabelText("Target SQL");
   const afterSql = screen.getByLabelText("Proposed result SQL");
   expect(beforeSql).toHaveAttribute("aria-readonly", "true");
@@ -617,8 +623,8 @@ test("schema diff compares the target as before with synchronized SQL panes", as
   await user.click(screen.getByRole("tab", { name: "Overview" }));
   await user.click(screen.getByRole("button", { name: "Use reporting branch" }));
   await user.click(screen.getByRole("tab", { name: "Schema diff" }));
-  expect(screen.getByRole("article", { name: "Added public.orders.orders_status_idx" })).toBeVisible();
-  await user.click(screen.getByRole("article", { name: "Added public.orders.orders_status_idx" }));
+  expect(screen.getByRole("button", { name: "Added public.orders.orders_status_idx" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Added public.orders.orders_status_idx" }));
   expect(
     (screen.getByLabelText("Proposed result SQL") as HTMLTextAreaElement).value,
   ).toContain("orders_status_idx");
@@ -651,10 +657,52 @@ test("keeps migration SQL unavailable until the proposed schema is valid", async
   render(<App workspace={workspace} />);
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  const migrationTab = screen.getByRole("tab", { name: "Migration SQL" });
+  expect(migrationTab).toBeDisabled();
+  await user.click(migrationTab);
+  expect(migrationTab).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  screen.getByRole("tab", { name: "Schema Studio" }).focus();
+  await user.tab();
+  expect(migrationTab).not.toHaveFocus();
+  expect(screen.getByText("Migration SQL unavailable")).toBeVisible();
+});
+
+test("falls back to Overview when selected migration SQL becomes unavailable", async () => {
+  const available: Extract<WorkspaceView, { kind: "merge-request" }> = {
+    ...reviewView(true),
+    status: "out-of-date",
+    ready: false,
+    migrationSql: 'ALTER TABLE "public"."orders" ADD COLUMN "status" text;',
+  };
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "open-proposal") return { ok: true, view: available };
+    if (command.kind === "refresh-proposal") {
+      return { ok: true, view: reviewView(false) };
+    }
+    return { ok: true, view: projectView };
+  });
+  const user = userEvent.setup();
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("tab", { name: "Migration SQL" }));
-  expect(screen.getByText(
-    "Migration SQL is unavailable until conflicts are resolved and the proposed schema validates.",
-  )).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Migration SQL" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Refresh proposal" }));
+  expect(screen.getByRole("tab", { name: "Migration SQL" })).toBeDisabled();
+  expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(screen.queryByRole("textbox", { name: "Migration SQL" })).toBeNull();
 });
 
 test("reveals proof evidence and enables finalization only after resolution", async () => {
@@ -1385,6 +1433,7 @@ test("imports SQL, creates two branches, and compares both intentions from base"
         branchName: "main",
         authorLabel: "Local user",
         createdAt: "2026-08-25T00:00:00.000Z",
+        relativeTimeLabel: "0 minutes ago",
         parentCount: 0,
         abbreviatedId: conflictScenario.pins.baseRevisionId.slice(-12),
       },
@@ -1489,6 +1538,7 @@ test("exports a finalized schema and a migration from the selected pinned parent
         targetBranchName: "checkout",
         status: "merged",
         conflictCount: 0,
+        ageKind: "known",
         createdAt: "2026-08-25T00:04:00.000Z",
         ageLabel: "0 minutes ago",
         sourceRevisionId: conflictScenario.pins.right.revisionId,

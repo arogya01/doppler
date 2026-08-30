@@ -251,6 +251,13 @@ test("normalizes omitted proposal resolutions and preserves accepted choices", (
   });
 });
 
+test("accepts legacy V1 proposals without inventing a creation timestamp", () => {
+  const parsed = parseProjectDocument(validProjectInput());
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(Object.values(parsed.value.proposals)[0]).not.toHaveProperty("createdAt");
+});
+
 test("rejects legacy V1 proposals that predate durable source branch links", () => {
   const input = validProjectInput() as any;
   delete input.proposals.proposal_one.sourceBranchId;

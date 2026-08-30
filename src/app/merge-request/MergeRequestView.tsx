@@ -69,6 +69,14 @@ function outcomeSummary(
 
 const tabs = ["Overview", "Schema diff", "Schema Studio", "Migration SQL"] as const;
 type MergeRequestTab = (typeof tabs)[number];
+type MergeRequestTabSelection =
+  | {
+      readonly tab: Exclude<MergeRequestTab, "Migration SQL">;
+    }
+  | {
+      readonly tab: "Migration SQL";
+      readonly proposal: Extract<WorkspaceView, { kind: "merge-request" }>["proposal"];
+    };
 
 function intentSummary(facts: MergeProof["leftIntent"]): string {
   return facts.length > 0
@@ -101,7 +109,9 @@ export function MergeRequestView({
 }: MergeRequestViewProps) {
   const targetName = view.targetBranchName;
   const sourceName = view.sourceBranchName;
-  const [tab, setTab] = useState<MergeRequestTab>("Overview");
+  const [tabSelection, setTabSelection] = useState<MergeRequestTabSelection>({
+    tab: "Overview",
+  });
   const [selectedObjectId, setSelectedObjectId] = useState<ObjectId | null>(null);
   const defaultMessage = `Merge ${sourceName} into ${targetName}`;
   const [revisionMessage, setRevisionMessage] = useState(defaultMessage);
@@ -115,10 +125,12 @@ export function MergeRequestView({
     unresolved[0] ??
     view.proposal.proofs.find((proof) => proof.status === "resolved") ??
     view.proposal.proofs[0];
-  const migrationUnavailable =
-    view.conflicts.length > 0 ||
-    view.proposal.validation.some((entry) => !entry.ok) ||
-    status === "invalid-proposed-schema";
+  const migrationUnavailable = view.migrationSql === null;
+  const tab =
+    tabSelection.tab === "Migration SQL" &&
+    (migrationUnavailable || tabSelection.proposal !== view.proposal)
+      ? "Overview"
+      : tabSelection.tab;
   const canMerge = view.ready && !pending && status !== "merged";
 
   const openFinalizeDialog = () => {
@@ -202,8 +214,15 @@ export function MergeRequestView({
             role="tab"
             id={`merge-tab-${item}`}
             aria-selected={tab === item}
-            aria-disabled={item === "Migration SQL" && migrationUnavailable}
-            onClick={() => setTab(item)}
+            disabled={item === "Migration SQL" && migrationUnavailable}
+            onClick={() => {
+              if (item === "Migration SQL") {
+                if (migrationUnavailable) return;
+                setTabSelection({ tab: item, proposal: view.proposal });
+                return;
+              }
+              setTabSelection({ tab: item });
+            }}
           >
             {item}
           </button>
@@ -399,11 +418,11 @@ export function MergeRequestView({
       {tab === "Schema Studio" ? (
         <div role="tabpanel" aria-labelledby="merge-tab-Schema Studio">
           <SchemaStudio
-            mode="proposed-vs-target"
-            ancestor={view.proposal.base}
+            mode="merge-review"
+            base={view.proposal.base}
             target={view.proposal.left}
             source={view.proposal.right}
-            proposed={view.proposal.proposedSnapshot}
+            result={view.proposal.proposedSnapshot}
             changes={view.targetToResultDiff?.changes ?? []}
             selectedObjectId={selectedObjectId}
             onSelectObject={setSelectedObjectId}

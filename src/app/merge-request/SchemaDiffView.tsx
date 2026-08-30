@@ -143,8 +143,9 @@ export function SchemaDiffView({
           changes.map((change) => {
             const name = changeArticleName(change, afterSnapshot);
             return (
-              <article
+              <button
                 key={`${change.kind}:${change.objectId}:${"property" in change ? change.property : ""}`}
+                type="button"
                 className="schema-diff-card"
                 aria-label={name}
                 data-selected={change.objectId === selectedObjectId}
@@ -152,7 +153,7 @@ export function SchemaDiffView({
               >
                 <strong>{name}</strong>
                 <span className="muted-copy font-mono">{change.objectKind}</span>
-              </article>
+              </button>
             );
           })
         )}

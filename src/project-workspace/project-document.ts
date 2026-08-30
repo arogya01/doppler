@@ -33,6 +33,8 @@ interface StoredMergeProposalFields {
   readonly sourceRevisionId: RevisionId;
   readonly targetRevisionId: RevisionId;
   readonly resolutions: readonly ConflictResolution[];
+  /** Missing only on Project Document V1 proposals created before this evidence was recorded. */
+  readonly createdAt?: string;
 }
 
 export type StoredMergeProposalV1 = StoredMergeProposalFields &
@@ -446,6 +448,7 @@ const proposalFields = {
   targetBranchId: branchIdSchema,
   sourceRevisionId: revisionIdSchema,
   targetRevisionId: revisionIdSchema,
+  createdAt: instant.optional(),
   resolutions: z
     .array(
       z.discriminatedUnion("kind", [

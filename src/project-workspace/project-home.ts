@@ -47,23 +47,35 @@ interface ProjectHomeMergeRequestRowBase {
   readonly sourceBranchName: string;
   readonly targetBranchName: string;
   readonly conflictCount: number;
-  readonly createdAt: string;
-  readonly ageLabel: string;
   readonly sourceRevisionId: RevisionId;
   readonly targetRevisionId: RevisionId;
 }
 
-export interface ProjectHomeActiveMergeRequestRow
-  extends ProjectHomeMergeRequestRowBase {
+export type ProjectHomeMergeRequestAge =
+  | {
+      readonly ageKind: "known";
+      readonly createdAt: string;
+      readonly ageLabel: string;
+    }
+  | {
+      readonly ageKind: "unavailable";
+      readonly createdAt: null;
+      readonly ageLabel: "Age unavailable";
+    };
+
+export type ProjectHomeActiveMergeRequestRow =
+  ProjectHomeMergeRequestRowBase &
+  ProjectHomeMergeRequestAge & {
   readonly status: Exclude<MergeRequestUiStatus, "merged">;
   readonly finalizedRevisionId?: never;
-}
+};
 
-export interface ProjectHomeMergedMergeRequestRow
-  extends ProjectHomeMergeRequestRowBase {
+export type ProjectHomeMergedMergeRequestRow =
+  ProjectHomeMergeRequestRowBase &
+  ProjectHomeMergeRequestAge & {
   readonly status: "merged";
   readonly finalizedRevisionId: RevisionId;
-}
+};
 
 export type ProjectHomeMergeRequestRow =
   | ProjectHomeActiveMergeRequestRow
@@ -75,6 +87,7 @@ export interface ProjectHomeRevisionRow {
   readonly branchName: string;
   readonly authorLabel: "Local user";
   readonly createdAt: string;
+  readonly relativeTimeLabel: string;
   readonly parentCount: number;
   readonly abbreviatedId: string;
 }
@@ -219,6 +232,7 @@ export interface AssembleProjectHomeInput {
   >;
   readonly dirtyBuffers: Readonly<Record<string, DirtyWorkingBuffer>>;
   readonly mergeRequests: readonly ProjectHomeMergeRequestRow[];
+  readonly viewedAt: string;
 }
 
 export function assembleProjectHomeView(input: AssembleProjectHomeInput): {
@@ -233,7 +247,7 @@ export function assembleProjectHomeView(input: AssembleProjectHomeInput): {
   readonly mergeRequests: readonly ProjectHomeMergeRequestRow[];
   readonly recentRevisions: readonly ProjectHomeRevisionRow[];
 } {
-  const { document, relations, dirtyBuffers, mergeRequests } = input;
+  const { document, relations, dirtyBuffers, mergeRequests, viewedAt } = input;
   const defaultTarget = document.branches[document.defaultTargetBranchId];
   const openSourceIds = new Set(
     mergeRequests
@@ -283,6 +297,7 @@ export function assembleProjectHomeView(input: AssembleProjectHomeInput): {
       branchName: branchNameForRevision(document, revision.id),
       authorLabel: "Local user" as const,
       createdAt: revision.createdAt,
+      relativeTimeLabel: formatAge(revision.createdAt, viewedAt),
       parentCount: revision.parentIds.length,
       abbreviatedId: abbreviatedRevisionId(revision.id),
     }));
