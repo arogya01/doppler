@@ -1207,6 +1207,15 @@
   }
 }
 
+.evidence-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .merge-overview {
   display: grid;
   gap: var(--space-5);

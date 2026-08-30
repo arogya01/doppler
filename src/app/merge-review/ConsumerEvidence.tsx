@@ -39,7 +39,7 @@ export function ConsumerEvidence({
       <div className="evidence-card-header">
         <div>
           <p className="section-label">Application evidence, not Merge Proof</p>
-          <h3>Declared consumers</h3>
+          <h3>Declared consumers that need review</h3>
         </div>
         {evidence.kind === "declared" ? (
           <span className="badge badge-neutral tabular-nums">
@@ -48,16 +48,14 @@ export function ConsumerEvidence({
         ) : null}
       </div>
 
+      <p className="coverage-warning">
+        <strong>Coverage is incomplete.</strong> The list can be stale or incomplete, and consumer evidence never changes merge readiness.
+      </p>
       {evidence.kind === "unavailable" ? (
         <p className="evidence-empty">
           No inventory source is connected. Doppler has no application declarations to compare with this proof.
         </p>
-      ) : (
-        <>
-          <p className="coverage-warning">
-            <strong>Coverage is incomplete.</strong> Declarations may be stale, and consumer evidence never changes merge readiness.
-          </p>
-          {matchingConsumers.length > 0 ? (
+      ) : matchingConsumers.length > 0 ? (
             <ul className="consumer-list" aria-label="Declared application consumers">
               {matchingConsumers.map((consumer) => {
                 const matchingTargets = consumer.targetObjectIds.filter((targetId) =>
@@ -82,11 +80,9 @@ export function ConsumerEvidence({
               })}
             </ul>
           ) : (
-            <p className="evidence-empty">
-              No declaration matches this proof. Absence of a declaration does not prove absence of a consumer.
-            </p>
-          )}
-        </>
+        <p className="evidence-empty">
+          No declaration matches this proof. Absence of a declaration does not prove absence of a consumer.
+        </p>
       )}
     </aside>
   );

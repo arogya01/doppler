@@ -6,6 +6,7 @@ import {
   type ConflictResolution,
   type MergeProof,
   type ObjectId,
+  type RevisionId,
   type SchemaSnapshot,
   type ValidatedSchemaSnapshot,
 } from "../../semantic-engine";
@@ -20,6 +21,8 @@ interface MergeRequestViewProps {
   readonly onResolve: (resolution: ConflictResolution) => void;
   readonly onRefresh: () => void;
   readonly onFinalize: (message: string) => void;
+  readonly onExportSchema?: (revisionId: RevisionId) => void;
+  readonly onExportMigration?: (fromRevisionId: RevisionId, toRevisionId: RevisionId) => void;
 }
 
 const tabs = ["Overview", "Schema diff", "Schema Studio", "Migration SQL"] as const;
@@ -50,13 +53,17 @@ export function MergeRequestView({
   onResolve,
   onRefresh,
   onFinalize,
+  onExportSchema,
+  onExportMigration,
 }: MergeRequestViewProps) {
   const targetName = view.targetBranchName;
   const sourceName = view.sourceBranchName;
   const [tab, setTab] = useState<MergeRequestTab>("Overview");
-  const [resultBranchName, setResultBranchName] = useState("merged-result");
+  const defaultMessage = `Merge ${sourceName} into ${targetName}`;
+  const [revisionMessage, setRevisionMessage] = useState(defaultMessage);
   const finalizeDialogRef = useRef<HTMLDialogElement>(null);
   const mergeButtonRef = useRef<HTMLButtonElement>(null);
+  const schemaValid = view.proposal.validation.every((entry) => entry.ok);
   const unresolved = view.proposal.proofs.filter((proof) => proof.status === "unresolved");
   const automatic = view.proposal.changeCards.filter((card) => card.status === "automatic");
   const selectedProof =
@@ -72,6 +79,7 @@ export function MergeRequestView({
   const openFinalizeDialog = () => {
     const dialog = finalizeDialogRef.current;
     if (!dialog || !canMerge) return;
+    setRevisionMessage(defaultMessage);
     if (typeof dialog.showModal === "function") {
       if (!dialog.open) dialog.showModal();
       return;
@@ -164,16 +172,38 @@ export function MergeRequestView({
             <h2>Outcome</h2>
             <p>
               {view.status === "merged"
-                ? "Merged"
+                ? "The target branch now contains the merged schema."
                 : view.ready
-                  ? "Merge ready"
+                  ? "The proposed result is ready to merge."
                   : `${unresolved.length} ${unresolved.length === 1 ? "decision" : "decisions"} ${unresolved.length === 1 ? "needs" : "need"} you`}
             </p>
             <p>
               {view.ready
-                ? "The proposed schema can advance the target branch."
-                : "Resolve every decision and pass validation before merging."}
+                ? "The proposed schema can advance the target branch. Doppler does not deploy a database."
+                : "Resolve every decision and pass validation before merging. Doppler does not deploy a database."}
             </p>
+            <ul className="evidence-badges" aria-label="Evidence states">
+              <li>
+                <span className={schemaValid ? "badge badge-resolved" : "badge badge-unresolved"}>
+                  {schemaValid ? "Schema valid" : "Needs attention"}
+                </span>
+              </li>
+              <li>
+                <span className={canMerge ? "badge badge-resolved" : "badge badge-unresolved"}>
+                  {canMerge ? "Merge ready" : "Merge blocked"}
+                </span>
+              </li>
+              <li>
+                <span className="badge">Declared consumer review</span>
+              </li>
+              <li>
+                <span className={!migrationUnavailable && view.ready ? "badge badge-resolved" : "badge badge-unresolved"}>
+                  {!migrationUnavailable && view.ready
+                    ? "Migration SQL generated"
+                    : "Migration SQL unavailable"}
+                </span>
+              </li>
+            </ul>
           </section>
 
           <section>
@@ -354,15 +384,46 @@ export function MergeRequestView({
                 : "Resolve every decision and pass validation before merging."}
             </span>
           </div>
-          <button
-            ref={mergeButtonRef}
-            type="button"
-            className="primary-button"
-            disabled={!canMerge}
-            onClick={openFinalizeDialog}
-          >
-            Merge schema
-          </button>
+          {view.status === "merged" && view.finalizedRevisionId ? (
+            <div className="flex gap-2">
+              {onExportSchema ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pending}
+                  onClick={() => {
+                    const revisionId = view.finalizedRevisionId;
+                    if (revisionId) onExportSchema(revisionId);
+                  }}
+                >
+                  Export schema
+                </button>
+              ) : null}
+              {onExportMigration ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pending}
+                  onClick={() => {
+                    const revisionId = view.finalizedRevisionId;
+                    if (revisionId) onExportMigration(view.targetRevisionId, revisionId);
+                  }}
+                >
+                  Export migration
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <button
+              ref={mergeButtonRef}
+              type="button"
+              className="primary-button"
+              disabled={!canMerge}
+              onClick={openFinalizeDialog}
+            >
+              Merge schema
+            </button>
+          )}
         </div>
       </footer>
 
@@ -376,21 +437,29 @@ export function MergeRequestView({
           method="dialog"
           onSubmit={(event) => {
             event.preventDefault();
-            if (resultBranchName.trim().length === 0 || pending || !canMerge) return;
+            if (revisionMessage.trim().length === 0 || pending || !canMerge) return;
             closeFinalizeDialog();
-            onFinalize(`Merge ${sourceName} into ${targetName}`);
+            onFinalize(revisionMessage.trim());
           }}
         >
           <div className="dialog-heading">
-            <h2 id="finalize-dialog-heading">Create result branch</h2>
-            <p id="finalize-dialog-description">Save the validated snapshot as a new local branch.</p>
+            <h2 id="finalize-dialog-heading">Merge schema</h2>
+            <p id="finalize-dialog-description">
+              This confirmation does not deploy a database. It records the merge in local history.
+            </p>
           </div>
+          <ul>
+            <li>create one two-parent revision</li>
+            <li>advance {targetName}</li>
+            <li>leave {sourceName} unchanged</li>
+            <li>preserve this merge request and proof as review history</li>
+          </ul>
           <label>
-            Result branch name
+            Revision message
             <input
               className="field"
-              value={resultBranchName}
-              onChange={(event) => setResultBranchName(event.target.value)}
+              value={revisionMessage}
+              onChange={(event) => setRevisionMessage(event.target.value)}
               autoComplete="off"
               required
             />
@@ -402,9 +471,9 @@ export function MergeRequestView({
             <button
               type="submit"
               className="primary-button"
-              disabled={resultBranchName.trim().length === 0 || pending}
+              disabled={revisionMessage.trim().length === 0 || pending}
             >
-              Create result branch
+              Merge schema
             </button>
           </div>
         </form>

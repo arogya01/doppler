@@ -48,15 +48,18 @@ test("desktop evaluator completes the proof-based demo journey @desktop", async 
   await expect(page.getByText("Checkout API")).toBeVisible();
   await expect(page.getByText("Reporting worker")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Finalize merge" }),
+    page.getByRole("heading", { name: "Declared consumers that need review" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Merge schema" }),
   ).toBeDisabled();
   await page.getByRole("button", { name: "Use reporting branch" }).click();
   await expect(
-    page.getByRole("button", { name: "Finalize merge" }),
+    page.getByRole("button", { name: "Merge schema" }),
   ).toBeEnabled();
-  await page.getByRole("button", { name: "Finalize merge" }).click();
-  await page.getByLabel("Result branch name").fill("commerce-merged");
-  await page.getByRole("button", { name: "Create result branch" }).click();
+  await page.getByRole("button", { name: "Merge schema" }).click();
+  await page.getByLabel("Revision message").fill("Merge reporting into checkout");
+  await page.getByRole("dialog", { name: "Merge schema" }).getByRole("button", { name: "Merge schema" }).click();
 
   await expect(
     page.getByRole("heading", { name: "Export commerce-merged" }),

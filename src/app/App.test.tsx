@@ -576,6 +576,24 @@ test("explains empty and unavailable application evidence without implying safet
   expect(screen.getByText(/no inventory source is connected/i)).toBeVisible();
 });
 
+test("keeps declared consumers incomplete and never a merge gate", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+
+  expect(screen.getByRole("heading", { name: "Declared consumers that need review" })).toBeVisible();
+  expect(screen.getByText(/can be stale or incomplete/i)).toBeVisible();
+  expect(screen.queryByRole("heading", { name: /^Declared consumers$/ })).toBeNull();
+  expect(screen.queryByText(/will break/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Deploy" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Finalize merge" })).toBeNull();
+  expect(screen.getByText("Schema valid")).toBeVisible();
+  expect(screen.getByText("Declared consumer review")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeDisabled();
+});
+
 test("opens finalization in a native dialog", async () => {
   const user = userEvent.setup();
   const { workspace } = reviewerWorkspace();
@@ -584,13 +602,25 @@ test("opens finalization in a native dialog", async () => {
   await user.click(screen.getByRole("button", { name: "Load demo project" }));
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
-  await user.click(screen.getByRole("button", { name: "Merge schema" }));
+  expect(screen.getByText("Merge ready")).toBeVisible();
+  expect(screen.getByText("Migration SQL generated")).toBeVisible();
+  const mergeButton = screen.getByRole("button", { name: "Merge schema" });
+  expect(mergeButton).toBeEnabled();
+  await user.click(mergeButton);
 
   const dialog = container.querySelector("dialog");
   expect(dialog).toBeInstanceOf(HTMLDialogElement);
   expect(dialog).toHaveAttribute("open");
-  expect(screen.getByRole("dialog", { name: "Create result branch" })).toBeVisible();
-  expect(screen.getByLabelText("Result branch name")).toBeVisible();
+  expect(screen.getByRole("dialog", { name: "Merge schema" })).toBeVisible();
+  expect(screen.getByText(/create one two-parent revision/i)).toBeVisible();
+  expect(screen.getByText(/advance checkout/i)).toBeVisible();
+  expect(screen.getByText(/leave reporting unchanged/i)).toBeVisible();
+  expect(screen.getByText(/preserve this merge request and proof as review history/i)).toBeVisible();
+  expect(screen.getByLabelText("Revision message")).toHaveValue("Merge reporting into checkout");
+  expect(screen.queryByLabelText("Result branch name")).toBeNull();
+  expect(within(dialog as HTMLElement).getByRole("button", { name: "Merge schema" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(mergeButton).toHaveFocus();
 });
 
 test("keeps unsupported SQL editable and reports its exact parser path", async () => {
@@ -895,7 +925,7 @@ test("rejects a second review command while the first is still active", async ()
   expect(screen.getByRole("heading", { name: "reporting -> checkout" })).toBeVisible();
 });
 
-test("creates one named result branch and shows its canonical SQL", async () => {
+test("confirms target advancement without creating a result branch", async () => {
   const user = userEvent.setup();
   const { workspace, commands } = reviewerWorkspace();
   render(<App workspace={workspace} />);
@@ -903,11 +933,13 @@ test("creates one named result branch and shows its canonical SQL", async () => 
   await user.click(screen.getByRole("button", { name: "Open merge request" }));
   await user.click(screen.getByRole("button", { name: "Use checkout branch" }));
   await user.click(screen.getByRole("button", { name: "Merge schema" }));
-  await user.clear(screen.getByLabelText("Result branch name"));
-  await user.type(screen.getByLabelText("Result branch name"), "checkout-merged");
-  await user.click(screen.getByRole("button", { name: "Create result branch" }));
+  const dialog = screen.getByRole("dialog", { name: "Merge schema" });
+  await user.clear(within(dialog).getByLabelText("Revision message"));
+  await user.type(within(dialog).getByLabelText("Revision message"), "Merge reporting into checkout");
+  await user.click(within(dialog).getByRole("button", { name: "Merge schema" }));
 
   expect(screen.getByRole("heading", { name: "reporting -> checkout" })).toBeVisible();
+  expect(screen.getByText("Merged")).toBeVisible();
   expect(commands.at(-1)).toMatchObject({
     kind: "finalize-merge",
     message: "Merge reporting into checkout",

@@ -472,6 +472,21 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
               updatedAt: timestamp,
             });
           }}
+          onExportSchema={(revisionId) =>
+            void state.run({
+              kind: "prepare-schema-export",
+              projectId: view.projectId,
+              revisionId,
+            })
+          }
+          onExportMigration={(fromRevisionId, toRevisionId) =>
+            void state.run({
+              kind: "prepare-migration-export",
+              projectId: view.projectId,
+              fromRevisionId,
+              toRevisionId,
+            })
+          }
         />
       ) : null}
 
