@@ -4,6 +4,28 @@ import type { WorkbenchPaneLayout } from "../../project-workspace/working-buffer
 export const mobileTabs = ["explorer", "editor", "inspector"] as const;
 export type MobileTab = (typeof mobileTabs)[number];
 
+export const MIN_TABLET_INSPECTOR_WIDTH_PX = 160;
+export const MIN_DESKTOP_INSPECTOR_WIDTH_PX = 240;
+export const MAX_INSPECTOR_WIDTH_PX = 480;
+
+export function minimumInspectorWidth(
+  profile: WorkbenchPaneLayout["profile"],
+): number {
+  return profile === "desktop"
+    ? MIN_DESKTOP_INSPECTOR_WIDTH_PX
+    : MIN_TABLET_INSPECTOR_WIDTH_PX;
+}
+
+export function boundedInspectorWidth(
+  width: number,
+  profile: WorkbenchPaneLayout["profile"],
+): number {
+  return Math.min(
+    MAX_INSPECTOR_WIDTH_PX,
+    Math.max(minimumInspectorWidth(profile), width),
+  );
+}
+
 function layoutProfile(): WorkbenchPaneLayout["profile"] {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return "desktop";
@@ -55,7 +77,7 @@ export function useWorkbenchLayout(storedLayout: WorkbenchPaneLayout | null) {
     storedLayout?.explorerWidthPx ?? 240,
   );
   const [inspectorWidthPx, setInspectorWidthPx] = useState(
-    storedLayout?.inspectorWidthPx ?? 320,
+    boundedInspectorWidth(storedLayout?.inspectorWidthPx ?? 320, profile),
   );
   const [explorerCollapsed, setExplorerCollapsed] = useState(
     storedLayout?.explorerCollapsed ?? false,
@@ -63,6 +85,9 @@ export function useWorkbenchLayout(storedLayout: WorkbenchPaneLayout | null) {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(
     storedLayout?.inspectorCollapsed ?? false,
   );
+  useEffect(() => {
+    setInspectorWidthPx((width) => boundedInspectorWidth(width, profile));
+  }, [profile]);
   const paneLayout = useMemo<WorkbenchPaneLayout>(
     () => ({
       profile,

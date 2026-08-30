@@ -6,7 +6,6 @@ import {
   type PointerEvent,
 } from "react";
 import type { WorkspaceView } from "../../project-workspace/commands";
-import type { WorkbenchPaneLayout } from "../../project-workspace/working-buffer";
 import type {
   BranchId,
   IdentityDecision,
@@ -25,6 +24,9 @@ import {
   type SqlEditorLocation,
 } from "./SqlEditor";
 import {
+  boundedInspectorWidth,
+  MAX_INSPECTOR_WIDTH_PX,
+  minimumInspectorWidth,
   mobileTabLabel,
   mobileTabs,
   useWorkbenchLayout,
@@ -39,21 +41,6 @@ type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
 
 interface WorkbenchFrameStyle extends CSSProperties {
   readonly "--workbench-inspector-width": string;
-}
-
-const MIN_TABLET_INSPECTOR_WIDTH_PX = 160;
-const MIN_DESKTOP_INSPECTOR_WIDTH_PX = 240;
-const MAX_INSPECTOR_WIDTH_PX = 480;
-
-function boundedInspectorWidth(
-  width: number,
-  profile: WorkbenchPaneLayout["profile"],
-): number {
-  const minimum =
-    profile === "desktop"
-      ? MIN_DESKTOP_INSPECTOR_WIDTH_PX
-      : MIN_TABLET_INSPECTOR_WIDTH_PX;
-  return Math.min(MAX_INSPECTOR_WIDTH_PX, Math.max(minimum, width));
 }
 
 function relationText(ahead: number | null, behind: number | null): string {
@@ -440,11 +427,7 @@ function WorkbenchController({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize inspector"
-        aria-valuemin={
-          profile === "desktop"
-            ? MIN_DESKTOP_INSPECTOR_WIDTH_PX
-            : MIN_TABLET_INSPECTOR_WIDTH_PX
-        }
+        aria-valuemin={minimumInspectorWidth(profile)}
         aria-valuemax={MAX_INSPECTOR_WIDTH_PX}
         aria-valuenow={inspectorWidthPx}
         aria-valuetext={`${inspectorWidthPx} pixels`}

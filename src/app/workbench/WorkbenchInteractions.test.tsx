@@ -206,11 +206,13 @@ function workbenchView(
 function WorkbenchHarness({
   diagnostics = [],
   view,
+  pending = false,
   onSaveWorkingBuffer = vi.fn(async () => true),
   onCreateRevision = vi.fn(),
 }: {
   readonly diagnostics?: readonly WorkingDiagnostic[];
   readonly view?: Workbench;
+  readonly pending?: boolean;
   readonly onSaveWorkingBuffer?: ComponentProps<
     typeof WorkbenchView
   >["onSaveWorkingBuffer"];
@@ -221,7 +223,7 @@ function WorkbenchHarness({
   return (
     <WorkbenchView
       view={view ?? workbenchView(diagnostics)}
-      pending={false}
+      pending={pending}
       creatingRevision={false}
       onSaveWorkingBuffer={onSaveWorkingBuffer}
       onCreateRevision={onCreateRevision}
@@ -619,6 +621,53 @@ test("workbench autosave coalesces pane changes and persists the final layout", 
   vi.useRealTimers();
 });
 
+test("failed autosave waits for a local change instead of retrying unchanged state", async () => {
+  vi.useFakeTimers();
+  try {
+    const onSaveWorkingBuffer = vi.fn(async () => false);
+    const { rerender } = render(
+      <WorkbenchHarness onSaveWorkingBuffer={onSaveWorkingBuffer} />,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+    onSaveWorkingBuffer.mockClear();
+
+    act(() => {
+      editorView().dispatch({ changes: { from: sql.length, insert: " " } });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+    expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <WorkbenchHarness pending onSaveWorkingBuffer={onSaveWorkingBuffer} />,
+    );
+    rerender(
+      <WorkbenchHarness pending={false} onSaveWorkingBuffer={onSaveWorkingBuffer} />,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+    expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      editorView().dispatch({ changes: { from: sql.length + 1, insert: " " } });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+    expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("tablet inspector resizes by pointer and persists the bounded width", () => {
   vi.useFakeTimers();
   const originalMatchMedia = window.matchMedia;
@@ -694,6 +743,101 @@ test("tablet inspector resizes by pointer and persists the bounded width", () =>
         paneLayout: expect.objectContaining({
           profile: "tablet",
           inspectorWidthPx: 386,
+        }),
+      }),
+    );
+  } finally {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: originalMatchMedia,
+    });
+    vi.useRealTimers();
+  }
+});
+
+test("tablet inspector width is clamped and persisted when the profile becomes desktop", () => {
+  vi.useFakeTimers();
+  const originalMatchMedia = window.matchMedia;
+  let desktopMatches = false;
+  const profileListeners: Array<() => void> = [];
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn((query: string) => ({
+      get matches() {
+        return query === "(min-width: 1180px)"
+          ? desktopMatches
+          : query === "(min-width: 640px)";
+      },
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn((_type: string, listener: () => void) => {
+        if (
+          query === "(min-width: 1180px)" ||
+          query === "(min-width: 640px)"
+        ) {
+          profileListeners.push(listener);
+        }
+      }),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => true),
+    })),
+  });
+  try {
+    const tabletView = workbenchView();
+    const view: Workbench = {
+      ...tabletView,
+      analysis: {
+        ...tabletView.analysis,
+        buffer: {
+          ...tabletView.analysis.buffer,
+          paneLayout: {
+            profile: "tablet",
+            explorerWidthPx: 240,
+            inspectorWidthPx: 160,
+            explorerCollapsed: false,
+            inspectorCollapsed: false,
+            mobileTab: "editor",
+          },
+        },
+      },
+    };
+    const onSaveWorkingBuffer = vi.fn(async () => true);
+    const { container } = render(
+      <WorkbenchHarness
+        view={view}
+        onSaveWorkingBuffer={onSaveWorkingBuffer}
+      />,
+    );
+    const frame = container.querySelector(".workbench-frame");
+    if (!(frame instanceof HTMLElement)) {
+      throw new Error("Expected workbench frame");
+    }
+    const inspectorSeparator = container.querySelector(
+      '[role="separator"][aria-label="Resize inspector"]',
+    );
+    if (!(inspectorSeparator instanceof HTMLElement)) {
+      throw new Error("Expected inspector resize separator");
+    }
+    expect(frame).toHaveAttribute("data-profile", "tablet");
+    expect(inspectorSeparator).toHaveAttribute("aria-valuenow", "160");
+
+    desktopMatches = true;
+    act(() => {
+      profileListeners.forEach((listener) => listener());
+    });
+
+    expect(frame).toHaveAttribute("data-profile", "desktop");
+    expect(inspectorSeparator).toHaveAttribute("aria-valuemin", "240");
+    expect(inspectorSeparator).toHaveAttribute("aria-valuenow", "240");
+    expect(frame.style.gridTemplateColumns).toContain("240px");
+    act(() => vi.advanceTimersByTime(150));
+    expect(onSaveWorkingBuffer).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        paneLayout: expect.objectContaining({
+          profile: "desktop",
+          inspectorWidthPx: 240,
         }),
       }),
     );

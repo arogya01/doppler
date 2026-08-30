@@ -9,6 +9,13 @@ import type { RevisionId } from "../../semantic-engine";
 type Workbench = Extract<WorkspaceView, { readonly kind: "workbench" }>;
 type Buffer = Workbench["analysis"]["buffer"];
 
+interface LocalState {
+  readonly branchId: Workbench["branchId"];
+  readonly sql: string;
+  readonly editorSelection: EditorSelection | null;
+  readonly paneLayout: WorkbenchPaneLayout;
+}
+
 export interface SaveWorkingBufferInput {
   readonly sql: string;
   readonly identityDecisions: Buffer["identityDecisions"];
@@ -45,6 +52,15 @@ function sameEditorSelection(
   );
 }
 
+function sameLocalState(left: LocalState, right: LocalState): boolean {
+  return (
+    left.branchId === right.branchId &&
+    left.sql === right.sql &&
+    sameEditorSelection(left.editorSelection, right.editorSelection) &&
+    samePaneLayout(left.paneLayout, right.paneLayout)
+  );
+}
+
 export function useWorkbenchAutosave({
   buffer,
   branchId,
@@ -73,6 +89,15 @@ export function useWorkbenchAutosave({
   const saveRef = useRef(onSaveWorkingBuffer);
   const externalBufferChangeRef = useRef(onExternalBufferChange);
   const lastSavedSql = useRef(buffer.sql);
+  const localStateVersion = useRef(0);
+  const failedVersion = useRef<number | null>(null);
+  const inFlightVersion = useRef<number | null>(null);
+  const observedLocalState = useRef<LocalState>({
+    branchId,
+    sql,
+    editorSelection,
+    paneLayout,
+  });
 
   useEffect(() => {
     saveRef.current = onSaveWorkingBuffer;
@@ -91,6 +116,18 @@ export function useWorkbenchAutosave({
   }, [branchId, buffer.editorSelection, buffer.sql]);
 
   useEffect(() => {
+    const current: LocalState = {
+      branchId,
+      sql,
+      editorSelection,
+      paneLayout,
+    };
+    if (sameLocalState(observedLocalState.current, current)) return;
+    observedLocalState.current = current;
+    localStateVersion.current += 1;
+  }, [branchId, editorSelection, paneLayout, sql]);
+
+  useEffect(() => {
     if (pending || creatingRevision || selectedRevisionId) return;
     if (
       sql === buffer.sql &&
@@ -99,13 +136,28 @@ export function useWorkbenchAutosave({
     ) {
       return;
     }
+    const version = localStateVersion.current;
+    if (
+      failedVersion.current === version ||
+      inFlightVersion.current === version
+    ) {
+      return;
+    }
     const timeout = window.setTimeout(() => {
+      inFlightVersion.current = version;
       lastSavedSql.current = sql;
-      void saveRef.current({
+      const input: SaveWorkingBufferInput = {
         sql,
         identityDecisions: buffer.identityDecisions,
         editorSelection,
         paneLayout,
+      };
+      void saveRef.current(input).then((saved) => {
+        if (inFlightVersion.current === version) {
+          inFlightVersion.current = null;
+        }
+        if (saved) return;
+        failedVersion.current = version;
       });
     }, 150);
     return () => window.clearTimeout(timeout);
