@@ -105,7 +105,7 @@
 
 @layer components {
   .primary-button {
-    @apply bg-neutral-950 px-4 text-sm font-medium text-white hover:not-disabled:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:bg-neutral-300 disabled:text-neutral-500;
+    @apply bg-neutral-950 px-4 text-sm font-medium text-white hover:not-disabled:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:bg-neutral-300 disabled:text-neutral-500;
     height: var(--row-dense-max);
     border-radius: var(--radius-control);
     transition:
@@ -114,8 +114,17 @@
       color var(--motion-hover) var(--motion-ease);
   }
 
+  .primary-button:focus-visible,
+  .secondary-button:focus-visible,
+  .filter-button:focus-visible,
+  .filter-button-active:focus-visible,
+  .app-project:focus-visible {
+    --tw-ring-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--accent);
+  }
+
   .secondary-button {
-    @apply border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-800 hover:not-disabled:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:text-neutral-400;
+    @apply border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-800 hover:not-disabled:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:text-neutral-400;
     height: var(--row-dense-max);
     border-radius: var(--radius-control);
     transition:
@@ -126,7 +135,7 @@
 
   .filter-button,
   .filter-button-active {
-    @apply rounded-md px-2.5 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600;
+    @apply rounded-md px-2.5 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2;
   }
 
   .filter-button {
@@ -226,9 +235,18 @@
 .app-project {
   max-width: 40vw;
   overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+button.app-project {
+  cursor: pointer;
 }
 
 .local-status {
@@ -1156,6 +1174,21 @@
 @media (max-width: 720px) {
   .app-header-inner {
     width: min(100% - 1.5rem, 1240px);
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+
+  .app-context {
+    order: 3;
+    flex: 1 0 100%;
+  }
+
+  .app-project {
+    max-width: none;
+  }
+
+  .app-header-actions {
+    margin-left: auto;
   }
 
   .app-target {
@@ -1557,6 +1590,10 @@ g[data-selected="true"] .schema-studio-row-fill {
   cursor: col-resize;
 }
 
+.workbench-frame[data-profile="desktop"] .workbench-separator {
+  display: block;
+}
+
 .workbench-separator:focus-visible {
   background: var(--accent);
 }
@@ -1837,7 +1874,7 @@ g[data-selected="true"] .schema-studio-row-fill {
   font-size: 12px;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 639px) {
   .workbench-frame[data-mobile-tab="explorer"] .workbench-editor,
   .workbench-frame[data-mobile-tab="explorer"] .workbench-inspector,
   .workbench-frame[data-mobile-tab="editor"] .workbench-explorer,
@@ -1848,7 +1885,17 @@ g[data-selected="true"] .schema-studio-row-fill {
   }
 }
 
-@media (min-width: 768px) and (max-width: 1179px) {
+@media (min-width: 640px) {
+  .workbench-tablist-wrap {
+    display: none;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1179px) {
+  .workbench-frame {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
   .workbench-pane-toggles {
     display: flex;
   }

@@ -204,9 +204,37 @@ function branchComparisonView(
   };
 }
 
-function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
+type WorkbenchView = Extract<WorkspaceView, { kind: "workbench" }>;
+
+function workbenchView(
+  analysis: Partial<WorkbenchView["analysis"]> = {},
+  view: Partial<Omit<WorkbenchView, "analysis" | "kind">> = {},
+): WorkbenchView {
   const main = projectView.branches.find((branch) => branch.name === "main")!;
   const source = projectView.branches.find((branch) => branch.name === "checkout")!;
+  const baseAnalysis: WorkbenchView["analysis"] = {
+    buffer: {
+      projectId: projectView.projectId,
+      branchId: source.id,
+      baseRevisionId: source.headRevisionId,
+      sql: 'CREATE TABLE "public"."orders" ();',
+      identityDecisions: [],
+      editorSelection: null,
+      paneLayout: null,
+      updatedAt: "2026-08-29T00:00:00.000Z",
+    },
+    outOfDate: false,
+    state: "clean",
+    diagnostics: [],
+    identityQuestions: [],
+    candidateSnapshot: null,
+    workingChanges: null,
+    changeCount: 0,
+    objectRanges: [],
+    revisionBlockers: [{ kind: "no-working-changes" }],
+    migrationSql: null,
+    migrationBlocker: "No working changes.",
+  };
   return {
     kind: "workbench",
     projectId: projectView.projectId,
@@ -217,29 +245,7 @@ function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
     defaultTargetBranchName: main.name,
     aheadCount: 1,
     behindCount: 0,
-    analysis: {
-      buffer: {
-        projectId: projectView.projectId,
-        branchId: source.id,
-        baseRevisionId: source.headRevisionId,
-        sql: 'CREATE TABLE "public"."orders" ();',
-        identityDecisions: [],
-        editorSelection: null,
-        paneLayout: null,
-        updatedAt: "2026-08-29T00:00:00.000Z",
-      },
-      outOfDate: false,
-      state: "clean",
-      diagnostics: [],
-      identityQuestions: [],
-      candidateSnapshot: null,
-      workingChanges: null,
-      changeCount: 0,
-      objectRanges: [],
-      revisionBlockers: [{ kind: "no-working-changes" }],
-      migrationSql: null,
-      migrationBlocker: "No working changes.",
-    },
+    analysis: { ...baseAnalysis, ...analysis },
     branches: projectView.branches.map(({ id, name }) => ({ id, name })),
     validationLabel: "Schema valid",
     headSnapshot: commerceValidatedSnapshot,
@@ -247,8 +253,33 @@ function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
     branchHeadSql: 'CREATE TABLE "public"."orders" ();',
     headToBufferDiff: null,
     recentRevisions: [],
+    ...view,
   };
 }
+
+const customersIndex = commerceValidatedSnapshot.objects[commerceIds.customersNameIndex]!;
+const workbenchViewWithValidChanges = workbenchView({
+  state: "valid-working-changes",
+  changeCount: 1,
+  revisionBlockers: [],
+  candidateSnapshot: commerceValidatedSnapshot,
+  workingChanges: {
+    base: commerceValidatedSnapshot,
+    target: commerceValidatedSnapshot,
+    changes: [
+      {
+        kind: "added",
+        objectId: commerceIds.customersNameIndex,
+        objectKind: "index",
+        address: ["public", "customers_name_idx"],
+        target: customersIndex,
+      },
+    ],
+  },
+  migrationSql: 'CREATE INDEX "customers_name_idx" ON "public"."customers" ("name");',
+  migrationBlocker: null,
+});
+const workbenchViewClean = workbenchView();
 
 function reviewerWorkspace() {
   const commands: WorkspaceCommand[] = [];
@@ -2105,3 +2136,356 @@ test("find, escape, and undo keep the working SQL", async () => {
   });
   expect(schemaEditorView().state.doc.toString()).toBe(original);
 }, 15000);
+
+test("workbench states name blockers without leaving the editor", async () => {
+  const user = userEvent.setup();
+  const identityQuestion = {
+    establishedObjectId: commerceIds.customers,
+    establishedAddress: ["public", "customers"],
+    candidateAddress: ["public", "clients"],
+    objectKind: "table" as const,
+    evidence: {
+      eligible: true,
+      codes: ["same-object-kind", "shared-name-token"] as const,
+      baseObjectId: commerceIds.customers,
+      candidateObjectId: objectId("table_clients"),
+      baseNameTokens: ["customers"],
+      candidateNameTokens: ["clients"],
+      sharedNameTokens: [],
+      baseStructuralSignature: "table",
+      candidateStructuralSignature: "table",
+    },
+  };
+  const states: readonly {
+    readonly name: string;
+    readonly view: WorkbenchView;
+    readonly blocker: string;
+    readonly validation: "Schema valid" | "Needs attention";
+  }[] = [
+    {
+      name: "clean",
+      view: workbenchViewClean,
+      blocker: "No working changes.",
+      validation: "Schema valid",
+    },
+    {
+      name: "valid changes",
+      view: workbenchViewWithValidChanges,
+      blocker: "Enter a revision message.",
+      validation: "Schema valid",
+    },
+    {
+      name: "invalid SQL",
+      view: workbenchView(
+        {
+          state: "invalid-sql",
+          diagnostics: [{ kind: "sql-syntax", message: "SQL parsing failed.", position: 12 }],
+          revisionBlockers: [{ kind: "sql-parse-failed" }],
+        },
+        { validationLabel: "Needs attention" },
+      ),
+      blocker: "SQL parsing failed.",
+      validation: "Needs attention",
+    },
+    {
+      name: "unsupported SQL",
+      view: workbenchView(
+        {
+          state: "unsupported-sql",
+          diagnostics: [{ kind: "unsupported-sql", message: "CREATE VIEW is not supported." }],
+          revisionBlockers: [{ kind: "unsupported-sql" }],
+        },
+        { validationLabel: "Needs attention" },
+      ),
+      blocker: "Unsupported SQL.",
+      validation: "Needs attention",
+    },
+    {
+      name: "invalid schema",
+      view: workbenchView(
+        {
+          state: "invalid-schema",
+          diagnostics: [{ kind: "invalid-schema", problems: [] }],
+          revisionBlockers: [{ kind: "invalid-candidate-snapshot" }],
+        },
+        { validationLabel: "Needs attention" },
+      ),
+      blocker: "The candidate snapshot is invalid.",
+      validation: "Needs attention",
+    },
+    {
+      name: "identity question",
+      view: workbenchView(
+        {
+          state: "unresolved-identity-question",
+          identityQuestions: [identityQuestion],
+          diagnostics: [{ kind: "identity-question", question: identityQuestion }],
+          revisionBlockers: [{ kind: "unresolved-identity-question" }],
+          candidateSnapshot: commerceValidatedSnapshot,
+        },
+        { validationLabel: "Needs attention" },
+      ),
+      blocker: "Unresolved identity question.",
+      validation: "Needs attention",
+    },
+    {
+      name: "out of date",
+      view: workbenchView(
+        {
+          state: "out-of-date",
+          outOfDate: true,
+          diagnostics: [
+            {
+              kind: "out-of-date",
+              baseRevisionId: commerceProjectIds.baseRevision,
+              branchHeadRevisionId: commerceProjectIds.leftRevision,
+            },
+          ],
+          revisionBlockers: [{ kind: "out-of-date" }],
+        },
+        { validationLabel: "Needs attention" },
+      ),
+      blocker: "Working buffer is out of date.",
+      validation: "Needs attention",
+    },
+  ];
+
+  for (const example of states) {
+    const execute = vi.fn(async (): Promise<WorkspaceResult> => ({
+      ok: true,
+      view: example.view,
+    }));
+    const { unmount } = render(<App workspace={{ execute }} />);
+    await user.click(screen.getByRole("button", { name: "Load demo project" }));
+    const bar = screen.getByRole("contentinfo", { name: "Revision bar" });
+    expect(within(bar).getByText(example.blocker), example.name).toBeVisible();
+    expect(within(bar).getByText(example.validation), example.name).toBeVisible();
+    expect(within(bar).getByRole("button", { name: "Create revision" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "schema.sql" })).toBeVisible();
+    if (example.name === "identity question") {
+      expect(screen.getByRole("button", { name: "Pair as rename" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Keep as delete and add" })).toBeVisible();
+    }
+    unmount();
+  }
+});
+
+test("revision bar is busy while create-revision runs", async () => {
+  const user = userEvent.setup();
+  let finish!: (value: WorkspaceResult) => void;
+  const execute = vi.fn(
+    (command: WorkspaceCommand) =>
+      command.kind === "create-revision"
+        ? new Promise<WorkspaceResult>((resolve) => {
+            finish = resolve;
+          })
+        : Promise.resolve({ ok: true as const, view: workbenchViewWithValidChanges }),
+  );
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.type(screen.getByLabelText("Revision message"), "Index orders by id");
+  await user.click(screen.getByRole("button", { name: "Create revision" }));
+  expect(screen.getByLabelText("Revision bar")).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByRole("button", { name: "Creating revision" })).toBeDisabled();
+  expect(screen.getByRole("textbox", { name: "schema.sql" })).toBeVisible();
+  expect(screen.getByRole("navigation", { name: "Schema explorer" })).toBeVisible();
+  expect(screen.getByRole("complementary", { name: "Inspector" })).toBeVisible();
+  await act(async () => {
+    finish({
+      ok: true,
+      view: { ...workbenchViewClean, analysis: { ...workbenchViewClean.analysis, state: "clean", changeCount: 0 } },
+    });
+  });
+  expect(await screen.findByRole("button", { name: "Create revision" })).toBeDisabled();
+  expect(
+    within(screen.getByRole("contentinfo", { name: "Revision bar" })).getByText(
+      "No working changes.",
+    ),
+  ).toBeVisible();
+});
+
+test("header project name returns to project home from the workbench", async () => {
+  const user = userEvent.setup();
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "open-project") return { ok: true, view: projectView };
+    return { ok: true, view: workbenchViewWithValidChanges };
+  });
+  render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  expect(screen.getByRole("banner", { name: "Workbench header" })).toBeVisible();
+  await user.click(
+    within(screen.getByRole("banner", { name: "Product header" })).getByRole(
+      "button",
+      { name: "Checkout schema" },
+    ),
+  );
+  expect(execute.mock.calls.some(([command]) => command.kind === "open-project")).toBe(true);
+  expect(await screen.findByRole("heading", { name: "Checkout schema" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Continue working on reporting" })).toBeVisible();
+});
+
+test("escape closes workbench overlays without discarding SQL", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={{ execute: async () => ({ ok: true, view: workbenchViewWithValidChanges }) }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  const original = schemaEditorView().state.doc.toString();
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  expect(screen.getByRole("dialog", { name: "Open merge request" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Open merge request" })).not.toBeInTheDocument();
+  expect(schemaEditorView().state.doc.toString()).toBe(original);
+});
+
+test("workbench keyboard targets include create revision and pane separators", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={{ execute: async () => ({ ok: true, view: workbenchViewWithValidChanges }) }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.type(screen.getByLabelText("Revision message"), "Index orders");
+  const create = screen.getByRole("button", { name: "Create revision" });
+  create.focus();
+  expect(create).toHaveFocus();
+  expect(create).toHaveClass("primary-button");
+  const explorerSeparator = document.querySelector(
+    '[role="separator"][aria-label="Resize explorer"]',
+  );
+  const inspectorSeparator = document.querySelector(
+    '[role="separator"][aria-label="Resize inspector"]',
+  );
+  expect(explorerSeparator).toBeInstanceOf(HTMLElement);
+  expect(inspectorSeparator).toBeInstanceOf(HTMLElement);
+  expect(explorerSeparator).toHaveAttribute("tabindex", "0");
+  expect(inspectorSeparator).toHaveAttribute("tabindex", "0");
+  (explorerSeparator as HTMLElement).focus();
+  fireEvent.keyDown(explorerSeparator as HTMLElement, { key: "ArrowRight" });
+  expect(screen.getByRole("textbox", { name: "schema.sql" })).toBeVisible();
+  expect(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()).toBe(
+    "#2563EB",
+  );
+});
+
+test("status cues include text labels rather than color alone", async () => {
+  const user = userEvent.setup();
+  const { workspace } = reviewerWorkspace();
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  expect(screen.getByText("Conflicts")).toBeVisible();
+  expect(
+    within(screen.getByRole("contentinfo", { name: "Merge schema" })).getByText("Merge blocked"),
+  ).toBeVisible();
+  expect(screen.getByText("Schema valid")).toBeVisible();
+  expect(screen.getByText("Declared consumer review")).toBeVisible();
+  expect(screen.getByText("Coverage is incomplete.")).toBeVisible();
+  expect(screen.queryByText(/^Deploy$/)).toBeNull();
+});
+
+test("merge request states cover draft through merged without deploy language", async () => {
+  const user = userEvent.setup();
+  const cases: readonly {
+    readonly name: string;
+    readonly view: ReturnType<typeof reviewView>;
+    readonly copy: string;
+  }[] = [
+    { name: "draft", view: { ...reviewView(false), status: "draft", ready: false }, copy: "Draft" },
+    { name: "ready", view: { ...reviewView(true), status: "ready", ready: true }, copy: "Ready" },
+    { name: "conflicts", view: reviewView(false), copy: "Conflicts" },
+    {
+      name: "invalid proposed schema",
+      view: { ...reviewView(true), status: "invalid-proposed-schema", ready: false },
+      copy: "The proposed schema is invalid.",
+    },
+    {
+      name: "out of date",
+      view: { ...reviewView(false), status: "out-of-date", ready: false },
+      copy: "Out of date",
+    },
+    {
+      name: "merged",
+      view: {
+        ...reviewView(true),
+        status: "merged",
+        ready: false,
+        finalizedRevisionId: revisionId("revision_ui_merged"),
+      },
+      copy: "Merged",
+    },
+  ];
+  for (const example of cases) {
+    const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+      if (command.kind === "reset-demo") return { ok: true, view: projectView };
+      return { ok: true, view: example.view };
+    });
+    const { unmount } = render(<App workspace={{ execute }} />);
+    await user.click(screen.getByRole("button", { name: "Load demo project" }));
+    await user.click(screen.getByRole("button", { name: "Open merge request" }));
+    expect(screen.getByText(example.copy), example.name).toBeVisible();
+    expect(screen.queryByText(/^Deploy$/), example.name).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create result branch" })).toBeNull();
+    unmount();
+  }
+});
+
+test("checking pending analysis and merging finalization keep the request usable", async () => {
+  const user = userEvent.setup();
+  let finishResolve!: (value: WorkspaceResult) => void;
+  const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "open-proposal") return { ok: true, view: reviewView(false) };
+    if (command.kind === "resolve-conflict") {
+      return new Promise((resolve) => {
+        finishResolve = resolve;
+      });
+    }
+    return { ok: true, view: reviewView(false) };
+  });
+  const { unmount } = render(<App workspace={{ execute }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  await user.click(screen.getByRole("button", { name: "Use reporting branch" }));
+  expect(screen.getByText("Checking")).toBeVisible();
+  expect(screen.getByRole("region", { name: /reporting -> checkout/i })).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  expect(screen.getByRole("button", { name: "Merge schema" })).toBeDisabled();
+  await act(async () => {
+    finishResolve({ ok: true, view: reviewView(true) });
+  });
+  expect(await screen.findByText("Ready")).toBeVisible();
+  unmount();
+
+  let finishMerge!: (value: WorkspaceResult) => void;
+  const merging = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {
+    if (command.kind === "reset-demo") return { ok: true, view: projectView };
+    if (command.kind === "open-proposal") return { ok: true, view: reviewView(true) };
+    if (command.kind === "finalize-merge") {
+      return new Promise((resolve) => {
+        finishMerge = resolve;
+      });
+    }
+    return { ok: true, view: reviewView(true) };
+  });
+  render(<App workspace={{ execute: merging }} />);
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  await user.click(screen.getByRole("button", { name: "Open merge request" }));
+  await user.click(screen.getByRole("button", { name: "Merge schema" }));
+  const dialog = screen.getByRole("dialog", { name: "Merge schema" });
+  await user.click(within(dialog).getByRole("button", { name: "Merge schema" }));
+  expect(screen.getByText("Checking")).toBeVisible();
+  expect(screen.getByRole("region", { name: /reporting -> checkout/i })).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  await act(async () => {
+    finishMerge({
+      ok: true,
+      view: {
+        ...reviewView(true),
+        status: "merged",
+        ready: false,
+        finalizedRevisionId: revisionId("revision_ui_merged"),
+      },
+    });
+  });
+  expect(await screen.findByText("Merged")).toBeVisible();
+});

@@ -19,6 +19,7 @@ interface ProductShellProps {
   readonly announcement: string;
   readonly onImport?: () => void;
   readonly onNewBranch?: () => void;
+  readonly onOpenProject?: () => void;
   readonly children: ReactNode;
 }
 
@@ -30,6 +31,7 @@ export function ProductShell({
   announcement,
   onImport,
   onNewBranch,
+  onOpenProject,
   children,
 }: ProductShellProps) {
   const projectOpen = projectName !== null && projectName.length > 0;
@@ -41,6 +43,7 @@ export function ProductShell({
         saveState={saveState}
         {...(projectOpen && onImport ? { onImport } : {})}
         {...(projectOpen && onNewBranch ? { onNewBranch } : {})}
+        {...(projectOpen && onOpenProject ? { onOpenProject } : {})}
       />
       <main
         className={

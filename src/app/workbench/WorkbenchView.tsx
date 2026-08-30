@@ -21,12 +21,21 @@ type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
 const mobileTabs = ["explorer", "editor", "inspector"] as const;
 type MobileTab = (typeof mobileTabs)[number];
 
+function layoutProfile(): WorkbenchPaneLayout["profile"] {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return "desktop";
+  }
+  if (window.matchMedia("(min-width: 1180px)").matches) return "desktop";
+  if (window.matchMedia("(min-width: 640px)").matches) return "tablet";
+  return "mobile";
+}
+
 function useLayoutProfile(): WorkbenchPaneLayout["profile"] {
-  const [profile, setProfile] = useState<WorkbenchPaneLayout["profile"]>("desktop");
+  const [profile, setProfile] = useState<WorkbenchPaneLayout["profile"]>(layoutProfile);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const desktop = window.matchMedia("(min-width: 1180px)");
-    const tablet = window.matchMedia("(min-width: 768px)");
+    const tablet = window.matchMedia("(min-width: 640px)");
     const update = () => {
       setProfile(desktop.matches ? "desktop" : tablet.matches ? "tablet" : "mobile");
     };
@@ -139,6 +148,35 @@ export function WorkbenchView({
   const saveRef = useRef(onSaveWorkingBuffer);
   saveRef.current = onSaveWorkingBuffer;
   const lastSavedSql = useRef(view.analysis.buffer.sql);
+  const mergeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (branchMenuOpen) {
+        setBranchMenuOpen(false);
+        event.preventDefault();
+        return;
+      }
+      if (mergeOpen) {
+        setMergeOpen(false);
+        mergeButtonRef.current?.focus();
+        event.preventDefault();
+        return;
+      }
+      if (compareOpen) {
+        setCompareOpen(false);
+        event.preventDefault();
+        return;
+      }
+      if (branchFromOpen) {
+        setBranchFromOpen(false);
+        event.preventDefault();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [branchMenuOpen, mergeOpen, compareOpen, branchFromOpen]);
 
   useEffect(() => {
     if (view.analysis.buffer.sql === lastSavedSql.current) return;
@@ -231,6 +269,7 @@ export function WorkbenchView({
       data-mobile-tab={mobileTab}
       data-explorer-open={explorerOpen ? "true" : "false"}
       data-inspector-open={inspectorOpen ? "true" : "false"}
+      aria-busy={creatingRevision || pending}
       style={desktopColumns ? { gridTemplateColumns: desktopColumns } : undefined}
     >
       <header className="workbench-header" role="banner" aria-label="Workbench header">
@@ -273,6 +312,7 @@ export function WorkbenchView({
         </span>
         <span>{view.validationLabel}</span>
         <button
+          ref={mergeButtonRef}
           type="button"
           className="secondary-button"
           disabled={!mergeEnabled || pending}
@@ -353,9 +393,11 @@ export function WorkbenchView({
         }}
       />
 
-      <section className="workbench-editor workbench-pane" aria-label="schema.sql">
+      <section className="workbench-editor workbench-pane" aria-labelledby="schema-sql-heading">
         <div className="workbench-editor-header">
-          <h2 className="workbench-pane-title">schema.sql</h2>
+          <h2 id="schema-sql-heading" className="workbench-pane-title">
+            schema.sql
+          </h2>
           <div className="workbench-pane-toggles">
             <button
               type="button"
@@ -412,7 +454,7 @@ export function WorkbenchView({
         ) : null}
         <SqlEditor
           sql={editorValue}
-          readOnly={readOnly}
+          readOnly={readOnly || creatingRevision}
           diagnostics={view.analysis.diagnostics}
           objectRanges={view.analysis.objectRanges}
           selectedObjectId={selectedObjectId}

@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
-import type { WorkspaceView } from "../../project-workspace/commands";
-import { mergeRequestStatusLabel } from "../../project-workspace/merge-request-status";
+import type { WorkspaceCommand, WorkspaceView } from "../../project-workspace/commands";
+import {
+  mergeRequestStatusLabel,
+  type MergeRequestUiStatus,
+} from "../../project-workspace/merge-request-status";
 import {
   objectAddress,
   type ConflictResolution,
@@ -19,11 +22,49 @@ import { SchemaDiffView } from "./SchemaDiffView";
 interface MergeRequestViewProps {
   readonly view: Extract<WorkspaceView, { kind: "merge-request" }>;
   readonly pending: boolean;
+  readonly pendingKind?: WorkspaceCommand["kind"] | null;
   readonly onResolve: (resolution: ConflictResolution) => void;
   readonly onRefresh: () => void;
   readonly onFinalize: (message: string) => void;
   readonly onExportSchema?: (revisionId: RevisionId) => void;
   readonly onExportMigration?: (fromRevisionId: RevisionId, toRevisionId: RevisionId) => void;
+}
+
+function displayedStatus(
+  status: MergeRequestUiStatus,
+  pending: boolean,
+  pendingKind: WorkspaceCommand["kind"] | null | undefined,
+): MergeRequestUiStatus {
+  if (status === "merged") return "merged";
+  if (pending && pendingKind === "finalize-merge") return "merging";
+  if (pending) return "checking";
+  return status;
+}
+
+function outcomeSummary(
+  status: MergeRequestUiStatus,
+  ready: boolean,
+  unresolvedCount: number,
+): string {
+  switch (status) {
+    case "merged":
+      return "The target branch now contains the merged schema.";
+    case "draft":
+      return "This merge request is still a draft.";
+    case "checking":
+    case "merging":
+      return "Doppler is checking the proposal.";
+    case "out-of-date":
+      return "The proposal is out of date.";
+    case "invalid-proposed-schema":
+      return "The proposed schema is invalid.";
+    case "ready":
+      return "The proposed result is ready to merge.";
+    case "conflicts":
+      return ready
+        ? "The proposed result is ready to merge."
+        : `${unresolvedCount} ${unresolvedCount === 1 ? "decision" : "decisions"} ${unresolvedCount === 1 ? "needs" : "need"} you`;
+  }
 }
 
 const tabs = ["Overview", "Schema diff", "Schema Studio", "Migration SQL"] as const;
@@ -51,6 +92,7 @@ function addressFor(
 export function MergeRequestView({
   view,
   pending,
+  pendingKind = null,
   onResolve,
   onRefresh,
   onFinalize,
@@ -65,6 +107,7 @@ export function MergeRequestView({
   const [revisionMessage, setRevisionMessage] = useState(defaultMessage);
   const finalizeDialogRef = useRef<HTMLDialogElement>(null);
   const mergeButtonRef = useRef<HTMLButtonElement>(null);
+  const status = displayedStatus(view.status, pending, pendingKind);
   const schemaValid = view.proposal.validation.every((entry) => entry.ok);
   const unresolved = view.proposal.proofs.filter((proof) => proof.status === "unresolved");
   const automatic = view.proposal.changeCards.filter((card) => card.status === "automatic");
@@ -75,8 +118,8 @@ export function MergeRequestView({
   const migrationUnavailable =
     view.conflicts.length > 0 ||
     view.proposal.validation.some((entry) => !entry.ok) ||
-    view.status === "invalid-proposed-schema";
-  const canMerge = view.ready && !pending && view.status !== "merged";
+    status === "invalid-proposed-schema";
+  const canMerge = view.ready && !pending && status !== "merged";
 
   const openFinalizeDialog = () => {
     const dialog = finalizeDialogRef.current;
@@ -101,14 +144,18 @@ export function MergeRequestView({
   };
 
   return (
-    <section aria-labelledby="merge-request-heading" className="merge-review">
+    <section
+      aria-labelledby="merge-request-heading"
+      className="merge-review"
+      aria-busy={pending && status !== "merged"}
+    >
       <header className="review-heading">
         <div>
           <p className="section-label">{sourceName} {"->"} {targetName}</p>
           <div className="review-title-row">
             <h1 id="merge-request-heading">{view.title}</h1>
-            <span className={view.ready ? "badge badge-resolved" : "badge badge-unresolved"}>
-              {mergeRequestStatusLabel(view.status)}
+            <span className={view.ready && !pending ? "badge badge-resolved" : "badge badge-unresolved"}>
+              {mergeRequestStatusLabel(status)}
             </span>
           </div>
           <p className="review-subtitle">
@@ -117,7 +164,7 @@ export function MergeRequestView({
             <span>{targetName}: {view.targetHeadMessage}</span>
           </p>
         </div>
-        {view.status === "out-of-date" ? (
+        {status === "out-of-date" ? (
           <button
             type="button"
             className="secondary-button"
@@ -173,11 +220,7 @@ export function MergeRequestView({
           <section>
             <h2>Outcome</h2>
             <p>
-              {view.status === "merged"
-                ? "The target branch now contains the merged schema."
-                : view.ready
-                  ? "The proposed result is ready to merge."
-                  : `${unresolved.length} ${unresolved.length === 1 ? "decision" : "decisions"} ${unresolved.length === 1 ? "needs" : "need"} you`}
+              {outcomeSummary(status, view.ready && !pending, unresolved.length)}
             </p>
             <p>
               {view.ready
@@ -395,7 +438,7 @@ export function MergeRequestView({
                 : "Resolve every decision and pass validation before merging."}
             </span>
           </div>
-          {view.status === "merged" && view.finalizedRevisionId ? (
+          {status === "merged" && view.finalizedRevisionId ? (
             <div className="flex gap-2">
               {onExportSchema ? (
                 <button

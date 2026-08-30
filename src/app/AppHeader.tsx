@@ -12,6 +12,7 @@ interface AppHeaderProps {
   readonly saveState: SaveState;
   readonly onImport?: () => void;
   readonly onNewBranch?: () => void;
+  readonly onOpenProject?: () => void;
 }
 
 export function AppHeader({
@@ -20,10 +21,11 @@ export function AppHeader({
   saveState,
   onImport,
   onNewBranch,
+  onOpenProject,
 }: AppHeaderProps) {
   const projectOpen = projectName !== null && projectName.length > 0;
   return (
-    <header className="app-header">
+    <header className="app-header" aria-label="Product header">
       <div className="app-header-inner">
         <div className="app-wordmark">
           <span className="app-mark" aria-hidden="true">
@@ -35,7 +37,13 @@ export function AppHeader({
           {projectOpen ? (
             <>
               <span aria-hidden="true">/</span>
-              <span className="app-project">{projectName}</span>
+              {onOpenProject ? (
+                <button type="button" className="app-project" onClick={onOpenProject}>
+                  {projectName}
+                </button>
+              ) : (
+                <span className="app-project">{projectName}</span>
+              )}
               {defaultTargetBranchName ? (
                 <span className="app-target">
                   Default target{" "}

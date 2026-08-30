@@ -78,7 +78,21 @@ function NewBranchDialog({
     branches[0];
   if (!open) return null;
   return (
-    <dialog className="new-branch-dialog" open aria-labelledby="new-branch-title">
+    <dialog
+      className="new-branch-dialog"
+      open
+      aria-labelledby="new-branch-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -146,7 +160,9 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
   const home = view?.kind === "project-home" ? view : rememberedHome.current;
   const [newBranchOpen, setNewBranchOpen] = useState(false);
   const projectIdForRecovery =
-    view && "projectId" in view ? view.projectId : null;
+    (view && "projectId" in view ? view.projectId : null) ??
+    rememberedHome.current?.projectId ??
+    null;
   const reviewForRecovery = view?.kind === "merge-request" ? view : null;
   const saveState: SaveState = state.pending
     ? "saving"
@@ -164,6 +180,15 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
     announcement: state.announcement,
     onImport: state.resetView,
     ...(home ? { onNewBranch: () => setNewBranchOpen(true) } : {}),
+    ...(projectIdForRecovery
+      ? {
+          onOpenProject: () =>
+            void state.run({
+              kind: "open-project",
+              projectId: projectIdForRecovery,
+            }),
+        }
+      : {}),
   };
 
   function createBranch(name: string, fromRevisionId: RevisionId) {
@@ -443,6 +468,7 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
         <MergeRequestView
           view={view}
           pending={state.pending}
+          pendingKind={state.pending ? state.lastCommand?.kind ?? null : null}
           onResolve={(resolution) =>
             void state.run({
               kind: "resolve-conflict",

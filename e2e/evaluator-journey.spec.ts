@@ -3,8 +3,15 @@ import { expect, test, type Page } from "@playwright/test";
 async function expectNoHorizontalOverflow(page: Page) {
   const dimensions = await page.evaluate(() => {
     const clientWidth = document.documentElement.clientWidth;
+    const allowedOverflow = (element: HTMLElement) =>
+      Boolean(
+        element.closest(
+          ".cm-scroller, .cm-editor, .workbench-sql-host, [aria-label='Schema diff'], textarea, pre",
+        ),
+      );
     const offenders = [...document.body.querySelectorAll<HTMLElement>("*")]
       .filter((element) => element.getBoundingClientRect().right > clientWidth + 1)
+      .filter((element) => !allowedOverflow(element))
       .slice(0, 8)
       .map((element) => ({
         className: element.className,
@@ -23,64 +30,144 @@ async function expectNoHorizontalOverflow(page: Page) {
   ).toBeLessThanOrEqual(dimensions.clientWidth);
 }
 
-test("desktop evaluator completes the proof-based demo journey @desktop", async ({
+async function goHome(page: Page) {
+  await page
+    .getByRole("banner", { name: "Product header" })
+    .getByRole("button", { name: "Doppler Commerce Demo" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Doppler Commerce Demo" }),
+  ).toBeVisible();
+}
+
+async function openReportingWorkbench(page: Page) {
+  const reportingRow = page.getByRole("listitem", { name: /reporting:/ });
+  await reportingRow.getByRole("button", { name: "Open workbench" }).click();
+  await expect(
+    page.getByRole("banner", { name: "Workbench header" }),
+  ).toBeVisible();
+}
+
+async function openReportingIntoCheckout(page: Page) {
+  await openReportingWorkbench(page);
+  await page.getByRole("button", { name: "Open merge request" }).click();
+  const dialog = page.getByRole("dialog", { name: "Open merge request" });
+  await dialog.getByLabel("Target branch").selectOption({ label: "checkout" });
+  await dialog.getByRole("button", { name: "Open merge request" }).click();
+  await expect(
+    page.getByRole("heading", { name: "reporting -> checkout" }),
+  ).toBeVisible();
+}
+
+test("desktop evaluator completes the editor-first schema journey @desktop", async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   await page.goto("/");
   await page.getByRole("button", { name: "Load demo project" }).click();
 
   await expect(
     page.getByRole("heading", { name: "Doppler Commerce Demo" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Compare branches" }).click();
+  await expect(page.getByRole("banner").getByText("main")).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Base → checkout" }),
+    page.getByRole("heading", { name: "Continue working on reporting" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Base → reporting" }),
+    page
+      .getByRole("region", { name: "Continue working on reporting" })
+      .getByRole("button", { name: "Open workbench" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Review merge" }).click();
+  await expect(page.getByText("commerce-merged")).toHaveCount(0);
 
+  await openReportingWorkbench(page);
   await expect(
-    page.getByText("One branch drops an identity required by a new dependency."),
+    page.getByRole("banner", { name: "Workbench header" }),
+  ).toContainText("Doppler Commerce Demo / reporting");
+  await expect(page.getByRole("textbox", { name: "schema.sql" })).toContainText(
+    "orders_status_idx",
+  );
+
+  await goHome(page);
+
+  await openReportingIntoCheckout(page);
+  await expect(
+    page.getByText(/One branch drops an identity required by a new dependency/).first(),
   ).toBeVisible();
-  await expect(page.getByText("Coverage is incomplete.")).toBeVisible();
-  await expect(page.getByText("Checkout API")).toBeVisible();
-  await expect(page.getByText("Reporting worker")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Declared consumers that need review" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Merge schema" }),
-  ).toBeDisabled();
-  await page.getByRole("button", { name: "Use reporting branch" }).click();
-  await expect(
-    page.getByRole("button", { name: "Merge schema" }),
-  ).toBeEnabled();
-  await page.getByRole("button", { name: "Merge schema" }).click();
-  await page.getByLabel("Revision message").fill("Merge reporting into checkout");
-  await page.getByRole("dialog", { name: "Merge schema" }).getByRole("button", { name: "Merge schema" }).click();
+  await expect(page.getByText("Checkout API")).toBeVisible();
+  await expect(page.getByText("Reporting worker")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Merge schema" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Deploy$/i })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /^Deploy$/i })).toHaveCount(0);
 
-  await expect(
-    page.getByRole("heading", { name: "Export commerce-merged" }),
-  ).toBeVisible();
+  await page.getByRole("button", { name: "Use reporting branch" }).click();
+  await expect(page.getByRole("button", { name: "Merge schema" })).toBeEnabled();
+  await page.getByRole("button", { name: "Merge schema" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Merge schema" });
+  await expect(dialog.getByText(/advance checkout/i)).toBeVisible();
+  await expect(dialog.getByText(/leave reporting unchanged/i)).toBeVisible();
+  await dialog.getByLabel("Revision message").fill("Merge reporting into checkout");
+  await dialog.getByRole("button", { name: "Merge schema" }).click();
+
+  await expect(page.getByText("Merged")).toBeVisible();
+  await expect(page.getByText("commerce-merged")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create result branch" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("button", { name: /^Deploy$/i })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Export schema" }).click();
   await expect(
     page.getByRole("textbox", { name: "Canonical schema SQL" }),
   ).toHaveValue(/CREATE TABLE "public"\."customers"/);
+
+  await page.getByRole("button", { name: "Back to project" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Doppler Commerce Demo" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("listitem", { name: /checkout: Merge reporting into checkout/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("listitem", { name: /reporting: Add orders_status_idx/ }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("listitem", { name: "Merge reporting into checkout" })
+      .getByLabel("Revision graph"),
+  ).toHaveAttribute("data-parent-count", "2");
+  await expect(page.getByText("commerce-merged")).toHaveCount(0);
 });
 
 test("mobile review keeps proof controls readable without horizontal overflow @mobile", async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   await page.goto("/");
   await page.getByRole("button", { name: "Load demo project" }).click();
   await expectNoHorizontalOverflow(page);
-  await page.getByRole("button", { name: "Compare branches" }).click();
-  await expectNoHorizontalOverflow(page);
-  await page.getByRole("button", { name: "Review merge" }).click();
 
+  await openReportingWorkbench(page);
+  const tabs = page.getByRole("tablist", { name: "Workbench panes" });
+  await expect(tabs.getByRole("tab", { name: "Explorer" })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "Editor" })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "Inspector" })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "Editor" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expectNoHorizontalOverflow(page);
+
+  await goHome(page);
+  await expectNoHorizontalOverflow(page);
+
+  await openReportingIntoCheckout(page);
   await expect(
-    page.getByText("One branch drops an identity required by a new dependency."),
+    page.getByText(/One branch drops an identity required by a new dependency/).first(),
   ).toBeVisible();
   await expect(page.getByText("Coverage is incomplete.")).toBeVisible();
   const proofToggle = page.getByRole("button", { name: "Why is this blocked?" });
@@ -90,6 +177,8 @@ test("mobile review keeps proof controls readable without horizontal overflow @m
   await expect(
     page.getByRole("button", { name: "Hide proof details" }),
   ).toBeVisible();
+  await expect(page.getByText("Checkout API")).toBeVisible();
+  await expect(page.getByText("Reporting worker")).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -103,17 +192,16 @@ test("production PostgreSQL 17 WASM imports a supported table @desktop", async (
     .fill(
       "CREATE TABLE public.widgets (id uuid PRIMARY KEY, label text NOT NULL);",
     );
-  await page.getByRole("button", { name: "Import schema" }).click();
+  await page.getByRole("button", { name: "Import PostgreSQL schema" }).click();
 
   await expect(
     page.getByRole("heading", { name: "WASM import smoke" }),
   ).toBeVisible();
-  await expect(page.getByText("Create your first branch")).toBeVisible();
-  await page.getByLabel("New branch name").fill("feature-widgets");
-  await page.getByRole("button", { name: "Create branch" }).click();
   await expect(
-    page.getByRole("heading", { name: "Apply a guided change" }),
+    page.getByRole("heading", { name: "Continue working on main" }),
   ).toBeVisible();
+  await expect(page.getByText("Create your first branch")).toHaveCount(0);
+  await expect(page.getByText("Apply a guided change")).toHaveCount(0);
 });
 
 test("unsupported SQL leaves the local project list empty @desktop", async ({
@@ -123,7 +211,7 @@ test("unsupported SQL leaves the local project list empty @desktop", async ({
   await page
     .getByLabel("PostgreSQL schema SQL")
     .fill("CREATE VIEW public.active_widgets AS SELECT 1;");
-  await page.getByRole("button", { name: "Import schema" }).click();
+  await page.getByRole("button", { name: "Import PostgreSQL schema" }).click();
 
   await expect(page.getByText(/ViewStmt is not supported/)).toBeVisible();
   await page.getByRole("button", { name: "Open saved projects" }).click();

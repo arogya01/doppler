@@ -46,6 +46,11 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
     setPending(true);
     setLastCommand(command);
     setProblems([]);
+    if (command.kind === "create-revision") {
+      setAnnouncement("Creating revision.");
+    } else if (command.kind === "finalize-merge") {
+      setAnnouncement("Merging schema.");
+    }
     try {
       if (!workspace) {
         setProblems([
@@ -62,7 +67,13 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
       if (result.ok) {
         setView(result.view);
         setProblems([]);
-        setAnnouncement("Workspace updated.");
+        if (command.kind === "create-revision") {
+          setAnnouncement("Revision created.");
+        } else if (command.kind === "finalize-merge") {
+          setAnnouncement("Schema merged.");
+        } else {
+          setAnnouncement("Workspace updated.");
+        }
       } else {
         setProblems(result.problems);
         setAnnouncement("The action needs attention.");
