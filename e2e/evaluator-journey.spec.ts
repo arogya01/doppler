@@ -1,4 +1,25 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+async function expectInside(container: Locator, element: Locator) {
+  await expect
+    .poll(async () => {
+      const [containerBox, elementBox] = await Promise.all([
+        container.boundingBox(),
+        element.boundingBox(),
+      ]);
+      if (!containerBox || !elementBox) return false;
+      const tolerance = 1;
+      return (
+        elementBox.x >= containerBox.x - tolerance &&
+        elementBox.y >= containerBox.y - tolerance &&
+        elementBox.x + elementBox.width <=
+          containerBox.x + containerBox.width + tolerance &&
+        elementBox.y + elementBox.height <=
+          containerBox.y + containerBox.height + tolerance
+      );
+    }, { message: "expected element bounds to settle inside its container" })
+    .toBe(true);
+}
 
 async function expectNoHorizontalOverflow(page: Page) {
   const dimensions = await page.evaluate(() => {
@@ -141,6 +162,53 @@ test("desktop evaluator completes the editor-first schema journey @desktop", asy
       .getByLabel("Revision graph"),
   ).toHaveAttribute("data-parent-count", "2");
   await expect(page.getByText("commerce-merged")).toHaveCount(0);
+});
+
+test("wrapped tablet header keeps workbench sheets inside the viewport @desktop", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 680, height: 800 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load demo project" }).click();
+  await openReportingWorkbench(page);
+
+  const shell = page.locator(".product-shell-workbench");
+  const productHeader = page.getByRole("banner", { name: "Product header" });
+  const frame = page.locator(".workbench-frame");
+  const shellBox = await shell.boundingBox();
+  const headerBox = await productHeader.boundingBox();
+  const frameBox = await frame.boundingBox();
+  if (!shellBox || !headerBox || !frameBox) {
+    throw new Error("Expected visible shell, product header, and workbench frame");
+  }
+
+  expect(headerBox.height).toBeGreaterThan(52);
+  expect(shellBox.y).toBeGreaterThanOrEqual(-1);
+  expect(shellBox.y + shellBox.height).toBeLessThanOrEqual(801);
+  expect(frameBox.y).toBeGreaterThanOrEqual(
+    headerBox.y + headerBox.height - 1,
+  );
+  await expectInside(shell, frame);
+
+  await page.getByRole("button", { name: "Open inspector" }).click();
+  const inspector = page.locator(".workbench-inspector");
+  const handle = page.getByRole("separator", { name: "Resize inspector" });
+  await expect(inspector).toBeVisible();
+  await expect(handle).toBeVisible();
+  await expectInside(frame, inspector);
+  await expectInside(frame, handle);
+
+  const initialWidth = await inspector.evaluate((element) =>
+    element.getBoundingClientRect().width,
+  );
+  await handle.focus();
+  await handle.press("ArrowLeft");
+  const resizedWidth = await inspector.evaluate((element) =>
+    element.getBoundingClientRect().width,
+  );
+  expect(resizedWidth).toBeGreaterThan(initialWidth);
+  await expectInside(frame, inspector);
+  await expectInside(frame, handle);
 });
 
 test("mobile review keeps proof controls readable without horizontal overflow @mobile", async ({
