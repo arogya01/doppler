@@ -116,7 +116,9 @@ function reviewView(
     targetBranchName: "checkout",
     proposal,
     conflicts: proposal.conflicts,
+    status: proposal.conflicts.length === 0 ? "ready" : "conflicts",
     ready: proposal.conflicts.length === 0 && proposal.validation.every(({ ok }) => ok),
+    migrationBlocker: null,
     consumerEvidence,
   };
 }
@@ -353,7 +355,9 @@ test("shows an automatic-only proposal as immediately ready", async () => {
     targetBranchName: automaticScenario.pins.left.branchName,
     proposal: analyzed.value,
     conflicts: [],
+    status: "ready",
     ready: true,
+    migrationBlocker: null,
     consumerEvidence: { kind: "unavailable" },
   };
   const execute = vi.fn(async (command: WorkspaceCommand): Promise<WorkspaceResult> => {

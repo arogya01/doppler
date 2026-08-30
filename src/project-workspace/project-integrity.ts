@@ -127,12 +127,23 @@ function validateReplayableEvidence(
       resolutions: proposal.resolutions,
     });
     if (!analyzed.ok) {
-      problems.push({
-        kind: "invalid-stored-proposal",
-        proposalId: proposal.id,
-        reason: "analysis-failed",
-        problems: analyzed.problems,
-      });
+      const draftStaleResolutions =
+        proposal.status === "draft" &&
+        analyzed.problems.length > 0 &&
+        analyzed.problems.every(
+          (problem) =>
+            problem.kind === "invalid-conflict-resolution" &&
+            (problem.reason === "stale-conflict" ||
+              problem.reason === "duplicate-resolution"),
+        );
+      if (!draftStaleResolutions) {
+        problems.push({
+          kind: "invalid-stored-proposal",
+          proposalId: proposal.id,
+          reason: "analysis-failed",
+          problems: analyzed.problems,
+        });
+      }
       continue;
     }
     if (proposal.status !== "merged") continue;

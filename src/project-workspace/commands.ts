@@ -29,6 +29,7 @@ import type {
 import type { ProjectSummary, RepositoryOperation } from "../persistence/project-repository";
 import type { ProjectDocumentV1 } from "./project-document";
 import type { ProjectIntegrityProblem } from "./project-integrity";
+import type { MergeRequestUiStatus } from "./merge-request-status";
 
 interface ProjectCommand {
   readonly projectId: ProjectId;
@@ -89,6 +90,11 @@ export type WorkspaceCommand =
       readonly sourceBranchId: BranchId;
       readonly targetBranchId: BranchId;
       readonly title: string;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "refresh-proposal";
+      readonly proposalId: ProposalId;
       readonly updatedAt: string;
     })
 
@@ -190,7 +196,9 @@ export type WorkspaceView =
       readonly targetBranchName: string;
       readonly proposal: MergeProposalContent;
       readonly conflicts: MergeProposalContent["conflicts"];
+      readonly status: MergeRequestUiStatus;
       readonly ready: boolean;
+      readonly migrationBlocker: string | null;
       readonly consumerEvidence: ConsumerEvidence;
     }
   | {
@@ -347,6 +355,10 @@ export type WorkspaceProblem =
     }
   | {
       readonly kind: "proposal-not-draft";
+      readonly proposalId: ProposalId;
+    }
+  | {
+      readonly kind: "proposal-out-of-date";
       readonly proposalId: ProposalId;
     }
   | {

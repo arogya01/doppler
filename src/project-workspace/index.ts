@@ -71,3 +71,7 @@ export {
   branchRelation,
   type BranchRelation,
 } from "./branch-relation";
+export {
+  mergeRequestUiStatus,
+  type MergeRequestUiStatus,
+} from "./merge-request-status";

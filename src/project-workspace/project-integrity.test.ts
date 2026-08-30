@@ -85,32 +85,23 @@ test("rejects forged finalized provenance even when reciprocal IDs are valid", a
   });
 });
 
-test("rejects stale stored resolutions during semantic replay", async () => {
+test("rejects stale stored resolutions on merged proposals during semantic replay", async () => {
   const document = forgedFinalizedDocument();
   const id = proposalId("proposal_forged");
-  const draft: ProjectDocumentV1 = {
+  const stale: ProjectDocumentV1 = {
     ...document,
-    revisions: commerceProjectDocument.revisions,
-    branches: commerceProjectDocument.branches,
     proposals: {
       [id]: {
-        id,
-        baseRevisionId: commerceProjectIds.baseRevision,
-        title: "reporting -> checkout",
-        sourceBranchId: commerceProjectIds.rightBranch,
-        targetBranchId: commerceProjectIds.leftBranch,
-        sourceRevisionId: commerceProjectIds.rightRevision,
-        targetRevisionId: commerceProjectIds.leftRevision,
+        ...document.proposals[id]!,
         resolutions: [{
           kind: "keep-base",
           conflictId: conflictId("stale_conflict"),
         }],
-        status: "draft",
       },
     },
   };
 
-  expect(await validateProjectDocumentIntegrity(draft)).toMatchObject({
+  expect(await validateProjectDocumentIntegrity(stale)).toMatchObject({
     ok: false,
     problems: [{
       kind: "invalid-stored-proposal",

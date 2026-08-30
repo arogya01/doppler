@@ -27,6 +27,10 @@ import {
 } from "../semantic-engine";
 import { analyzeWorkingBuffer } from "./analyze-working-buffer";
 import { branchRelation } from "./branch-relation";
+import {
+  mergeRequestUiStatus,
+  type MergeRequestUiStatus,
+} from "./merge-request-status";
 import type { IdentityDecision } from "../semantic-engine/identity-decision";
 import type {
   RevisionBlocker,
@@ -117,7 +121,128 @@ function isFailure(value: unknown): value is WorkspaceFailure {
   );
 }
 
+function conflictResolutionFailure(
+  analysis: WorkspaceFailure,
+  proposalId: StoredMergeProposalV1["id"],
+): {
+  readonly failure: WorkspaceFailure;
+  readonly staleOnly: boolean;
+} | null {
+  const semantic = analysis.problems.find(
+    (problem) => problem.kind === "semantic-calculation-failed",
+  );
+  if (
+    semantic?.kind !== "semantic-calculation-failed" ||
+    semantic.problems.length === 0 ||
+    !semantic.problems.every(
+      (problem) =>
+        problem.kind === "invalid-conflict-resolution" &&
+        (problem.reason === "stale-conflict" ||
+          problem.reason === "duplicate-resolution"),
+    )
+  ) {
+    return null;
+  }
+  return {
+    failure: failure({
+      kind: "stale-or-duplicate-resolution",
+      proposalId,
+      problems: semantic.problems,
+    }),
+    staleOnly: semantic.problems.every(
+      (problem) =>
+        problem.kind === "invalid-conflict-resolution" &&
+        problem.reason === "stale-conflict",
+    ),
+  };
+}
+
+function isProposalOutOfDate(
+  document: ProjectDocumentV1,
+  proposal: StoredMergeProposalV1,
+): boolean {
+  const sourceHead = document.branches[proposal.sourceBranchId]?.headRevisionId;
+  const targetHead = document.branches[proposal.targetBranchId]?.headRevisionId;
+  return (
+    sourceHead !== proposal.sourceRevisionId ||
+    targetHead !== proposal.targetRevisionId
+  );
+}
+
+function migrationBlockerForProposal(
+  semanticEngine: SemanticEngine,
+  postgresAdapter: typeof postgresSchema,
+  document: ProjectDocumentV1,
+  proposal: StoredMergeProposalV1,
+  analysis: MergeProposalContent,
+): string | null {
+  if (analysis.conflicts.length > 0) return null;
+  if (analysis.validation.some((entry) => !entry.ok)) return null;
+  const target = ownValue(document.revisions, proposal.targetRevisionId);
+  if (!target) return "The pinned target revision is missing.";
+  const compared = semanticEngine.compareSnapshots({
+    base: target.snapshot,
+    target: analysis.proposedSnapshot as ValidatedSchemaSnapshot,
+  });
+  if (!compared.ok) return "The proposed snapshot could not be compared.";
+  const rendered = postgresAdapter.renderMigration(compared.value);
+  if (rendered.ok) return null;
+  return rendered.problems
+    .map((problem) =>
+      "reason" in problem && typeof problem.reason === "string"
+        ? problem.reason
+        : problem.kind,
+    )
+    .join("; ");
+}
+
+function reviewPresentation(
+  semanticEngine: SemanticEngine,
+  postgresAdapter: typeof postgresSchema,
+  document: ProjectDocumentV1,
+  proposal: StoredMergeProposalV1,
+  analysis: MergeProposalContent,
+): {
+  readonly status: MergeRequestUiStatus;
+  readonly ready: boolean;
+  readonly migrationBlocker: string | null;
+} {
+  const sourceHead =
+    document.branches[proposal.sourceBranchId]?.headRevisionId ??
+    proposal.sourceRevisionId;
+  const targetHead =
+    document.branches[proposal.targetBranchId]?.headRevisionId ??
+    proposal.targetRevisionId;
+  let status = mergeRequestUiStatus({
+    proposal,
+    sourceHeadRevisionId: sourceHead,
+    targetHeadRevisionId: targetHead,
+    analysis,
+    pending: false,
+  });
+  const migrationBlocker =
+    status === "ready"
+      ? migrationBlockerForProposal(
+          semanticEngine,
+          postgresAdapter,
+          document,
+          proposal,
+          analysis,
+        )
+      : null;
+  if (status === "ready" && migrationBlocker !== null) {
+    status = "invalid-proposed-schema";
+  }
+  return {
+    status,
+    ready: status === "ready",
+    migrationBlocker,
+  };
+}
+
 function reviewView(
+  semanticEngine: SemanticEngine,
+  postgresAdapter: typeof postgresSchema,
   document: ProjectDocumentV1,
   proposal: StoredMergeProposalV1,
   analysis: MergeProposalContent,
@@ -125,6 +250,13 @@ function reviewView(
 ): Extract<WorkspaceView, { kind: "review" }> {
   const sourceBranch = document.branches[proposal.sourceBranchId]!;
   const targetBranch = document.branches[proposal.targetBranchId]!;
+  const presentation = reviewPresentation(
+    semanticEngine,
+    postgresAdapter,
+    document,
+    proposal,
+    analysis,
+  );
   return {
     kind: "review",
     projectId: document.id,
@@ -139,9 +271,9 @@ function reviewView(
     targetBranchName: targetBranch.name,
     proposal: analysis,
     conflicts: analysis.conflicts,
-    ready:
-      analysis.conflicts.length === 0 &&
-      analysis.validation.every((entry) => entry.ok),
+    status: presentation.status,
+    ready: presentation.ready,
+    migrationBlocker: presentation.migrationBlocker,
     consumerEvidence: consumerEvidenceForReview(
       consumerInventory,
       document.id,
@@ -206,6 +338,7 @@ function analyzeStoredProposal(
 
 function reviewerProjectView(
   semanticEngine: SemanticEngine,
+  postgresAdapter: typeof postgresSchema,
   document: ProjectDocumentV1,
 ): Extract<WorkspaceView, { kind: "project" }> {
   return projectView(document, (proposal) => {
@@ -213,14 +346,18 @@ function reviewerProjectView(
     if (!analysis.ok) {
       return proposalSummary(document, proposal, null, null);
     }
+    const presentation = reviewPresentation(
+      semanticEngine,
+      postgresAdapter,
+      document,
+      proposal,
+      analysis.value,
+    );
     return proposalSummary(
       document,
       proposal,
       analysis.value.conflicts.length,
-      (
-        analysis.value.conflicts.length === 0 &&
-        analysis.value.validation.every((entry) => entry.ok)
-      ),
+      presentation.ready,
     );
   });
 }
@@ -548,7 +685,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         demoProject,
-        (saved) => reviewerProjectView(semanticEngine, saved),
+        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
       );
     }
 
@@ -563,7 +700,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         parsed.value,
-        (saved) => reviewerProjectView(semanticEngine, saved),
+        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
       );
     }
 
@@ -588,7 +725,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         imported.document,
-        (saved) => reviewerProjectView(semanticEngine, saved),
+        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
       );
     }
 
@@ -596,7 +733,7 @@ export function createProjectWorkspace(
     if (isFailure(document)) return document;
 
     if (command.kind === "open-project") {
-      return { ok: true, view: reviewerProjectView(semanticEngine, document) };
+      return { ok: true, view: reviewerProjectView(semanticEngine, postgresAdapter, document) };
     }
 
     if (command.kind === "open-proposal") {
@@ -616,6 +753,8 @@ export function createProjectWorkspace(
         ? {
             ok: true,
             view: reviewView(
+              semanticEngine,
+              postgresAdapter,
               document,
               proposal,
               analysis.value,
@@ -672,7 +811,7 @@ export function createProjectWorkspace(
       return validatedSave(
         repository,
         next,
-        (saved) => reviewerProjectView(semanticEngine, saved),
+        (saved) => reviewerProjectView(semanticEngine, postgresAdapter, saved),
       );
     }
 
@@ -923,8 +1062,85 @@ export function createProjectWorkspace(
         repository,
         next,
         (saved) => reviewView(
+          semanticEngine,
+          postgresAdapter,
           saved,
           saved.proposals[proposal.id]!,
+          analysis.value,
+          consumerInventory,
+        ),
+      );
+    }
+
+    if (command.kind === "refresh-proposal") {
+      const proposal = ownValue(document.proposals, command.proposalId);
+      if (!proposal) {
+        return failure({
+          kind: "proposal-not-found",
+          proposalId: command.proposalId,
+        });
+      }
+      if (proposal.status !== "draft") {
+        return failure({
+          kind: "proposal-not-draft",
+          proposalId: proposal.id,
+        });
+      }
+      const sourceBranch = branchById(document, proposal.sourceBranchId);
+      const targetBranch = branchById(document, proposal.targetBranchId);
+      if (isFailure(sourceBranch)) return sourceBranch;
+      if (isFailure(targetBranch)) return targetBranch;
+      const history = analyzeHistory(document.revisions, document.branches);
+      if (!history.ok) {
+        return failure({
+          kind: "history-calculation-failed",
+          problems: history.problems,
+        });
+      }
+      const base = history.value.findMergeBase(
+        targetBranch.headRevisionId,
+        sourceBranch.headRevisionId,
+      );
+      if (!base.ok) {
+        return failure({
+          kind: "history-calculation-failed",
+          problems: base.problems,
+        });
+      }
+      const refreshed: StoredMergeProposalV1 = {
+        ...proposal,
+        baseRevisionId: base.value,
+        sourceRevisionId: sourceBranch.headRevisionId,
+        targetRevisionId: targetBranch.headRevisionId,
+      };
+      const next = {
+        ...document,
+        updatedAt: command.updatedAt,
+        proposals: { ...document.proposals, [refreshed.id]: refreshed },
+      };
+      const analysis = analyzeStoredProposal(
+        semanticEngine,
+        next,
+        refreshed,
+      );
+      if (!analysis.ok) {
+        const stale = conflictResolutionFailure(analysis, proposal.id);
+        const saved = await validatedSave(
+          repository,
+          next,
+          () => reviewerProjectView(semanticEngine, postgresAdapter, next),
+        );
+        if (!saved.ok) return saved;
+        return stale?.failure ?? analysis;
+      }
+      return validatedSave(
+        repository,
+        next,
+        (saved) => reviewView(
+          semanticEngine,
+          postgresAdapter,
+          saved,
+          saved.proposals[refreshed.id]!,
           analysis.value,
           consumerInventory,
         ),
@@ -980,35 +1196,36 @@ export function createProjectWorkspace(
           proposalId: proposal.id,
         });
       }
-      const nextProposal: StoredMergeProposalV1 = {
+      const appended: StoredMergeProposalV1 = {
         ...proposal,
         resolutions: [...proposal.resolutions, command.resolution],
       };
-      const analysis = analyzeStoredProposal(
+      let nextProposal = appended;
+      let analysis = analyzeStoredProposal(
         semanticEngine,
         document,
         nextProposal,
       );
       if (!analysis.ok) {
-        const semantic = analysis.problems.find(
-          (problem) => problem.kind === "semantic-calculation-failed",
+        const resolutionFailure = conflictResolutionFailure(
+          analysis,
+          proposal.id,
         );
-        const staleOrDuplicate =
-          semantic?.kind === "semantic-calculation-failed" &&
-          semantic.problems.length > 0 &&
-          semantic.problems.every(
-            (problem) =>
-              problem.kind === "invalid-conflict-resolution" &&
-              (problem.reason === "stale-conflict" ||
-                problem.reason === "duplicate-resolution"),
+        if (
+          resolutionFailure?.staleOnly &&
+          proposal.resolutions.length > 0
+        ) {
+          nextProposal = { ...proposal, resolutions: [command.resolution] };
+          analysis = analyzeStoredProposal(
+            semanticEngine,
+            document,
+            nextProposal,
           );
-        return staleOrDuplicate && semantic?.kind === "semantic-calculation-failed"
-          ? failure({
-              kind: "stale-or-duplicate-resolution",
-              proposalId: proposal.id,
-              problems: semantic.problems,
-            })
-          : analysis;
+        }
+        if (!analysis.ok) {
+          return conflictResolutionFailure(analysis, proposal.id)?.failure ??
+            analysis;
+        }
       }
       const next = {
         ...document,
@@ -1022,6 +1239,8 @@ export function createProjectWorkspace(
         repository,
         next,
         (saved) => reviewView(
+          semanticEngine,
+          postgresAdapter,
           saved,
           saved.proposals[nextProposal.id]!,
           analysis.value,
@@ -1041,6 +1260,12 @@ export function createProjectWorkspace(
       if (proposal.status !== "draft") {
         return failure({
           kind: "proposal-not-draft",
+          proposalId: proposal.id,
+        });
+      }
+      if (isProposalOutOfDate(document, proposal)) {
+        return failure({
+          kind: "proposal-out-of-date",
           proposalId: proposal.id,
         });
       }

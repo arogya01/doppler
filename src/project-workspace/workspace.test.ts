@@ -141,6 +141,254 @@ test("open-merge-request stores a directional source into target proposal", asyn
   });
 });
 
+test("open-proposal marks a merge request out of date when a pinned head moves", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_stale_head"),
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  });
+  const rendered = postgresSchema.renderSnapshot(
+    commerceProjectDocument.revisions[commerceProjectIds.rightRevision]!.snapshot,
+  );
+  if (!rendered.ok) throw new Error("render");
+  const sql = `${rendered.value}\nCREATE INDEX "orders_reporting_idx" ON "public"."orders" ("id");`;
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T05:01:00.000Z",
+  });
+  await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    revisionId: revisionId("revision_reporting_moved"),
+    message: "Index orders by id",
+    createdAt: "2026-08-29T05:02:00.000Z",
+    updatedAt: "2026-08-29T05:02:00.000Z",
+  });
+  expect(await workspace.execute({
+    kind: "open-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_stale_head"),
+  })).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      status: "out-of-date",
+      ready: false,
+      sourceRevisionId: commerceProjectIds.rightRevision,
+    },
+  });
+});
+
+test("refresh-proposal re-pins both heads and keeps the proposal id", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_refresh"),
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  });
+  const rendered = postgresSchema.renderSnapshot(
+    commerceProjectDocument.revisions[commerceProjectIds.rightRevision]!.snapshot,
+  );
+  if (!rendered.ok) throw new Error("render");
+  const sql = `${rendered.value}\nCREATE INDEX "orders_reporting_idx" ON "public"."orders" ("id");`;
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T05:01:00.000Z",
+  });
+  await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    revisionId: revisionId("revision_reporting_refresh"),
+    message: "Index orders by id",
+    createdAt: "2026-08-29T05:02:00.000Z",
+    updatedAt: "2026-08-29T05:02:00.000Z",
+  });
+  const refreshed = await workspace.execute({
+    kind: "refresh-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_refresh"),
+    updatedAt: "2026-08-29T05:03:00.000Z",
+  });
+  expect(refreshed).toMatchObject({
+    ok: true,
+    view: {
+      kind: "review",
+      proposalId: proposalId("proposal_refresh"),
+      sourceRevisionId: revisionId("revision_reporting_refresh"),
+      targetRevisionId: commerceProjectIds.leftRevision,
+      baseRevisionId: commerceProjectIds.baseRevision,
+    },
+  });
+  if (!refreshed.ok || refreshed.view.kind !== "review") {
+    throw new Error("Expected refreshed review");
+  }
+  expect(refreshed.view.status).not.toBe("out-of-date");
+  expect(refreshed.view.status).toBe("conflicts");
+  const stored = await repository.load(commerceProjectIds.project);
+  expect(stored!.proposals[proposalId("proposal_refresh")]).toMatchObject({
+    id: proposalId("proposal_refresh"),
+    sourceRevisionId: revisionId("revision_reporting_refresh"),
+    targetRevisionId: commerceProjectIds.leftRevision,
+  });
+});
+
+test("refresh-proposal keeps stale resolutions until the next resolve-conflict replaces them", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_keep_resolutions"),
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  });
+  await resolveCommerceDemoConflict(
+    workspace,
+    proposalId("proposal_keep_resolutions"),
+    "2026-08-29T05:00:30.000Z",
+  );
+  await commitSchemaAction(workspace, {
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    operation: {
+      kind: "remove-object",
+      objectId: objectId("index_orders_status"),
+    },
+    revisionId: revisionId("revision_reporting_drop_index"),
+    message: "Remove orders_status_idx",
+    createdAt: "2026-08-29T05:02:00.000Z",
+    updatedAt: "2026-08-29T05:02:00.000Z",
+  });
+  const refreshed = await workspace.execute({
+    kind: "refresh-proposal",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_keep_resolutions"),
+    updatedAt: "2026-08-29T05:03:00.000Z",
+  });
+  expect(refreshed).toMatchObject({
+    ok: false,
+    problems: [{ kind: "stale-or-duplicate-resolution" }],
+  });
+  expect(
+    (await repository.load(commerceProjectIds.project))!.proposals[
+      proposalId("proposal_keep_resolutions")
+    ]?.resolutions,
+  ).toEqual([commerceDemoConflict]);
+  expect(await workspace.execute({
+    kind: "resolve-conflict",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_keep_resolutions"),
+    resolution: { kind: "keep-base", conflictId: conflictId("replaced") },
+    updatedAt: "2026-08-29T05:04:00.000Z",
+  })).toMatchObject({
+    ok: false,
+    problems: [{ kind: "stale-or-duplicate-resolution" }],
+  });
+});
+
+test("finalize-merge rejects an out-of-date proposal without writing a revision", async () => {
+  const repository = new CountingRepository(
+    new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
+  );
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "open-merge-request",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_outdated_finalize"),
+    sourceBranchId: commerceProjectIds.rightBranch,
+    targetBranchId: commerceProjectIds.leftBranch,
+    title: "reporting -> checkout",
+    updatedAt: "2026-08-29T05:00:00.000Z",
+  });
+  await resolveCommerceDemoConflict(
+    workspace,
+    proposalId("proposal_outdated_finalize"),
+    "2026-08-29T05:00:30.000Z",
+  );
+  const savesBeforeMove = repository.saveCount;
+  const rendered = postgresSchema.renderSnapshot(
+    commerceProjectDocument.revisions[commerceProjectIds.rightRevision]!.snapshot,
+  );
+  if (!rendered.ok) throw new Error("render");
+  const sql = `${rendered.value}\nCREATE INDEX "orders_reporting_idx" ON "public"."orders" ("id");`;
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T05:01:00.000Z",
+  });
+  await workspace.execute({
+    kind: "create-revision",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.rightBranch,
+    revisionId: revisionId("revision_reporting_outdated"),
+    message: "Index orders by id",
+    createdAt: "2026-08-29T05:02:00.000Z",
+    updatedAt: "2026-08-29T05:02:00.000Z",
+  });
+  const savesAfterMove = repository.saveCount;
+  expect(await workspace.execute({
+    kind: "finalize-merge",
+    projectId: commerceProjectIds.project,
+    proposalId: proposalId("proposal_outdated_finalize"),
+    resultBranchId: branchId("branch_outdated"),
+    resultBranchName: "outdated",
+    revisionId: revisionId("revision_outdated"),
+    createdAt: "2026-08-29T05:03:00.000Z",
+    updatedAt: "2026-08-29T05:03:00.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "proposal-out-of-date",
+      proposalId: proposalId("proposal_outdated_finalize"),
+    }],
+  });
+  expect(repository.saveCount).toBe(savesAfterMove);
+  expect(savesAfterMove).toBeGreaterThan(savesBeforeMove);
+  expect(
+    (await repository.load(commerceProjectIds.project))!.revisions[
+      revisionId("revision_outdated")
+    ],
+  ).toBeUndefined();
+});
+
 test("rejects opening a merge request into the same branch", async () => {
   const repository = new CountingRepository(
     new InMemoryProjectRepository({ documents: [commerceProjectDocument] }),
@@ -376,7 +624,7 @@ test("finalizes a pinned proposal into a new branch without moving inputs", asyn
     commerceProjectIds.leftRevision,
     commerceProjectIds.rightRevision,
   ]);
-  expect(migrationRenderCalls).toBe(2);
+  expect(migrationRenderCalls).toBe(3);
 });
 
 test("pins proposal revisions even when an input branch later moves and saves each mutation once", async () => {
@@ -415,6 +663,8 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     ok: true,
     view: {
       kind: "review",
+      status: "out-of-date",
+      ready: false,
       sourceBranchId: commerceProjectIds.rightBranch,
       sourceBranchName: "reporting",
       targetBranchId: commerceProjectIds.leftBranch,
@@ -423,17 +673,7 @@ test("pins proposal revisions even when an input branch later moves and saves ea
       targetRevisionId: commerceProjectIds.leftRevision,
     },
   });
-  await workspace.execute({
-    kind: "resolve-conflict",
-    projectId: commerceProjectIds.project,
-    proposalId: proposalId("proposal_pinned"),
-    resolution: {
-      kind: "use-right",
-      conflictId: conflictId("conflict|26:drop-versus-new-dependency|19:column_order_status|19:index_orders_status"),
-    },
-    updatedAt: "2026-08-25T00:04:30.000Z",
-  });
-  const finalized = await workspace.execute({
+  expect(await workspace.execute({
     kind: "finalize-merge",
     projectId: commerceProjectIds.project,
     proposalId: proposalId("proposal_pinned"),
@@ -442,50 +682,23 @@ test("pins proposal revisions even when an input branch later moves and saves ea
     revisionId: revisionId("revision_pinned_result"),
     createdAt: "2026-08-25T00:05:00.000Z",
     updatedAt: "2026-08-25T00:05:00.000Z",
+  })).toEqual({
+    ok: false,
+    problems: [{
+      kind: "proposal-out-of-date",
+      proposalId: proposalId("proposal_pinned"),
+    }],
   });
-
-  expect(finalized.ok).toBe(true);
-  expect(repository.saveCount).toBe(5);
+  expect(repository.saveCount).toBe(3);
   const stored = await repository.load(commerceProjectIds.project);
-  expect(stored?.revisions[revisionId("revision_pinned_result")]?.parentIds).toEqual([
-    commerceProjectIds.leftRevision,
-    commerceProjectIds.rightRevision,
-  ]);
+  expect(stored?.revisions[revisionId("revision_pinned_result")]).toBeUndefined();
   expect(stored?.branches[commerceProjectIds.leftBranch]?.headRevisionId).toBe(
     revisionId("revision_left_moved"),
   );
-  expect(await workspace.execute({
-    kind: "open-project",
-    projectId: commerceProjectIds.project,
-  })).toMatchObject({
-    ok: true,
-    view: {
-      proposals: [{
-        id: proposalId("proposal_pinned"),
-        status: "merged",
-        sourceRevisionId: commerceProjectIds.rightRevision,
-        targetRevisionId: commerceProjectIds.leftRevision,
-        finalizedRevisionId: revisionId("revision_pinned_result"),
-      }],
-    },
-  });
-  expect(await workspace.execute({
-    kind: "prepare-migration-export",
-    projectId: commerceProjectIds.project,
-    fromRevisionId: commerceProjectIds.leftRevision,
-    toRevisionId: revisionId("revision_pinned_result"),
-  })).toMatchObject({
-    ok: true,
-    view: {
-      kind: "export",
-      format: "migration-sql",
-      fromRevisionId: commerceProjectIds.leftRevision,
-      toRevisionId: revisionId("revision_pinned_result"),
-      sourceBranchId: commerceProjectIds.leftBranch,
-      sourceBranchName: "checkout",
-      targetBranchId: commerceProjectIds.leftBranch,
-      targetBranchName: "checkout",
-    },
+  expect(stored?.proposals[proposalId("proposal_pinned")]).toMatchObject({
+    status: "draft",
+    sourceRevisionId: commerceProjectIds.rightRevision,
+    targetRevisionId: commerceProjectIds.leftRevision,
   });
 });
 
