@@ -179,6 +179,24 @@ test("reports PostgreSQL syntax errors with their zero-based position", async ()
   });
 });
 
+test("reports parser syntax positions in UTF-16 units after astral text", async () => {
+  const result = await postgresSchema.importSql({
+    sql: "-- 😀\nSELECT * FROM ;",
+    nextId: fixedIdSource(),
+  });
+
+  expect(result).toEqual({
+    ok: false,
+    problems: [
+      {
+        kind: "sql-syntax",
+        message: 'syntax error at or near ";"',
+        position: 20,
+      },
+    ],
+  });
+});
+
 test("rejects CREATE VIEW at its exact statement path", async () => {
   const result = await postgresSchema.importSql({
     sql: "CREATE VIEW customer_names AS SELECT name FROM customers;",

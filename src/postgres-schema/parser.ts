@@ -21,6 +21,21 @@ function firstNulPosition(sql: string): number | undefined {
   return position === -1 ? undefined : position;
 }
 
+function utf16PositionFromCodePointOffset(
+  sql: string,
+  codePointOffset: number,
+): number {
+  const target = Math.max(0, Math.trunc(codePointOffset));
+  let codePoints = 0;
+  let utf16Position = 0;
+  for (const character of sql) {
+    if (codePoints >= target) break;
+    codePoints += 1;
+    utf16Position += character.length;
+  }
+  return utf16Position;
+}
+
 function postgres17Parser(): PgParser<17> {
   parser ??= new PgParser({ version: 17 });
   return parser;
@@ -53,7 +68,10 @@ export async function parsePostgresSql(
         problem: {
           kind: "sql-syntax",
           message: result.error.message,
-          position: result.error.position,
+          position: utf16PositionFromCodePointOffset(
+            sql,
+            result.error.position,
+          ),
         },
       };
     }
@@ -66,7 +84,7 @@ export async function parsePostgresSql(
         problem: {
           kind: "sql-syntax",
           message: error.message,
-          position: error.position,
+          position: utf16PositionFromCodePointOffset(sql, error.position),
         },
       };
     }
