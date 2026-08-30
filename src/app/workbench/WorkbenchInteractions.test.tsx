@@ -32,6 +32,7 @@ import {
   objectId,
   projectId,
   revisionId,
+  type IdentityDecision,
   type ObjectId,
 } from "../../semantic-engine";
 import { App } from "../App";
@@ -663,6 +664,81 @@ test("failed autosave waits for a local change instead of retrying unchanged sta
       await Promise.resolve();
     });
     expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("failed autosave retries once when only identity decisions change", async () => {
+  vi.useFakeTimers();
+  try {
+    const initialView = workbenchView();
+    const decision = {
+      kind: "pair-as-rename",
+      establishedObjectId: identityQuestion.establishedObjectId,
+      establishedAddress: identityQuestion.establishedAddress,
+      candidateAddress: identityQuestion.candidateAddress,
+      objectKind: identityQuestion.objectKind,
+    } satisfies IdentityDecision;
+    const onSaveWorkingBuffer = vi.fn(async () => false);
+    const { rerender } = render(
+      <WorkbenchHarness
+        view={initialView}
+        onSaveWorkingBuffer={onSaveWorkingBuffer}
+      />,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+    expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <WorkbenchHarness
+        view={initialView}
+        pending
+        onSaveWorkingBuffer={onSaveWorkingBuffer}
+      />,
+    );
+    rerender(
+      <WorkbenchHarness
+        view={initialView}
+        pending={false}
+        onSaveWorkingBuffer={onSaveWorkingBuffer}
+      />,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+    expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(1);
+
+    const decisionView: Workbench = {
+      ...initialView,
+      analysis: {
+        ...initialView.analysis,
+        buffer: {
+          ...initialView.analysis.buffer,
+          identityDecisions: [decision],
+        },
+      },
+    };
+    rerender(
+      <WorkbenchHarness
+        view={decisionView}
+        onSaveWorkingBuffer={onSaveWorkingBuffer}
+      />,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    });
+
+    expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(2);
+    expect(onSaveWorkingBuffer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ identityDecisions: [decision] }),
+    );
   } finally {
     vi.useRealTimers();
   }

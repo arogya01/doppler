@@ -12,6 +12,7 @@ type Buffer = Workbench["analysis"]["buffer"];
 interface LocalState {
   readonly branchId: Workbench["branchId"];
   readonly sql: string;
+  readonly identityDecisionsFingerprint: string;
   readonly editorSelection: EditorSelection | null;
   readonly paneLayout: WorkbenchPaneLayout;
 }
@@ -21,6 +22,28 @@ export interface SaveWorkingBufferInput {
   readonly identityDecisions: Buffer["identityDecisions"];
   readonly editorSelection: EditorSelection | null;
   readonly paneLayout: WorkbenchPaneLayout | null;
+}
+
+function fingerprintSequence(values: readonly string[]): string {
+  return `${values.length};${values
+    .map((value) => `${value.length}:${value}`)
+    .join("")}`;
+}
+
+function fingerprintIdentityDecisions(
+  decisions: Buffer["identityDecisions"],
+): string {
+  return fingerprintSequence(
+    decisions.map((decision) =>
+      fingerprintSequence([
+        decision.kind,
+        decision.establishedObjectId,
+        fingerprintSequence(decision.establishedAddress),
+        fingerprintSequence(decision.candidateAddress),
+        decision.objectKind,
+      ]),
+    ),
+  );
 }
 
 function samePaneLayout(
@@ -56,6 +79,8 @@ function sameLocalState(left: LocalState, right: LocalState): boolean {
   return (
     left.branchId === right.branchId &&
     left.sql === right.sql &&
+    left.identityDecisionsFingerprint ===
+      right.identityDecisionsFingerprint &&
     sameEditorSelection(left.editorSelection, right.editorSelection) &&
     samePaneLayout(left.paneLayout, right.paneLayout)
   );
@@ -95,6 +120,9 @@ export function useWorkbenchAutosave({
   const observedLocalState = useRef<LocalState>({
     branchId,
     sql,
+    identityDecisionsFingerprint: fingerprintIdentityDecisions(
+      buffer.identityDecisions,
+    ),
     editorSelection,
     paneLayout,
   });
@@ -119,13 +147,16 @@ export function useWorkbenchAutosave({
     const current: LocalState = {
       branchId,
       sql,
+      identityDecisionsFingerprint: fingerprintIdentityDecisions(
+        buffer.identityDecisions,
+      ),
       editorSelection,
       paneLayout,
     };
     if (sameLocalState(observedLocalState.current, current)) return;
     observedLocalState.current = current;
     localStateVersion.current += 1;
-  }, [branchId, editorSelection, paneLayout, sql]);
+  }, [branchId, buffer.identityDecisions, editorSelection, paneLayout, sql]);
 
   useEffect(() => {
     if (pending || creatingRevision || selectedRevisionId) return;
