@@ -18,10 +18,29 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
   const [announcement, setAnnouncement] = useState("");
   const [fatal, setFatal] = useState<SafeDiagnostic | null>(null);
   const active = useRef(false);
+  const inFlight = useRef<WorkspaceCommand | null>(null);
+  const queued = useRef<WorkspaceCommand | null>(null);
 
   async function run(command: WorkspaceCommand) {
-    if (active.current) return;
+    if (active.current) {
+      const current = inFlight.current;
+      if (
+        command.kind === "save-working-buffer" &&
+        current?.kind === "create-revision"
+      ) {
+        return;
+      }
+      if (
+        command.kind !== "save-working-buffer" &&
+        current?.kind === command.kind
+      ) {
+        return;
+      }
+      queued.current = command;
+      return;
+    }
     active.current = true;
+    inFlight.current = command;
     setPending(true);
     setLastCommand(command);
     setProblems([]);
@@ -51,7 +70,14 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
       setAnnouncement("The workspace stopped unexpectedly.");
     } finally {
       active.current = false;
-      setPending(false);
+      inFlight.current = null;
+      const next = queued.current;
+      queued.current = null;
+      if (next) {
+        await run(next);
+      } else {
+        setPending(false);
+      }
     }
   }
 
@@ -59,6 +85,7 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
     view,
     problems,
     pending,
+    lastCommand,
     announcement,
     fatal,
     run,

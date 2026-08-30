@@ -388,15 +388,20 @@ function workbenchBranches(
     );
 }
 
+function renderSql(
+  postgresAdapter: typeof postgresSchema,
+  snapshot: ValidatedSchemaSnapshot,
+): string {
+  const rendered = postgresAdapter.renderSnapshot(snapshot);
+  return rendered.ok ? rendered.value : "";
+}
+
 function recentRevisionsForBranch(
   document: ProjectDocumentV1,
   headRevisionId: RevisionId,
-): readonly {
-  readonly id: RevisionId;
-  readonly message: string;
-  readonly createdAt: string;
-  readonly parentCount: number;
-}[] {
+  semanticEngine: SemanticEngine,
+  postgresAdapter: typeof postgresSchema,
+): Extract<WorkspaceView, { kind: "workbench" }>["recentRevisions"] {
   const seen = new Set<RevisionId>();
   const pending: RevisionId[] = [headRevisionId];
   const revisions: SchemaRevision[] = [];
@@ -415,18 +420,38 @@ function recentRevisionsForBranch(
         compareCodeUnits(right.createdAt, left.createdAt) ||
         compareCodeUnits(right.id, left.id),
     )
-    .map((revision) => ({
-      id: revision.id,
-      message: revision.message,
-      createdAt: revision.createdAt,
-      parentCount: revision.parentIds.length,
-    }));
+    .map((revision) => {
+      const parentRevisionId = revision.parentIds[0] ?? null;
+      const parent = parentRevisionId
+        ? ownValue(document.revisions, parentRevisionId)
+        : undefined;
+      const compared =
+        parent === undefined
+          ? null
+          : semanticEngine.compareSnapshots({
+              base: parent.snapshot,
+              target: revision.snapshot,
+            });
+      return {
+        id: revision.id,
+        message: revision.message,
+        createdAt: revision.createdAt,
+        parentCount: revision.parentIds.length,
+        evidenceKind: revision.evidence.kind,
+        sql: renderSql(postgresAdapter, revision.snapshot),
+        parentRevisionId,
+        parentDiff: compared?.ok ? compared.value : null,
+        snapshot: revision.snapshot,
+      };
+    });
 }
 
 function workbenchView(
   document: ProjectDocumentV1,
   branch: Branch,
   analysis: WorkingBufferAnalysis,
+  semanticEngine: SemanticEngine,
+  postgresAdapter: typeof postgresSchema,
 ): Extract<WorkspaceView, { kind: "workbench" }> {
   const defaultTarget = ownValue(
     document.branches,
@@ -439,6 +464,8 @@ function workbenchView(
         document.revisions,
       )
     : null;
+  const baseRevision = ownValue(document.revisions, analysis.buffer.baseRevisionId);
+  const headRevision = ownValue(document.revisions, branch.headRevisionId);
   return {
     kind: "workbench",
     projectId: document.id,
@@ -455,7 +482,16 @@ function workbenchView(
       analysis.state === "clean" || analysis.state === "valid-working-changes"
         ? "Schema valid"
         : "Needs attention",
-    recentRevisions: recentRevisionsForBranch(document, branch.headRevisionId),
+    baseSql: baseRevision ? renderSql(postgresAdapter, baseRevision.snapshot) : "",
+    branchHeadSql: headRevision
+      ? renderSql(postgresAdapter, headRevision.snapshot)
+      : "",
+    recentRevisions: recentRevisionsForBranch(
+      document,
+      branch.headRevisionId,
+      semanticEngine,
+      postgresAdapter,
+    ),
   };
 }
 
@@ -940,7 +976,13 @@ export function createProjectWorkspace(
       if (isFailure(nextAnalysis)) return nextAnalysis;
       return {
         ok: true,
-        view: workbenchView(document, branch, nextAnalysis),
+        view: workbenchView(
+          document,
+          branch,
+          nextAnalysis,
+          semanticEngine,
+          postgresAdapter,
+        ),
       };
     }
 
@@ -1219,7 +1261,13 @@ export function createProjectWorkspace(
       if (isFailure(analysis)) return analysis;
       return {
         ok: true,
-        view: workbenchView(document, branch, analysis),
+        view: workbenchView(
+          document,
+          branch,
+          analysis,
+          semanticEngine,
+          postgresAdapter,
+        ),
       };
     }
 
@@ -1644,7 +1692,13 @@ export function createProjectWorkspace(
       if (isFailure(cleanAnalysis)) return cleanAnalysis;
       return {
         ok: true,
-        view: workbenchView(parsed.value, savedBranch, cleanAnalysis),
+        view: workbenchView(
+          parsed.value,
+          savedBranch,
+          cleanAnalysis,
+          semanticEngine,
+          postgresAdapter,
+        ),
       };
     }
 
@@ -1684,7 +1738,13 @@ export function createProjectWorkspace(
       if (isFailure(analysis)) return analysis;
       return {
         ok: true,
-        view: workbenchView(document, branch, analysis),
+        view: workbenchView(
+          document,
+          branch,
+          analysis,
+          semanticEngine,
+          postgresAdapter,
+        ),
       };
     }
 

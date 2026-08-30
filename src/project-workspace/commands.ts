@@ -5,11 +5,13 @@ import type {
   ObjectId,
   ProjectId,
   ProposalId,
+  RevisionEvidence,
   RevisionId,
   HistoryProblem,
   SchemaOperation,
   SemanticDiff,
   SemanticProblem,
+  ValidatedSchemaSnapshot,
 } from "../semantic-engine";
 import type { IdentityDecision } from "../semantic-engine/identity-decision";
 import type {
@@ -230,11 +232,18 @@ export type WorkspaceView =
       readonly analysis: WorkingBufferAnalysis;
       readonly branches: readonly { readonly id: BranchId; readonly name: string }[];
       readonly validationLabel: "Schema valid" | "Needs attention";
+      readonly baseSql: string;
+      readonly branchHeadSql: string;
       readonly recentRevisions: readonly {
         readonly id: RevisionId;
         readonly message: string;
         readonly createdAt: string;
         readonly parentCount: number;
+        readonly evidenceKind: RevisionEvidence["kind"];
+        readonly sql: string;
+        readonly parentRevisionId: RevisionId | null;
+        readonly parentDiff: SemanticDiff | null;
+        readonly snapshot: ValidatedSchemaSnapshot;
       }[];
     }
   | WorkspaceExportView;

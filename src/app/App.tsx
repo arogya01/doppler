@@ -14,9 +14,9 @@ import { createBrowserRuntime, type WorkspaceRuntime } from "./runtime";
 import {
   ProductShell,
   surfaceForView,
-  WorkbenchFrame,
 } from "./shell/ProductShell";
 import { useWorkspace } from "./use-workspace";
+import { WorkbenchView } from "./workbench/WorkbenchView";
 import "./styles.css";
 
 type ProjectHome = Extract<WorkspaceView, { kind: "project-home" }>;
@@ -254,7 +254,83 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
         />
       ) : null}
 
-      {view?.kind === "workbench" ? <WorkbenchFrame view={view} /> : null}
+      {view?.kind === "workbench" ? (
+        <WorkbenchView
+          view={view}
+          pending={state.pending}
+          creatingRevision={
+            state.pending && state.lastCommand?.kind === "create-revision"
+          }
+          onSaveWorkingBuffer={(input) =>
+            void state.run({
+              kind: "save-working-buffer",
+              projectId: view.projectId,
+              branchId: view.branchId,
+              sql: input.sql,
+              identityDecisions: input.identityDecisions,
+              editorSelection: input.editorSelection,
+              paneLayout: input.paneLayout,
+              updatedAt: runtime.now(),
+            })
+          }
+          onCreateRevision={(message) => {
+            const timestamp = runtime.now();
+            void state.run({
+              kind: "create-revision",
+              projectId: view.projectId,
+              branchId: view.branchId,
+              revisionId: runtime.revisionId(),
+              message,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            });
+          }}
+          onOpenWorkbench={(branchId) =>
+            void state.run({
+              kind: "open-workbench",
+              projectId: view.projectId,
+              branchId,
+            })
+          }
+          onApplySchemaAction={(operation) =>
+            void state.run({
+              kind: "apply-schema-action",
+              projectId: view.projectId,
+              branchId: view.branchId,
+              operation,
+              updatedAt: runtime.now(),
+            })
+          }
+          onOpenMergeRequest={(targetBranchId) => {
+            const target = view.branches.find((branch) => branch.id === targetBranchId);
+            void state.run({
+              kind: "open-merge-request",
+              projectId: view.projectId,
+              proposalId: runtime.proposalId(),
+              sourceBranchId: view.branchId,
+              targetBranchId,
+              title: `${view.branchName} -> ${target?.name ?? "target"}`,
+              updatedAt: runtime.now(),
+            });
+          }}
+          onExportSchema={(revisionId) =>
+            void state.run({
+              kind: "prepare-schema-export",
+              projectId: view.projectId,
+              revisionId,
+            })
+          }
+          onExportMigration={(fromRevisionId, toRevisionId) =>
+            void state.run({
+              kind: "prepare-migration-export",
+              projectId: view.projectId,
+              fromRevisionId,
+              toRevisionId,
+            })
+          }
+          nextObjectId={() => runtime.objectId()}
+        />
+      ) : null}
 
       {view?.kind === "project-home" ? (
         <ProjectHomeView

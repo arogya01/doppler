@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { proofScenarios, type MergeProofScenario } from "../fixtures/proof-scenarios";
@@ -221,6 +221,8 @@ function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
     },
     branches: projectView.branches.map(({ id, name }) => ({ id, name })),
     validationLabel: "Schema valid",
+    baseSql: 'CREATE TABLE "public"."orders" ();',
+    branchHeadSql: 'CREATE TABLE "public"."orders" ();',
     recentRevisions: [],
   };
 }
@@ -319,7 +321,7 @@ test("workbench shell frames explorer, editor, and inspector across layout profi
   expect(screen.getByRole("navigation", { name: "Schema explorer" })).toBeVisible();
   expect(screen.getByRole("region", { name: "schema.sql" })).toBeVisible();
   expect(screen.getByRole("complementary", { name: "Inspector" })).toBeVisible();
-  expect(screen.getByRole("contentinfo", { name: "Create revision" })).toBeVisible();
+  expect(screen.getByRole("contentinfo", { name: "Revision bar" })).toBeVisible();
   const tabs = screen.getByRole("tablist", { name: "Workbench panes" });
   expect(within(tabs).getByRole("tab", { name: "Explorer" })).toBeVisible();
   expect(within(tabs).getByRole("tab", { name: "Editor" })).toBeVisible();
@@ -1377,4 +1379,309 @@ test("compare branches is a read-only two-endpoint tool", async () => {
       targetBranchId: commerceProjectIds.leftBranch,
     }),
   ]);
+});
+
+function demoWorkspace() {
+  return createProjectWorkspace({
+    repository: new InMemoryProjectRepository(),
+    demoProject: commerceProjectDocument,
+    nextObjectId: (() => {
+      let n = 0;
+      return () => objectId(`workbench_${++n}`);
+    })(),
+  });
+}
+
+async function openCheckoutWorkbench(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await user.click(screen.getByRole("button", { name: "Load demo project" }));
+  const checkoutRow = screen.getByRole("listitem", {
+    name: /checkout: Remove orders.status/,
+  });
+  await user.click(within(checkoutRow).getByRole("button", { name: "Open workbench" }));
+  expect(
+    await screen.findByRole("banner", { name: "Workbench header" }),
+  ).toBeVisible();
+}
+
+function schemaEditor() {
+  return screen.getByRole("textbox", { name: "schema.sql" });
+}
+
+async function setSchemaSql(sql: string) {
+  fireEvent.change(schemaEditor(), { target: { value: sql } });
+}
+
+test("workbench header shows the source branch, relation, and validation", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+
+  const header = screen.getByRole("banner", { name: "Workbench header" });
+  expect(header).toHaveTextContent(/Doppler Commerce Demo \/ checkout/);
+  expect(screen.getByLabelText("Source branch")).toHaveTextContent("checkout");
+  expect(screen.getByLabelText("Source branch")).not.toHaveAttribute("hidden");
+  expect(within(header).getByText("1 revision ahead")).toBeVisible();
+  expect(within(header).getByText("0 working changes")).toBeVisible();
+  expect(within(header).getByText("Schema valid")).toBeVisible();
+});
+
+test("changing the workbench branch selector opens that branch", async () => {
+  const user = userEvent.setup();
+  const { workspace, commands } = recordingWorkspace(demoWorkspace());
+  render(<App workspace={workspace} />);
+  await openCheckoutWorkbench(user);
+
+  await user.click(screen.getByLabelText("Source branch"));
+  await user.click(screen.getByRole("option", { name: "reporting" }));
+
+  expect(commands.filter(({ kind }) => kind === "open-workbench")).toEqual([
+    expect.objectContaining({
+      kind: "open-workbench",
+      branchId: commerceProjectIds.leftBranch,
+    }),
+    expect.objectContaining({
+      kind: "open-workbench",
+      branchId: commerceProjectIds.rightBranch,
+    }),
+  ]);
+});
+
+test("workbench explorer lists schema objects, working changes, and revisions", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+
+  expect(screen.getByRole("navigation", { name: "Schema explorer" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "schema.sql" })).toBeVisible();
+  expect(screen.getByRole("complementary", { name: "Inspector" })).toBeVisible();
+  expect(screen.getByRole("contentinfo", { name: "Revision bar" })).toBeVisible();
+
+  const tree = screen.getByRole("tree", { name: "Schema" });
+  for (const name of [
+    "public",
+    "customers",
+    "customers.id",
+    "customers.email",
+    "customers.name",
+    "customers_pkey",
+    "customers_email_key",
+    "customers_name_idx",
+    "orders",
+    "orders_customer_fkey",
+    "payments",
+  ]) {
+    expect(within(tree).getByRole("treeitem", { name })).toBeVisible();
+  }
+
+  await user.click(within(tree).getByRole("treeitem", { name: "customers.email" }));
+  expect(within(tree).getByRole("treeitem", { name: "customers.email" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const inspector = screen.getByRole("complementary", { name: "Inspector" });
+  expect(within(inspector).getByRole("tab", { name: "Changes" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(within(inspector).getByText("customers.email")).toBeVisible();
+
+  expect(screen.getByRole("heading", { name: "Working Changes" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Revisions" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Remove orders.status" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Schema Studio" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Diagnostics" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Generated migration" })).toBeVisible();
+
+  for (const pane of document.querySelectorAll(".workbench-pane")) {
+    expect(getComputedStyle(pane).borderRadius).toBe("0px");
+  }
+});
+
+test("revision bar names the blocker next to Create revision", async () => {
+  const user = userEvent.setup();
+  const workspace = demoWorkspace();
+  render(<App workspace={workspace} />);
+  await openCheckoutWorkbench(user);
+
+  const bar = screen.getByRole("contentinfo", { name: "Revision bar" });
+  expect(within(bar).getByLabelText("Revision message")).toBeVisible();
+  expect(within(bar).getByRole("button", { name: "Create revision" })).toBeDisabled();
+  expect(within(bar).getByText("No working changes.")).toBeVisible();
+  expect(within(bar).getByText("No working changes.")).not.toHaveAttribute("title");
+
+  const original = (schemaEditor() as HTMLTextAreaElement).value;
+  await setSchemaSql("CREATE TABLE public.broken (;");
+  expect(
+    await within(bar).findByText("SQL parsing failed.", {}, { timeout: 8000 }),
+  ).toBeVisible();
+
+  await setSchemaSql("CREATE VIEW public.v AS SELECT 1;");
+  expect(
+    await within(bar).findByText("Unsupported SQL.", {}, { timeout: 8000 }),
+  ).toBeVisible();
+
+  await setSchemaSql(
+    "CREATE TABLE child (parent_id integer, CONSTRAINT child_parent_fkey FOREIGN KEY (parent_id) REFERENCES missing (id));",
+  );
+  expect(
+    await within(bar).findByText("The candidate snapshot is invalid.", {}, { timeout: 8000 }),
+  ).toBeVisible();
+
+  await setSchemaSql(original.replaceAll('"customers"', '"clients"'));
+  expect(
+    await within(bar).findByText("Unresolved identity question.", {}, { timeout: 8000 }),
+  ).toBeVisible();
+
+  await setSchemaSql(
+    `${original}\nCREATE INDEX "orders_checkout_idx" ON "public"."orders" ("id");`,
+  );
+  expect(
+    await within(bar).findByText("Enter a revision message.", {}, { timeout: 8000 }),
+  ).toBeVisible();
+  expect(screen.getAllByText(/working change/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Schema valid").length).toBeGreaterThan(0);
+}, 30000);
+
+test("out-of-date working buffer blocks revision creation", async () => {
+  const user = userEvent.setup();
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  await repository.saveWorkingBuffer({
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    baseRevisionId: commerceProjectIds.baseRevision,
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T06:00:00.000Z",
+  });
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  await user.click(screen.getByRole("button", { name: "Open Doppler Commerce Demo" }));
+  const checkoutRow = screen.getByRole("listitem", { name: /checkout:/ });
+  await user.click(within(checkoutRow).getByRole("button", { name: "Open workbench" }));
+  expect(await screen.findByText("Working buffer is out of date.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create revision" })).toBeDisabled();
+});
+
+test("selecting a revision shows a read-only snapshot, parent diff, and export actions", async () => {
+  const user = userEvent.setup();
+  const inner = demoWorkspace();
+  const commands: WorkspaceCommand[] = [];
+  let lastWorkbench: Extract<WorkspaceView, { kind: "workbench" }> | null = null;
+  const workspace: ProjectWorkspace = {
+    async execute(command) {
+      commands.push(command);
+      if (
+        command.kind === "prepare-schema-export" ||
+        command.kind === "prepare-migration-export"
+      ) {
+        return { ok: true, view: lastWorkbench! };
+      }
+      const result = await inner.execute(command);
+      if (result.ok && result.view.kind === "workbench") {
+        lastWorkbench = result.view;
+      }
+      return result;
+    },
+  };
+  render(<App workspace={workspace} />);
+  await openCheckoutWorkbench(user);
+
+  await user.click(screen.getByRole("button", { name: "Remove orders.status" }));
+  expect(screen.getByText("Viewing revision Remove orders.status")).toBeVisible();
+  expect(schemaEditor()).toHaveAttribute("readonly");
+  expect(screen.getByRole("region", { name: "Parent diff" })).toBeVisible();
+  expect(screen.getByText("operation")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Export schema" }));
+  await user.click(screen.getByRole("button", { name: "Export migration" }));
+  expect(commands.filter(({ kind }) => kind === "prepare-schema-export")).toEqual([
+    expect.objectContaining({
+      kind: "prepare-schema-export",
+      revisionId: commerceProjectIds.leftRevision,
+    }),
+  ]);
+  expect(commands.filter(({ kind }) => kind === "prepare-migration-export")).toEqual([
+    expect.objectContaining({
+      kind: "prepare-migration-export",
+      fromRevisionId: commerceProjectIds.baseRevision,
+      toRevisionId: commerceProjectIds.leftRevision,
+    }),
+  ]);
+});
+
+test("Add column and Rename table edit schema.sql without creating a revision", async () => {
+  const user = userEvent.setup();
+  const { workspace, commands } = recordingWorkspace(demoWorkspace());
+  render(<App workspace={workspace} />);
+  await openCheckoutWorkbench(user);
+  await user.click(screen.getByRole("treeitem", { name: "customers" }));
+  await user.click(screen.getByRole("button", { name: "Rename table" }));
+  const rename = screen.getByRole("dialog", { name: "Rename table" });
+  await user.clear(within(rename).getByLabelText("New name"));
+  await user.type(within(rename).getByLabelText("New name"), "clients");
+  await user.click(within(rename).getByRole("button", { name: "Rename table" }));
+  expect(commands.filter(({ kind }) => kind === "apply-schema-action")).toEqual([
+    expect.objectContaining({
+      operation: {
+        kind: "rename-object",
+        objectId: commerceIds.customers,
+        name: "clients",
+      },
+    }),
+  ]);
+  expect(commands.some(({ kind }) => kind === "create-revision")).toBe(false);
+
+  await user.click(screen.getByRole("treeitem", { name: "orders" }));
+  await user.click(screen.getByRole("button", { name: "Add column" }));
+  const add = screen.getByRole("dialog", { name: "Add column" });
+  await user.type(within(add).getByLabelText("Column name"), "notes");
+  await user.selectOptions(within(add).getByLabelText("Type"), "text");
+  await user.click(within(add).getByRole("button", { name: "Add column" }));
+  expect(commands).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "apply-schema-action",
+        operation: expect.objectContaining({ kind: "add-column" }),
+      }),
+    ]),
+  );
+});
+
+test("structured actions are disabled when SQL is invalid", async () => {
+  const user = userEvent.setup();
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql: "CREATE TABLE public.broken (;",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T06:10:00.000Z",
+  });
+  render(<App workspace={workspace} />);
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  await user.click(screen.getByRole("button", { name: "Open Doppler Commerce Demo" }));
+  const checkoutRow = screen.getByRole("listitem", { name: /checkout:/ });
+  await user.click(within(checkoutRow).getByRole("button", { name: "Open workbench" }));
+  expect(
+    await screen.findAllByText("SQL parsing failed."),
+  ).not.toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Rename table" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Add column" })).toBeDisabled();
+  expect(
+    within(screen.getByRole("complementary", { name: "Inspector" })).getByText(
+      "SQL parsing failed.",
+    ),
+  ).toBeVisible();
 });
