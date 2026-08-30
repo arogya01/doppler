@@ -11,12 +11,14 @@ function validProjectInput(): unknown {
     name: "Doppler",
     createdAt: "2026-08-25T00:00:00.000Z",
     updatedAt: "2026-08-25T00:01:00.000Z",
+    defaultTargetBranchId: "main",
     revisions: {
       root: {
         id: "root",
         parentIds: [],
         snapshot: { formatVersion: 1, objects: {} },
         evidence: { kind: "import" },
+        message: "Import PostgreSQL schema",
         createdAt: "2026-08-25T00:00:00.000Z",
       },
     },
@@ -36,11 +38,12 @@ function validProjectInput(): unknown {
     proposals: {
       proposal_one: {
         id: "proposal_one",
+        title: "Right source -> Left source",
         baseRevisionId: "root",
-        leftRevisionId: "root",
-        rightRevisionId: "root",
-        leftBranchId: "left_source",
-        rightBranchId: "right_source",
+        sourceBranchId: "right_source",
+        targetBranchId: "left_source",
+        sourceRevisionId: "root",
+        targetRevisionId: "root",
         status: "draft",
       },
     },
@@ -68,6 +71,7 @@ function validFinalizedProjectInput(): any {
       kind: "operation",
       operation: { kind: "remove-object", objectId: "unused_left" },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.revisions.right = {
@@ -89,6 +93,7 @@ function validFinalizedProjectInput(): any {
       kind: "operation",
       operation: { kind: "remove-object", objectId: "unused_right" },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.revisions.merge = {
@@ -102,6 +107,7 @@ function validFinalizedProjectInput(): any {
       leftRevisionId: "left",
       rightRevisionId: "right",
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   };
   input.branches.main.headRevisionId = "merge";
@@ -109,14 +115,14 @@ function validFinalizedProjectInput(): any {
   input.branches.right_source.headRevisionId = "right";
   input.proposals.proposal_one = {
     id: "proposal_one",
+    title: "Right source -> Left source",
     baseRevisionId: "root",
-    leftRevisionId: "left",
-    rightRevisionId: "right",
-    leftBranchId: "left_source",
-    rightBranchId: "right_source",
-    status: "finalized",
+    sourceBranchId: "right_source",
+    targetBranchId: "left_source",
+    sourceRevisionId: "right",
+    targetRevisionId: "left",
+    status: "merged",
     finalizedRevisionId: "merge",
-    resultBranchId: "main",
   };
   return input;
 }
@@ -144,6 +150,69 @@ function defineOwnPrototypeField(target: object): void {
     writable: true,
   });
 }
+
+test("rejects a revision missing a message", () => {
+  const input = validProjectInput() as any;
+  delete input.revisions.root.message;
+  const parsed = parseProjectDocument(input);
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.problems).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "invalid-project-document",
+        path: ["revisions", "root", "message"],
+      }),
+    ]),
+  );
+});
+
+test("sql evidence round-trips through the project document", () => {
+  const input = validProjectInput() as any;
+  input.revisions.root.message = "Import PostgreSQL schema";
+  input.revisions.orders = {
+    id: "orders",
+    parentIds: ["root"],
+    snapshot: {
+      formatVersion: 1,
+      objects: {
+        orders: {
+          id: "orders",
+          kind: "table",
+          namespace: "public",
+          name: "orders",
+          columnIds: [],
+        },
+      },
+    },
+    evidence: {
+      kind: "sql",
+      sql: 'CREATE TABLE "public"."orders" ();',
+      identityDecisions: [],
+    },
+    message: "Add orders",
+    createdAt: "2026-08-29T00:00:00.000Z",
+  };
+  input.branches.main.headRevisionId = "orders";
+
+  const parsed = parseProjectDocument(input);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(
+    Object.values(parsed.value.revisions).find(
+      (revision) => revision.message === "Add orders",
+    ),
+  ).toMatchObject({
+    message: "Add orders",
+    evidence: {
+      kind: "sql",
+      sql: 'CREATE TABLE "public"."orders" ();',
+      identityDecisions: [],
+    },
+  });
+  const bytes = serializeProjectDocument(parsed.value);
+  expect(parseProjectDocument(bytes)).toEqual({ ok: true, value: parsed.value });
+});
 
 test("parses and byte-stably round trips a valid Project Document V1", () => {
   const parsed = parseProjectDocument(validProjectInput());
@@ -184,14 +253,67 @@ test("normalizes omitted proposal resolutions and preserves accepted choices", (
 
 test("rejects legacy V1 proposals that predate durable source branch links", () => {
   const input = validProjectInput() as any;
-  delete input.proposals.proposal_one.leftBranchId;
-  delete input.proposals.proposal_one.rightBranchId;
+  delete input.proposals.proposal_one.sourceBranchId;
+  delete input.proposals.proposal_one.targetBranchId;
 
   expect(parseProjectDocument(input)).toMatchObject({
     ok: false,
     problems: [
-      { kind: "invalid-project-document", path: ["proposals", "proposal_one", "leftBranchId"] },
-      { kind: "invalid-project-document", path: ["proposals", "proposal_one", "rightBranchId"] },
+      { kind: "invalid-project-document", path: ["proposals", "proposal_one", "sourceBranchId"] },
+      { kind: "invalid-project-document", path: ["proposals", "proposal_one", "targetBranchId"] },
+    ],
+  });
+});
+
+test("rejects left/right/result proposal fields and finalized status", () => {
+  const directional = validProjectInput() as any;
+  directional.proposals.proposal_one.leftBranchId = "left_source";
+  directional.proposals.proposal_one.rightBranchId = "right_source";
+  expect(parseProjectDocument(directional)).toMatchObject({
+    ok: false,
+    problems: expect.arrayContaining([
+      expect.objectContaining({
+        kind: "invalid-project-document",
+        path: ["proposals", "proposal_one"],
+      }),
+    ]),
+  });
+
+  const resultBranch = validProjectInput() as any;
+  resultBranch.proposals.proposal_one.resultBranchId = "main";
+  expect(parseProjectDocument(resultBranch)).toMatchObject({
+    ok: false,
+    problems: expect.arrayContaining([
+      expect.objectContaining({
+        kind: "invalid-project-document",
+        path: ["proposals", "proposal_one"],
+      }),
+    ]),
+  });
+
+  const finalized = validProjectInput() as any;
+  finalized.proposals.proposal_one.status = "finalized";
+  expect(parseProjectDocument(finalized)).toMatchObject({
+    ok: false,
+    problems: expect.arrayContaining([
+      expect.objectContaining({
+        kind: "invalid-project-document",
+        path: expect.arrayContaining(["proposals", "proposal_one"]),
+      }),
+    ]),
+  });
+});
+
+test("requires defaultTargetBranchId", () => {
+  const input = validProjectInput() as any;
+  delete input.defaultTargetBranchId;
+  expect(parseProjectDocument(input)).toMatchObject({
+    ok: false,
+    problems: [
+      {
+        kind: "invalid-project-document",
+        path: ["defaultTargetBranchId"],
+      },
     ],
   });
 });
@@ -224,6 +346,7 @@ test("accepts explicit identity-pairing revision evidence", () => {
       kind: "operation",
       operation: { kind: "remove-object", objectId: "established" },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:00.500Z",
   };
   input.revisions.paired = {
@@ -247,6 +370,7 @@ test("accepts explicit identity-pairing revision evidence", () => {
       establishedObjectId: "established",
       baseRevisionId: "root",
     },
+    message: "Pair object identity",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.branches.main.headRevisionId = "paired";
@@ -277,6 +401,7 @@ test("rejects identity-pairing evidence that does not exactly replay", () => {
       establishedObjectId: "established",
       baseRevisionId: "root",
     },
+    message: "Pair object identity",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
   input.branches.main.headRevisionId = "paired";
@@ -389,11 +514,12 @@ test("serialization is stable across registry insertion order", () => {
   const first = validProjectInput() as any;
   first.proposals.proposal_two = {
     id: "proposal_two",
+    title: "Right source -> Left source",
     baseRevisionId: "root",
-    leftRevisionId: "root",
-    rightRevisionId: "root",
-    leftBranchId: "left_source",
-    rightBranchId: "right_source",
+    sourceBranchId: "right_source",
+    targetBranchId: "left_source",
+    sourceRevisionId: "root",
+    targetRevisionId: "root",
     status: "draft",
   };
   const second = structuredClone(first);
@@ -432,7 +558,7 @@ test("rejects a proposal registry key mismatch", () => {
 
 test("rejects a proposal pin that does not reference a stored revision", () => {
   const input = validProjectInput() as any;
-  input.proposals.proposal_one.leftRevisionId = "missing";
+  input.proposals.proposal_one.targetRevisionId = "missing";
 
   expect(parseProjectDocument(input)).toEqual({
     ok: false,
@@ -440,7 +566,7 @@ test("rejects a proposal pin that does not reference a stored revision", () => {
       {
         kind: "missing-proposal-revision",
         proposalId: "proposal_one",
-        field: "leftRevisionId",
+        field: "targetRevisionId",
         revisionId: "missing",
       },
     ],
@@ -474,7 +600,7 @@ test("preserves a structured no-base failure for draft proposal pins", () => {
     ...input.revisions.root,
     id: "right_root",
   };
-  input.proposals.proposal_one.rightRevisionId = "right_root";
+  input.proposals.proposal_one.sourceRevisionId = "right_root";
   input.branches.right_source.headRevisionId = "right_root";
 
   expect(parseProjectDocument(input)).toEqual({
@@ -504,16 +630,16 @@ test("enforces proposal finalization state", () => {
     ],
   });
 
-  const finalized = validProjectInput() as any;
-  finalized.proposals.proposal_one.status = "finalized";
-  expect(parseProjectDocument(finalized)).toEqual({
+  const merged = validProjectInput() as any;
+  merged.proposals.proposal_one.status = "merged";
+  expect(parseProjectDocument(merged)).toEqual({
     ok: false,
     problems: [
       {
         kind: "invalid-proposal-finalization",
         proposalId: "proposal_one",
-        status: "finalized",
-        reason: "finalized-missing-finalized-revision",
+        status: "merged",
+        reason: "merged-missing-finalized-revision",
       },
     ],
   });
@@ -548,10 +674,11 @@ test("preserves matching prototype-sensitive IDs in every registry", () => {
   ]);
   input.proposals.proposal_one.id = "__proto__";
   input.proposals.proposal_one.baseRevisionId = "__proto__";
-  input.proposals.proposal_one.leftRevisionId = "__proto__";
-  input.proposals.proposal_one.rightRevisionId = "__proto__";
-  input.proposals.proposal_one.leftBranchId = "constructor";
-  input.proposals.proposal_one.rightBranchId = "toString";
+  input.proposals.proposal_one.sourceRevisionId = "__proto__";
+  input.proposals.proposal_one.targetRevisionId = "__proto__";
+  input.proposals.proposal_one.sourceBranchId = "toString";
+  input.proposals.proposal_one.targetBranchId = "constructor";
+  input.defaultTargetBranchId = "constructor";
   input.proposals = ownRecord([
     ["__proto__", input.proposals.proposal_one],
   ]);
@@ -689,7 +816,7 @@ test("rejects merge evidence whose proposal is missing", () => {
 
 test("rejects merge evidence whose proposal pins differ", () => {
   const input = validFinalizedProjectInput();
-  input.proposals.proposal_one.rightRevisionId = "root";
+  input.proposals.proposal_one.sourceRevisionId = "root";
 
   expect(parseProjectDocument(input)).toEqual({
     ok: false,
@@ -721,7 +848,7 @@ test("rejects a finalized proposal linked to a non-merge revision", () => {
         kind: "merge-proposal-finalization-mismatch",
         revisionId: "merge",
         proposalId: "proposal_one",
-        status: "finalized",
+        status: "merged",
         finalizedRevisionId: "left",
       },
     ],

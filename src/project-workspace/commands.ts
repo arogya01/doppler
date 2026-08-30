@@ -1,11 +1,11 @@
 import type {
-  Branch,
   BranchId,
   ConflictResolution,
   MergeProposalContent,
   ObjectId,
   ProjectId,
   ProposalId,
+  RevisionEvidence,
   RevisionId,
   HistoryProblem,
   SchemaOperation,
@@ -13,6 +13,13 @@ import type {
   SemanticProblem,
   ValidatedSchemaSnapshot,
 } from "../semantic-engine";
+import type { IdentityDecision } from "../semantic-engine/identity-decision";
+import type {
+  EditorSelection,
+  RevisionBlocker,
+  WorkbenchPaneLayout,
+  WorkingBufferAnalysis,
+} from "./working-buffer";
 import type { ConsumerEvidence } from "../consumer-impact/model";
 import type {
   ImportSqlProblem,
@@ -20,8 +27,22 @@ import type {
   RenderSnapshotProblem,
 } from "../postgres-schema";
 import type { ProjectSummary, RepositoryOperation } from "../persistence/project-repository";
-import type { ProjectDocumentV1 } from "./project-document";
 import type { ProjectIntegrityProblem } from "./project-integrity";
+import type { MergeRequestUiStatus } from "./merge-request-status";
+import type {
+  ContinueWorkingCard,
+  ProjectHomeBranchRow,
+  ProjectHomeMergeRequestRow,
+  ProjectHomeRevisionRow,
+} from "./project-home";
+
+export type {
+  ContinueWorkingCard,
+  HomeBranchNextAction,
+  ProjectHomeBranchRow,
+  ProjectHomeMergeRequestRow,
+  ProjectHomeRevisionRow,
+} from "./project-home";
 
 interface ProjectCommand {
   readonly projectId: ProjectId;
@@ -55,11 +76,15 @@ export type WorkspaceCommand =
       readonly updatedAt: string;
     })
   | (ProjectCommand & {
-      readonly kind: "apply-operation";
+      readonly kind: "apply-schema-action";
       readonly branchId: BranchId;
       readonly operation: SchemaOperation;
-      readonly revisionId: RevisionId;
-      readonly createdAt: string;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "resolve-identity-question";
+      readonly branchId: BranchId;
+      readonly decision: IdentityDecision;
       readonly updatedAt: string;
     })
   | (ProjectCommand & {
@@ -69,26 +94,23 @@ export type WorkspaceCommand =
     })
   | (ProjectCommand & {
       readonly kind: "compare-branches";
-      readonly leftBranchId: BranchId;
-      readonly rightBranchId: BranchId;
+      readonly firstBranchId: BranchId;
+      readonly secondBranchId: BranchId;
     })
   | (ProjectCommand & {
-      readonly kind: "analyze-merge";
+      readonly kind: "open-merge-request";
       readonly proposalId: ProposalId;
-      readonly leftBranchId: BranchId;
-      readonly rightBranchId: BranchId;
+      readonly sourceBranchId: BranchId;
+      readonly targetBranchId: BranchId;
+      readonly title: string;
       readonly updatedAt: string;
     })
   | (ProjectCommand & {
-      readonly kind: "pair-identity";
-      readonly branchId: BranchId;
-      readonly baseRevisionId: RevisionId;
-      readonly candidateObjectId: ObjectId;
-      readonly establishedObjectId: ObjectId;
-      readonly revisionId: RevisionId;
-      readonly createdAt: string;
+      readonly kind: "refresh-proposal";
+      readonly proposalId: ProposalId;
       readonly updatedAt: string;
     })
+
   | (ProjectCommand & {
       readonly kind: "resolve-conflict";
       readonly proposalId: ProposalId;
@@ -98,9 +120,8 @@ export type WorkspaceCommand =
   | (ProjectCommand & {
       readonly kind: "finalize-merge";
       readonly proposalId: ProposalId;
-      readonly resultBranchId: BranchId;
-      readonly resultBranchName: string;
       readonly revisionId: RevisionId;
+      readonly message: string;
       readonly createdAt: string;
       readonly updatedAt: string;
     })
@@ -114,16 +135,53 @@ export type WorkspaceCommand =
       readonly kind: "prepare-migration-export";
       readonly fromRevisionId: RevisionId;
       readonly toRevisionId: RevisionId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "save-working-buffer";
+      readonly branchId: BranchId;
+      readonly sql: string;
+      readonly identityDecisions: readonly IdentityDecision[];
+      readonly editorSelection: EditorSelection | null;
+      readonly paneLayout: WorkbenchPaneLayout | null;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "open-workbench";
+      readonly branchId: BranchId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "create-revision";
+      readonly branchId: BranchId;
+      readonly revisionId: RevisionId;
+      readonly message: string;
+      readonly createdAt: string;
+      readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "discard-working-buffer";
+      readonly branchId: BranchId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "branch-from-working-buffer";
+      readonly branchId: BranchId;
+      readonly newBranchId: BranchId;
+      readonly newBranchName: string;
+      readonly updatedAt: string;
     });
 
 export type WorkspaceView =
   | { readonly kind: "project-list"; readonly projects: readonly ProjectSummary[] }
   | {
-      readonly kind: "project";
+      readonly kind: "project-home";
       readonly projectId: ProjectId;
       readonly name: string;
-      readonly branches: readonly ProjectBranchView[];
-      readonly proposals: readonly ProposalSummary[];
+      readonly defaultTargetBranchId: BranchId;
+      readonly defaultTargetBranchName: string;
+      readonly saveState: "saved";
+      readonly continueWorking: ContinueWorkingCard;
+      readonly branches: readonly ProjectHomeBranchRow[];
+      readonly mergeRequests: readonly ProjectHomeMergeRequestRow[];
+      readonly recentRevisions: readonly ProjectHomeRevisionRow[];
     }
   | {
       readonly kind: "compare";
@@ -136,30 +194,75 @@ export type WorkspaceView =
       readonly kind: "branch-comparison";
       readonly projectId: ProjectId;
       readonly baseRevisionId: RevisionId;
-      readonly leftBranchId: BranchId;
-      readonly leftBranchName: string;
-      readonly leftRevisionId: RevisionId;
-      readonly rightBranchId: BranchId;
-      readonly rightBranchName: string;
-      readonly rightRevisionId: RevisionId;
-      readonly baseToLeftDiff: SemanticDiff;
-      readonly baseToRightDiff: SemanticDiff;
+      readonly first: {
+        readonly branchId: BranchId;
+        readonly branchName: string;
+        readonly revisionId: RevisionId;
+        readonly revisionMessage: string;
+      };
+      readonly second: {
+        readonly branchId: BranchId;
+        readonly branchName: string;
+        readonly revisionId: RevisionId;
+        readonly revisionMessage: string;
+      };
+      readonly branches: readonly { readonly id: BranchId; readonly name: string }[];
+      readonly comparisonBasis: "unique-shared-ancestor";
+      readonly ancestorToFirstDiff: SemanticDiff;
+      readonly ancestorToSecondDiff: SemanticDiff;
     }
   | {
-      readonly kind: "review";
+      readonly kind: "merge-request";
       readonly projectId: ProjectId;
       readonly proposalId: ProposalId;
+      readonly title: string;
       readonly baseRevisionId: RevisionId;
-      readonly leftRevisionId: RevisionId;
-      readonly rightRevisionId: RevisionId;
-      readonly leftBranchId: BranchId;
-      readonly leftBranchName: string;
-      readonly rightBranchId: BranchId;
-      readonly rightBranchName: string;
+      readonly sourceRevisionId: RevisionId;
+      readonly targetRevisionId: RevisionId;
+      readonly sourceBranchId: BranchId;
+      readonly sourceBranchName: string;
+      readonly targetBranchId: BranchId;
+      readonly targetBranchName: string;
+      readonly sourceHeadMessage: string;
+      readonly targetHeadMessage: string;
       readonly proposal: MergeProposalContent;
       readonly conflicts: MergeProposalContent["conflicts"];
+      readonly status: MergeRequestUiStatus;
       readonly ready: boolean;
+      readonly migrationBlocker: string | null;
+      readonly migrationSql: string | null;
+      readonly targetToResultDiff: SemanticDiff | null;
+      readonly finalizedRevisionId: RevisionId | null;
       readonly consumerEvidence: ConsumerEvidence;
+    }
+  | {
+      readonly kind: "workbench";
+      readonly projectId: ProjectId;
+      readonly projectName: string;
+      readonly branchId: BranchId;
+      readonly branchName: string;
+      readonly defaultTargetBranchId: BranchId | null;
+      readonly defaultTargetBranchName: string | null;
+      readonly aheadCount: number | null;
+      readonly behindCount: number | null;
+      readonly analysis: WorkingBufferAnalysis;
+      readonly branches: readonly { readonly id: BranchId; readonly name: string }[];
+      readonly validationLabel: "Schema valid" | "Needs attention";
+      readonly headSnapshot: ValidatedSchemaSnapshot;
+      readonly baseSql: string;
+      readonly branchHeadSql: string;
+      readonly headToBufferDiff: SemanticDiff | null;
+      readonly recentRevisions: readonly {
+        readonly id: RevisionId;
+        readonly message: string;
+        readonly createdAt: string;
+        readonly parentCount: number;
+        readonly evidenceKind: RevisionEvidence["kind"];
+        readonly sql: string;
+        readonly parentRevisionId: RevisionId | null;
+        readonly parentDiff: SemanticDiff | null;
+        readonly snapshot: ValidatedSchemaSnapshot;
+      }[];
     }
   | WorkspaceExportView;
 
@@ -176,6 +279,8 @@ export type WorkspaceExportView = WorkspaceExportViewFields &
         readonly revisionId?: never;
         readonly resultBranchId?: never;
         readonly resultBranchName?: never;
+        readonly branchId?: never;
+        readonly branchName?: never;
         readonly fromRevisionId?: never;
         readonly toRevisionId?: never;
         readonly sourceBranchId?: never;
@@ -186,14 +291,16 @@ export type WorkspaceExportView = WorkspaceExportViewFields &
     | {
         readonly format: "schema-sql";
         readonly revisionId: RevisionId;
-        readonly resultBranchId: BranchId;
-        readonly resultBranchName: string;
+        readonly branchId: BranchId | null;
+        readonly branchName: string | null;
         readonly fromRevisionId?: never;
         readonly toRevisionId?: never;
         readonly sourceBranchId?: never;
         readonly sourceBranchName?: never;
         readonly targetBranchId?: never;
         readonly targetBranchName?: never;
+        readonly resultBranchId?: never;
+        readonly resultBranchName?: never;
       }
     | {
         readonly format: "migration-sql";
@@ -206,21 +313,20 @@ export type WorkspaceExportView = WorkspaceExportViewFields &
         readonly revisionId?: never;
         readonly resultBranchId?: never;
         readonly resultBranchName?: never;
+        readonly branchId?: never;
+        readonly branchName?: never;
       }
   );
 
-export interface ProjectBranchView extends Branch {
-  readonly headSnapshot: ValidatedSchemaSnapshot;
-}
-
 interface ProposalSummaryFields {
   readonly id: ProposalId;
+  readonly title: string;
   readonly unresolvedConflictCount: number | null;
   readonly ready: boolean | null;
-  readonly leftBranchId: BranchId;
-  readonly leftBranchName: string;
-  readonly rightBranchId: BranchId;
-  readonly rightBranchName: string;
+  readonly sourceBranchId: BranchId;
+  readonly sourceBranchName: string;
+  readonly targetBranchId: BranchId;
+  readonly targetBranchName: string;
 }
 
 export type ProposalSummary = ProposalSummaryFields &
@@ -228,18 +334,14 @@ export type ProposalSummary = ProposalSummaryFields &
     | {
         readonly status: "draft";
         readonly finalizedRevisionId?: never;
-        readonly resultBranchId?: never;
-        readonly resultBranchName?: never;
-        readonly leftRevisionId?: never;
-        readonly rightRevisionId?: never;
+        readonly sourceRevisionId?: never;
+        readonly targetRevisionId?: never;
       }
     | {
-        readonly status: "finalized";
+        readonly status: "merged";
         readonly finalizedRevisionId: RevisionId;
-        readonly resultBranchId: BranchId;
-        readonly resultBranchName: string;
-        readonly leftRevisionId: RevisionId;
-        readonly rightRevisionId: RevisionId;
+        readonly sourceRevisionId: RevisionId;
+        readonly targetRevisionId: RevisionId;
       }
   );
 
@@ -301,6 +403,10 @@ export type WorkspaceProblem =
       readonly proposalId: ProposalId;
     }
   | {
+      readonly kind: "proposal-out-of-date";
+      readonly proposalId: ProposalId;
+    }
+  | {
       readonly kind: "unresolved-merge-conflicts";
       readonly proposalId: ProposalId;
       readonly conflictIds: readonly string[];
@@ -321,6 +427,10 @@ export type WorkspaceProblem =
       readonly fromRevisionId: RevisionId;
       readonly toRevisionId: RevisionId;
       readonly allowedRevisionIds: readonly [RevisionId, RevisionId];
+    }
+  | {
+      readonly kind: "revision-blocked";
+      readonly blockers: readonly RevisionBlocker[];
     };
 
 export type WorkspaceResult<View extends WorkspaceView = WorkspaceView> =
@@ -329,62 +439,4 @@ export type WorkspaceResult<View extends WorkspaceView = WorkspaceView> =
 
 export interface ProjectWorkspace {
   execute(command: WorkspaceCommand): Promise<WorkspaceResult>;
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
-export function projectView(
-  document: ProjectDocumentV1,
-  summarizeProposal?: (
-    proposal: ProjectDocumentV1["proposals"][ProposalId],
-  ) => ProposalSummary,
-): Extract<WorkspaceView, { kind: "project" }> {
-  return {
-    kind: "project",
-    projectId: document.id,
-    name: document.name,
-    branches: Object.values(document.branches)
-      .map((branch) => ({
-        ...branch,
-        headSnapshot: document.revisions[branch.headRevisionId]!.snapshot,
-      }))
-      .sort((left, right) =>
-        compareCodeUnits(left.name, right.name) ||
-        compareCodeUnits(left.id, right.id),
-      ),
-    proposals: Object.values(document.proposals)
-      .sort((left, right) => compareCodeUnits(left.id, right.id))
-      .map((proposal) =>
-        summarizeProposal?.(proposal) ?? (
-          proposal.status === "finalized"
-            ? {
-                id: proposal.id,
-                status: proposal.status,
-                unresolvedConflictCount: null,
-                ready: null,
-                leftBranchId: proposal.leftBranchId,
-                leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
-                rightBranchId: proposal.rightBranchId,
-                rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
-                leftRevisionId: proposal.leftRevisionId,
-                rightRevisionId: proposal.rightRevisionId,
-                finalizedRevisionId: proposal.finalizedRevisionId,
-                resultBranchId: proposal.resultBranchId,
-                resultBranchName: document.branches[proposal.resultBranchId]?.name ?? "",
-              }
-            : {
-                id: proposal.id,
-                status: proposal.status,
-                unresolvedConflictCount: null,
-                ready: null,
-                leftBranchId: proposal.leftBranchId,
-                leftBranchName: document.branches[proposal.leftBranchId]?.name ?? "",
-                rightBranchId: proposal.rightBranchId,
-                rightBranchName: document.branches[proposal.rightBranchId]?.name ?? "",
-              }
-        ),
-      ),
-  };
 }

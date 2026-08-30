@@ -130,6 +130,7 @@ const revisions: Record<string, SchemaRevision> = {
     parentIds: [],
     snapshot: commerceValidatedSnapshot,
     evidence: { kind: "import" },
+    message: "Import PostgreSQL schema",
     createdAt: "2026-08-25T00:00:00.000Z",
   },
   [commerceProjectIds.leftRevision]: {
@@ -137,6 +138,7 @@ const revisions: Record<string, SchemaRevision> = {
     parentIds: [commerceProjectIds.baseRevision],
     snapshot: validated(checkoutSnapshot),
     evidence: { kind: "operation", operation: { kind: "remove-object", objectId: commerceIds.orderStatus } },
+    message: "Remove orders.status",
     createdAt: "2026-08-25T00:01:00.000Z",
   },
   [commerceProjectIds.rightRevision]: {
@@ -151,6 +153,7 @@ const revisions: Record<string, SchemaRevision> = {
         index: reportingSnapshot.objects[orderStatusIndexId] as Extract<DatabaseObject, { kind: "index" }>,
       },
     },
+    message: "Add orders_status_idx",
     createdAt: "2026-08-25T00:02:00.000Z",
   },
 };
@@ -167,6 +170,7 @@ export const commerceProjectDocument: ProjectDocumentV1 = {
   name: "Doppler Commerce Demo",
   createdAt: "2026-08-25T00:00:00.000Z",
   updatedAt: "2026-08-25T00:02:00.000Z",
+  defaultTargetBranchId: commerceProjectIds.mainBranch,
   revisions,
   branches,
   proposals: {},

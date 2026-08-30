@@ -35,6 +35,11 @@ export interface ImportSqlInput {
 
 export interface ImportedPostgresSchema {
   readonly snapshot: ValidatedSchemaSnapshot;
+  readonly objectRanges: readonly {
+    readonly objectId: ObjectId;
+    readonly from: number;
+    readonly to: number;
+  }[];
 }
 
 export type ImportSqlResult =
@@ -155,6 +160,47 @@ function allocateSchemaIds(
       indexObjectIds,
     },
   };
+}
+
+function assembleObjectRanges(
+  schema: EligiblePostgresSchema,
+  ids: AllocatedSchemaIds,
+): readonly {
+  readonly objectId: ObjectId;
+  readonly from: number;
+  readonly to: number;
+}[] {
+  const ranges: {
+    readonly objectId: ObjectId;
+    readonly from: number;
+    readonly to: number;
+  }[] = [];
+  const push = (
+    objectId: ObjectId | undefined,
+    range: { readonly from: number; readonly to: number } | null | undefined,
+  ) => {
+    if (!objectId || !range || range.from >= range.to) return;
+    ranges.push({ objectId, from: range.from, to: range.to });
+  };
+
+  for (const statement of schema.statements) {
+    if (statement.kind === "table") {
+      const tableId = ids.tableObjectIds.get(statement);
+      push(tableId, statement.sourceRange);
+      for (const column of statement.columns) {
+        push(ids.columnObjectIds.get(column), column.sourceRange ?? statement.sourceRange);
+      }
+      for (const constraint of statement.constraints) {
+        push(
+          ids.constraintObjectIds.get(constraint),
+          constraint.sourceRange ?? statement.sourceRange,
+        );
+      }
+      continue;
+    }
+    push(ids.indexObjectIds.get(statement), statement.sourceRange);
+  }
+  return ranges;
 }
 
 function assembleSnapshot(
@@ -302,7 +348,7 @@ export async function importSql(input: ImportSqlInput): Promise<ImportSqlResult>
     return { ok: false, problems: [parsed.problem] };
   }
 
-  const eligible = evaluatePostgresEligibility(parsed.value);
+  const eligible = evaluatePostgresEligibility(parsed.value, input.sql);
   if (!eligible.ok) {
     return { ok: false, problems: eligible.problems };
   }
@@ -318,6 +364,7 @@ export async function importSql(input: ImportSqlInput): Promise<ImportSqlResult>
   }
 
   const assembled = assembleSnapshot(eligible.value, allocated.value);
+  const objectRanges = assembleObjectRanges(eligible.value, allocated.value);
   const invariantProblems = validatePostgresInvariants(
     [assembled],
     objectKindRegistry,
@@ -335,7 +382,7 @@ export async function importSql(input: ImportSqlInput): Promise<ImportSqlResult>
     assembled,
   );
   return validated.ok
-    ? { ok: true, value: { snapshot: validated.value } }
+    ? { ok: true, value: { snapshot: validated.value, objectRanges } }
     : {
         ok: false,
         problems: [

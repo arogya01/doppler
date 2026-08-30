@@ -94,6 +94,10 @@ export {
   type PairObjectIdentityInput,
 } from "./identity-pairing";
 export {
+  type IdentityDecision,
+  type IdentityPairRef,
+} from "./identity-decision";
+export {
   buildSemanticInvariantProof,
   validateSemanticInvariants,
   type SemanticInvariantProof,
@@ -107,6 +111,7 @@ export {
   type Branch,
   type BranchKeyMismatchProblem,
   type BlankBranchNameProblem,
+  type BlankRevisionMessageProblem,
   type DuplicateParentRevisionProblem,
   type DuplicateBranchNameProblem,
   type EvidenceParentCountMismatchProblem,
@@ -122,6 +127,7 @@ export {
   type MissingParentRevisionProblem,
   type NoMergeBaseProblem,
   type OperationRevisionEvidence,
+  type SqlRevisionEvidence,
   type RevisionEvidence,
   type RevisionKeyMismatchProblem,
   type RevisionCycleProblem,

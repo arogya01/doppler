@@ -7,10 +7,10 @@ import { ProofDetails } from "./ProofDetails";
 import { SnapshotOutline } from "./SnapshotOutline";
 
 interface MergeReviewViewProps {
-  readonly view: Extract<WorkspaceView, { kind: "review" }>;
+  readonly view: Extract<WorkspaceView, { kind: "merge-request" }>;
   readonly pending: boolean;
   readonly onResolve: (resolution: ConflictResolution) => void;
-  readonly onFinalize: (branchName: string) => void;
+  readonly onFinalize: () => void;
 }
 
 type Filter = "all" | "unresolved" | "automatic";
@@ -109,7 +109,7 @@ export function MergeReviewView({
         <div>
           <p className="section-label">Pinned merge proposal</p>
           <div className="review-title-row">
-            <h1 id="review-heading">{view.leftBranchName} + {view.rightBranchName}</h1>
+            <h1 id="review-heading">{view.sourceBranchName} {"->"} {view.targetBranchName}</h1>
             <span className={view.ready ? "badge badge-resolved" : "badge badge-unresolved"}>
               {view.ready ? "Ready" : `${unresolvedCount} decision${unresolvedCount === 1 ? "" : "s"}`}
             </span>
@@ -125,12 +125,12 @@ export function MergeReviewView({
             <dd className="font-mono">{view.baseRevisionId}</dd>
           </div>
           <div>
-            <dt>{view.leftBranchName}</dt>
-            <dd className="font-mono">{view.leftRevisionId}</dd>
+            <dt>{view.targetBranchName}</dt>
+            <dd className="font-mono">{view.targetRevisionId}</dd>
           </div>
           <div>
-            <dt>{view.rightBranchName}</dt>
-            <dd className="font-mono">{view.rightRevisionId}</dd>
+            <dt>{view.sourceBranchName}</dt>
+            <dd className="font-mono">{view.sourceRevisionId}</dd>
           </div>
         </dl>
       </header>
@@ -215,8 +215,8 @@ export function MergeReviewView({
                 <h2 id="decision-heading">{selectedProof.conclusion}</h2>
                 <BranchIntentionComparison
                   proof={selectedProof}
-                  leftName={view.leftBranchName}
-                  rightName={view.rightBranchName}
+                  leftName={view.targetBranchName}
+                  rightName={view.sourceBranchName}
                 />
 
                 {conflict ? (
@@ -239,13 +239,13 @@ export function MergeReviewView({
                     <h3 id="resolution-heading">Choose the intended result</h3>
                     <p>This changes the proposed snapshot only. The pinned branches stay unchanged.</p>
                     <div className="resolution-group" role="group" aria-label="Resolve conflict">
-                      <button type="button" className="resolution-button" aria-label={`Use ${view.leftBranchName} branch`} disabled={pending} onClick={() => onResolve({ kind: "use-left", conflictId: conflict.id })}>
-                        <strong>Use {view.leftBranchName} branch</strong>
-                        <span>Keep the {view.leftBranchName} intention.</span>
+                      <button type="button" className="resolution-button" aria-label={`Use ${view.targetBranchName} branch`} disabled={pending} onClick={() => onResolve({ kind: "use-left", conflictId: conflict.id })}>
+                        <strong>Use {view.targetBranchName} branch</strong>
+                        <span>Keep the {view.targetBranchName} intention.</span>
                       </button>
-                      <button type="button" className="resolution-button" aria-label={`Use ${view.rightBranchName} branch`} disabled={pending} onClick={() => onResolve({ kind: "use-right", conflictId: conflict.id })}>
-                        <strong>Use {view.rightBranchName} branch</strong>
-                        <span>Keep the {view.rightBranchName} intention.</span>
+                      <button type="button" className="resolution-button" aria-label={`Use ${view.sourceBranchName} branch`} disabled={pending} onClick={() => onResolve({ kind: "use-right", conflictId: conflict.id })}>
+                        <strong>Use {view.sourceBranchName} branch</strong>
+                        <span>Keep the {view.sourceBranchName} intention.</span>
                       </button>
                       <button type="button" className="resolution-button" aria-label="Keep base" disabled={pending} onClick={() => onResolve({ kind: "keep-base", conflictId: conflict.id })}>
                         <strong>Keep base</strong>
@@ -257,7 +257,7 @@ export function MergeReviewView({
               </article>
 
               <div className="evidence-grid">
-                <ProofDetails proof={selectedProof} leftName={view.leftBranchName} rightName={view.rightBranchName} />
+                <ProofDetails proof={selectedProof} leftName={view.targetBranchName} rightName={view.sourceBranchName} />
                 <ConsumerEvidence evidence={view.consumerEvidence} proofObjectIds={selectedProof.objectIds} />
               </div>
             </>
@@ -284,10 +284,9 @@ export function MergeReviewView({
       <dialog ref={finalizeDialogRef} className="finalize-dialog" aria-labelledby="finalize-dialog-heading" aria-describedby="finalize-dialog-description">
         <form method="dialog" onSubmit={(event) => {
           event.preventDefault();
-          const branchName = resultBranchName.trim();
-          if (branchName.length === 0 || pending) return;
+          if (resultBranchName.trim().length === 0 || pending) return;
           closeFinalizeDialog();
-          onFinalize(branchName);
+          onFinalize();
         }}>
           <div className="dialog-heading">
             <h2 id="finalize-dialog-heading">Create result branch</h2>

@@ -595,6 +595,7 @@ function appendBranchHistory(input: {
       parentIds: [parentRevisionId],
       snapshot,
       evidence: { kind: "operation", operation },
+      message: `Apply ${operation.kind}`,
       createdAt: `2026-08-25T00:${String(proofRevisionMinute).padStart(2, "0")}:00.000Z`,
     };
     proofRevisionMinute += 1;

@@ -61,6 +61,7 @@ function revision(
       parentIds: [],
       snapshot,
       evidence: { kind: "import" },
+      message: "Import PostgreSQL schema",
       createdAt: "2026-08-25T00:00:00.000Z",
     };
   }
@@ -77,6 +78,7 @@ function revision(
         leftRevisionId: parentIds[0]!,
         rightRevisionId: parentIds[1]!,
       },
+      message: "Merge schema",
       createdAt: "2026-08-25T00:00:00.000Z",
     };
   }
@@ -106,6 +108,7 @@ function operationRevision(
       kind: "operation",
       operation: { kind: "remove-object", objectId: objectId(`object_${idValue}`) },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:01.000Z",
   };
 }
@@ -127,6 +130,7 @@ function mergeRevision(
       leftRevisionId,
       rightRevisionId,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   };
 }
@@ -149,6 +153,7 @@ function linearHistory(length: number): {
             parentIds: [],
             snapshot,
             evidence: { kind: "import" },
+            message: "Import PostgreSQL schema",
             createdAt: "2026-08-25T00:00:00.000Z",
           }
         : operationRevision(
@@ -160,6 +165,51 @@ function linearHistory(length: number): {
 
   return { revisions: registry, ids };
 }
+
+test("sql evidence is a one-parent revision with a message", () => {
+  const child: SchemaRevision = {
+    id: revisionId("revision_sql"),
+    parentIds: [revisionId("revision_root")],
+    snapshot: snapshotWithTable("orders"),
+    evidence: {
+      kind: "sql",
+      sql: 'CREATE TABLE "public"."orders" ();',
+      identityDecisions: [],
+    },
+    message: "Add orders",
+    createdAt: "2026-08-29T00:00:00.000Z",
+  };
+  const root: SchemaRevision = {
+    id: revisionId("revision_root"),
+    parentIds: [],
+    snapshot,
+    evidence: { kind: "import" },
+    message: "Import PostgreSQL schema",
+    createdAt: "2026-08-29T00:00:00.000Z",
+  };
+  const result = validateHistory(
+    { [root.id]: root, [child.id]: child },
+    { [branchId("main")]: { id: branchId("main"), name: "main", headRevisionId: child.id } },
+  );
+  expect(result.ok).toBe(true);
+});
+
+test("history validation rejects a blank revision message", () => {
+  const root: SchemaRevision = {
+    id: revisionId("revision_root"),
+    parentIds: [],
+    snapshot,
+    evidence: { kind: "import" },
+    message: "   ",
+    createdAt: "2026-08-29T00:00:00.000Z",
+  };
+  expect(validateHistory({ [root.id]: root }, {})).toEqual({
+    ok: false,
+    problems: [
+      { kind: "blank-revision-message", revisionId: root.id },
+    ],
+  });
+});
 
 test("finds the unique nearest shared ancestor", () => {
   const root = revision("root", []);
@@ -252,6 +302,7 @@ test("history validation reports a missing parent without throwing", () => {
         objectId: revisionId("object") as never,
       },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:00.000Z",
   } as const satisfies SchemaRevision;
 
@@ -320,6 +371,7 @@ test("history validation requires evidence to match the exact parent count", () 
     parentIds: [root.id],
     snapshot,
     evidence: { kind: "import" },
+    message: "Import PostgreSQL schema",
     createdAt: "2026-08-25T00:00:00.000Z",
   } as unknown as SchemaRevision;
 
@@ -346,6 +398,7 @@ test("history validation checks operation and merge evidence parent counts", () 
       kind: "operation",
       operation: { kind: "remove-object", objectId: objectId("unused") },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:00.000Z",
   } as unknown as SchemaRevision;
   const mergeInvalid = {
@@ -359,6 +412,7 @@ test("history validation checks operation and merge evidence parent counts", () 
       leftRevisionId: root.id,
       rightRevisionId: root.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:00.000Z",
   } as unknown as SchemaRevision;
 
@@ -398,6 +452,7 @@ test("merge evidence parent order must be exactly left then right", () => {
       leftRevisionId: left.id,
       rightRevisionId: right.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   } as const satisfies SchemaRevision;
 
@@ -431,6 +486,7 @@ test("merge evidence rejects an unrelated pinned base", () => {
       leftRevisionId: left.id,
       rightRevisionId: right.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   } as const satisfies SchemaRevision;
 
@@ -465,6 +521,7 @@ test("merge-base queries reject invalid merge provenance in referenced history",
       leftRevisionId: left.id,
       rightRevisionId: right.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   } as const satisfies SchemaRevision;
 
@@ -502,6 +559,7 @@ test("merge evidence requires every pinned revision to exist", () => {
       leftRevisionId: left.id,
       rightRevisionId: missing,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   } as const satisfies SchemaRevision;
 
@@ -537,6 +595,7 @@ test("merge evidence preserves a structured no-base failure", () => {
       leftRevisionId: left.id,
       rightRevisionId: right.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   } as const satisfies SchemaRevision;
 
@@ -575,6 +634,7 @@ test("merge evidence preserves a structured ambiguous-base failure", () => {
       leftRevisionId: ancestorA.id,
       rightRevisionId: ancestorB.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   } as const satisfies SchemaRevision;
   const right = {
@@ -588,6 +648,7 @@ test("merge evidence preserves a structured ambiguous-base failure", () => {
       leftRevisionId: ancestorB.id,
       rightRevisionId: ancestorA.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:02.000Z",
   } as const satisfies SchemaRevision;
   const final = {
@@ -601,6 +662,7 @@ test("merge evidence preserves a structured ambiguous-base failure", () => {
       leftRevisionId: left.id,
       rightRevisionId: right.id,
     },
+    message: "Merge schema",
     createdAt: "2026-08-25T00:00:03.000Z",
   } as const satisfies SchemaRevision;
 
@@ -631,6 +693,7 @@ test("history validation rejects revision cycles deterministically", () => {
       kind: "operation",
       operation: { kind: "remove-object", objectId: objectId("old_a") },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:00.000Z",
   } as const satisfies SchemaRevision;
   const b = {
@@ -641,6 +704,7 @@ test("history validation rejects revision cycles deterministically", () => {
       kind: "operation",
       operation: { kind: "remove-object", objectId: objectId("old_b") },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:00.000Z",
   } as const satisfies SchemaRevision;
 
@@ -789,6 +853,7 @@ test("history validation rejects an empty operation revision", () => {
       kind: "operation",
       operation: { kind: "remove-object", objectId: objectId("unused") },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:01.000Z",
   } as const satisfies SchemaRevision;
 
@@ -845,6 +910,7 @@ test("merge-base discovery refuses invalid history before traversal", () => {
       kind: "operation",
       operation: { kind: "remove-object", objectId: objectId("old") },
     },
+    message: "Apply schema operation",
     createdAt: "2026-08-25T00:00:01.000Z",
   } as const satisfies SchemaRevision;
 

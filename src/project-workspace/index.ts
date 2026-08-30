@@ -8,6 +8,7 @@ export {
   type InvalidRevisionSnapshotProblem,
   type MissingProposalRevisionProblem,
   type MissingProposalBranchProblem,
+  type MissingDefaultTargetBranchProblem,
   type InvalidProposalBranchLinkProblem,
   type MissingMergeProposalProblem,
   type MergeProposalFinalizationMismatchProblem,
@@ -26,7 +27,6 @@ export {
 } from "./workspace";
 export {
   type ProjectWorkspace,
-  type ProjectBranchView,
   type ProposalSummary,
   type WorkspaceCommand,
   type WorkspaceExportView,
@@ -35,9 +35,48 @@ export {
   type WorkspaceView,
 } from "./commands";
 export {
+  abbreviatedRevisionId,
+  formatAge,
+  type ContinueWorkingCard,
+} from "./project-home";
+export {
   validateProjectDocumentIntegrity,
   type InvalidStoredOperationRevisionProblem,
   type InvalidStoredProposalProblem,
+  type InvalidStoredSqlRevisionProblem,
   type ProjectIntegrityProblem,
   type ProjectIntegrityResult,
 } from "./project-integrity";
+export {
+  blockerSentence,
+  isWorkingBufferOutOfDate,
+  parseWorkingBuffer,
+  workingBufferKey,
+  type EditorSelection,
+  type ObjectSqlRange,
+  type RevisionBlocker,
+  type WorkbenchPaneLayout,
+  type WorkingBufferAnalysis,
+  type WorkingBufferRecord,
+  type WorkingBufferState,
+  type WorkingDiagnostic,
+} from "./working-buffer";
+export {
+  reconcileCandidateSnapshot,
+  type IdentityQuestion,
+  type ReconcileCandidateInput,
+  type ReconciledCandidate,
+} from "./identity-reconciliation";
+export {
+  analyzeWorkingBuffer,
+  type AnalyzeWorkingBufferInput,
+} from "./analyze-working-buffer";
+export {
+  branchRelation,
+  type BranchRelation,
+} from "./branch-relation";
+export {
+  mergeRequestStatusLabel,
+  mergeRequestUiStatus,
+  type MergeRequestUiStatus,
+} from "./merge-request-status";

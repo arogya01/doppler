@@ -7,10 +7,16 @@ export interface UnsupportedConstructProblem {
   readonly construct: string;
 }
 
+export interface SourceRange {
+  readonly from: number;
+  readonly to: number;
+}
+
 export interface NormalizedColumn {
   readonly name: string;
   readonly dataType: SupportedDataType;
   readonly nullable: boolean;
+  readonly sourceRange?: SourceRange | null;
 }
 
 export type NormalizedConstraint =
@@ -18,6 +24,7 @@ export type NormalizedConstraint =
       readonly kind: "primary-key" | "unique-constraint";
       readonly name: string;
       readonly columnNames: readonly string[];
+      readonly sourceRange?: SourceRange | null;
     }
   | {
       readonly kind: "foreign-key";
@@ -26,6 +33,7 @@ export type NormalizedConstraint =
       readonly referencedNamespace: string;
       readonly referencedTableName: string;
       readonly referencedColumnNames: readonly string[];
+      readonly sourceRange?: SourceRange | null;
     };
 
 export interface NormalizedTable {
@@ -34,6 +42,7 @@ export interface NormalizedTable {
   readonly name: string;
   readonly columns: readonly NormalizedColumn[];
   readonly constraints: readonly NormalizedConstraint[];
+  readonly sourceRange?: SourceRange | null;
 }
 
 export interface NormalizedIndex {
@@ -43,6 +52,7 @@ export interface NormalizedIndex {
   readonly tableName: string;
   readonly columnNames: readonly string[];
   readonly unique: boolean;
+  readonly sourceRange?: SourceRange | null;
 }
 
 export interface EligiblePostgresSchema {
@@ -62,6 +72,7 @@ interface NormalizedAlterForeignKey {
     { readonly kind: "foreign-key" }
   >;
   readonly path: string;
+  readonly sourceRange?: SourceRange | null;
 }
 
 export type NormalizedSchemaObject =
@@ -972,8 +983,36 @@ function applyPostgresNamingPolicy(
   };
 }
 
+function rawStmtFields(value: unknown): JsonObject | undefined {
+  const direct = object(value);
+  if (direct && (direct.stmt !== undefined || direct.stmt_location !== undefined)) {
+    return direct;
+  }
+  return wrapped(value, "RawStmt");
+}
+
+function statementRange(
+  rawStatementValue: unknown,
+  sql: string,
+  nextLocation: number | undefined,
+): SourceRange | null {
+  const raw = rawStmtFields(rawStatementValue);
+  const from =
+    typeof raw?.stmt_location === "number" ? raw.stmt_location : null;
+  if (from === null) return null;
+  const statedLen = typeof raw?.stmt_len === "number" ? raw.stmt_len : 0;
+  const to =
+    statedLen > 0
+      ? from + statedLen
+      : nextLocation !== undefined
+        ? nextLocation
+        : sql.length;
+  return from < to ? { from, to } : null;
+}
+
 export function evaluatePostgresEligibility(
   document: ParsedPostgresDocument,
+  sql = "",
 ):
   | { readonly ok: true; readonly value: EligiblePostgresSchema }
   | {
@@ -987,29 +1026,45 @@ export function evaluatePostgresEligibility(
     | NormalizedAlterForeignKey
   )[] = [];
   const root = object(document);
+  const rawStatements = array(root?.stmts);
 
-  for (const [statementIndex, rawStatementValue] of array(root?.stmts).entries()) {
+  for (const [statementIndex, rawStatementValue] of rawStatements.entries()) {
     const statementPath = `stmts[${statementIndex}].stmt`;
-    const statement = object(object(rawStatementValue)?.stmt);
+    const raw = rawStmtFields(rawStatementValue);
+    const statement = object(raw?.stmt) ?? object(object(rawStatementValue)?.stmt);
+    const nextRaw = rawStmtFields(rawStatements[statementIndex + 1]);
+    const nextLocation =
+      typeof nextRaw?.stmt_location === "number"
+        ? nextRaw.stmt_location
+        : undefined;
+    const sourceRange = statementRange(rawStatementValue, sql, nextLocation);
     const createTable = object(statement?.CreateStmt);
     const createIndex = object(statement?.IndexStmt);
     const alterTable = object(statement?.AlterTableStmt);
 
     if (createTable) {
-      statements.push(
-        normalizeCreateTable(createTable, `${statementPath}.CreateStmt`, problems),
-      );
+      statements.push({
+        ...normalizeCreateTable(createTable, `${statementPath}.CreateStmt`, problems),
+        sourceRange,
+      });
     } else if (createIndex) {
-      statements.push(
-        normalizeCreateIndex(createIndex, `${statementPath}.IndexStmt`, problems),
-      );
+      statements.push({
+        ...normalizeCreateIndex(createIndex, `${statementPath}.IndexStmt`, problems),
+        sourceRange,
+      });
     } else if (alterTable) {
       const normalized = normalizeAlterForeignKey(
         alterTable,
         `${statementPath}.AlterTableStmt`,
         problems,
       );
-      if (normalized) statements.push(normalized);
+      if (normalized) {
+        statements.push({
+          ...normalized,
+          sourceRange,
+          constraint: { ...normalized.constraint, sourceRange },
+        });
+      }
     } else {
       const construct = Object.keys(statement ?? {})[0] || "unknown statement";
       problems.push({

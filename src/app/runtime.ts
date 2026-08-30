@@ -1,5 +1,6 @@
 import {
   branchId,
+  objectId,
   projectId,
   proposalId,
   revisionId,
@@ -8,13 +9,13 @@ import {
 export interface WorkspaceRuntime {
   readonly now: () => string;
   readonly proposalId: () => ReturnType<typeof proposalId>;
-  readonly resultBranchId: () => ReturnType<typeof branchId>;
   readonly resultRevisionId: () => ReturnType<typeof revisionId>;
   readonly importProjectId: () => ReturnType<typeof projectId>;
   readonly importRevisionId: () => ReturnType<typeof revisionId>;
   readonly importBranchId: () => ReturnType<typeof branchId>;
   readonly branchId: () => ReturnType<typeof branchId>;
   readonly revisionId: () => ReturnType<typeof revisionId>;
+  readonly objectId: () => ReturnType<typeof objectId>;
 }
 
 type NextUuid = () => string;
@@ -26,12 +27,12 @@ export function createBrowserRuntime(
   return {
     now,
     proposalId: () => proposalId(`proposal_${nextUuid()}`),
-    resultBranchId: () => branchId(`branch_${nextUuid()}`),
     resultRevisionId: () => revisionId(`revision_${nextUuid()}`),
     importProjectId: () => projectId(`project_${nextUuid()}`),
     importRevisionId: () => revisionId(`revision_${nextUuid()}`),
     importBranchId: () => branchId(`branch_${nextUuid()}`),
     branchId: () => branchId(`branch_${nextUuid()}`),
     revisionId: () => revisionId(`revision_${nextUuid()}`),
+    objectId: () => objectId(`object_${nextUuid()}`),
   };
 }

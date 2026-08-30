@@ -18,13 +18,39 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
   const [announcement, setAnnouncement] = useState("");
   const [fatal, setFatal] = useState<SafeDiagnostic | null>(null);
   const active = useRef(false);
+  const inFlight = useRef<WorkspaceCommand | null>(null);
+  const queued = useRef<WorkspaceCommand | null>(null);
 
   async function run(command: WorkspaceCommand) {
-    if (active.current) return;
+    if (active.current) {
+      const current = inFlight.current;
+      if (
+        command.kind === "save-working-buffer" &&
+        (current?.kind === "create-revision" ||
+          current?.kind === "discard-working-buffer" ||
+          current?.kind === "branch-from-working-buffer")
+      ) {
+        return;
+      }
+      if (
+        command.kind !== "save-working-buffer" &&
+        current?.kind === command.kind
+      ) {
+        return;
+      }
+      queued.current = command;
+      return;
+    }
     active.current = true;
+    inFlight.current = command;
     setPending(true);
     setLastCommand(command);
     setProblems([]);
+    if (command.kind === "create-revision") {
+      setAnnouncement("Creating revision.");
+    } else if (command.kind === "finalize-merge") {
+      setAnnouncement("Merging schema.");
+    }
     try {
       if (!workspace) {
         setProblems([
@@ -41,7 +67,13 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
       if (result.ok) {
         setView(result.view);
         setProblems([]);
-        setAnnouncement("Workspace updated.");
+        if (command.kind === "create-revision") {
+          setAnnouncement("Revision created.");
+        } else if (command.kind === "finalize-merge") {
+          setAnnouncement("Schema merged.");
+        } else {
+          setAnnouncement("Workspace updated.");
+        }
       } else {
         setProblems(result.problems);
         setAnnouncement("The action needs attention.");
@@ -51,7 +83,14 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
       setAnnouncement("The workspace stopped unexpectedly.");
     } finally {
       active.current = false;
-      setPending(false);
+      inFlight.current = null;
+      const next = queued.current;
+      queued.current = null;
+      if (next) {
+        await run(next);
+      } else {
+        setPending(false);
+      }
     }
   }
 
@@ -59,6 +98,7 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
     view,
     problems,
     pending,
+    lastCommand,
     announcement,
     fatal,
     run,
