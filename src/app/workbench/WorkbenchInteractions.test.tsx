@@ -1,14 +1,27 @@
 import { EditorView } from "@codemirror/view";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { StrictMode, useState, type ComponentProps } from "react";
 import { expect, test, vi } from "vitest";
 import {
   commerceIds,
   commerceProjectIds,
   commerceValidatedSnapshot,
 } from "../../fixtures/commerce-project";
-import type { WorkspaceView } from "../../project-workspace/commands";
+import { postgresSchema } from "../../postgres-schema";
+import type {
+  ProjectWorkspace,
+  WorkspaceCommand,
+  WorkspaceResult,
+  WorkspaceView,
+} from "../../project-workspace/commands";
 import type { IdentityQuestion } from "../../project-workspace/identity-reconciliation";
 import type {
   WorkingBufferAnalysis,
@@ -21,6 +34,7 @@ import {
   revisionId,
   type ObjectId,
 } from "../../semantic-engine";
+import { App } from "../App";
 import { Explorer } from "./Explorer";
 import { SqlEditor } from "./SqlEditor";
 import { WorkbenchView } from "./WorkbenchView";
@@ -192,11 +206,17 @@ function workbenchView(
 function WorkbenchHarness({
   diagnostics = [],
   view,
-  onSaveWorkingBuffer = vi.fn(),
+  onSaveWorkingBuffer = vi.fn(async () => true),
+  onCreateRevision = vi.fn(),
 }: {
   readonly diagnostics?: readonly WorkingDiagnostic[];
   readonly view?: Workbench;
-  readonly onSaveWorkingBuffer?: () => void;
+  readonly onSaveWorkingBuffer?: ComponentProps<
+    typeof WorkbenchView
+  >["onSaveWorkingBuffer"];
+  readonly onCreateRevision?: ComponentProps<
+    typeof WorkbenchView
+  >["onCreateRevision"];
 }) {
   return (
     <WorkbenchView
@@ -204,7 +224,7 @@ function WorkbenchHarness({
       pending={false}
       creatingRevision={false}
       onSaveWorkingBuffer={onSaveWorkingBuffer}
-      onCreateRevision={vi.fn()}
+      onCreateRevision={onCreateRevision}
       onOpenWorkbench={vi.fn()}
       onApplySchemaAction={vi.fn()}
       onOpenMergeRequest={vi.fn()}
@@ -216,6 +236,38 @@ function WorkbenchHarness({
       nextObjectId={() => objectId("object_next")}
     />
   );
+}
+
+function workbenchViewWithValidChanges(): Workbench {
+  const view = workbenchView();
+  const addedIndex = commerceValidatedSnapshot.objects[commerceIds.customersNameIndex];
+  if (!addedIndex) throw new Error("Expected customers name index fixture");
+  return {
+    ...view,
+    analysis: {
+      ...view.analysis,
+      state: "valid-working-changes",
+      changeCount: 1,
+      candidateSnapshot: commerceValidatedSnapshot,
+      workingChanges: {
+        base: commerceValidatedSnapshot,
+        target: commerceValidatedSnapshot,
+        changes: [
+          {
+            kind: "added",
+            objectId: commerceIds.customersNameIndex,
+            objectKind: "index",
+            address: ["public", "customers_name_idx"],
+            target: addedIndex,
+          },
+        ],
+      },
+      migrationSql:
+        'CREATE INDEX "customers_name_idx" ON "public"."customers" ("name");',
+      migrationBlocker: null,
+      revisionBlockers: [],
+    },
+  };
 }
 
 function editorView(): EditorView {
@@ -338,6 +390,28 @@ test("CodeMirror restores and clamps saved selection with fractional scroll", ()
   expect(view.state.selection.main.to).toBe(4);
 });
 
+test("CodeMirror restores saved selection after StrictMode recreates the editor", () => {
+  render(
+    <StrictMode>
+      <SqlEditor
+        sql={sql}
+        readOnly={false}
+        diagnostics={[]}
+        objectRanges={[]}
+        selectedObjectId={null}
+        savedSelection={{ from: 8, to: 13, scrollTop: 17.75 }}
+        baseSql={sql}
+        snapshot={commerceValidatedSnapshot}
+        onChange={vi.fn()}
+      />
+    </StrictMode>,
+  );
+
+  expect(editorView().state.selection.main.from).toBe(8);
+  expect(editorView().state.selection.main.to).toBe(13);
+  expect(editorView().scrollDOM.scrollTop).toBe(17.75);
+});
+
 test("workbench restores editor state from its working buffer record", () => {
   const view = workbenchView();
   render(
@@ -426,6 +500,47 @@ test("identity-question diagnostics select the candidate object's SQL", async ()
   expect(screen.getByRole("textbox", { name: "schema.sql" })).toHaveFocus();
 });
 
+test("astral text keeps parser diagnostics aligned with CodeMirror offsets", async () => {
+  const astralSql = "😀\0CREATE TABLE t (a integer);";
+  const parsed = await postgresSchema.importSql({
+    sql: astralSql,
+    nextId: () => objectId("unused"),
+  });
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  const problem = parsed.problems[0];
+  if (!problem || problem.kind !== "sql-syntax") {
+    throw new Error("Expected SQL syntax diagnostic");
+  }
+  const view = workbenchView([problem]);
+  render(
+    <WorkbenchHarness
+      view={{
+        ...view,
+        baseSql: astralSql,
+        branchHeadSql: astralSql,
+        analysis: {
+          ...view.analysis,
+          buffer: { ...view.analysis.buffer, sql: astralSql },
+          objectRanges: [],
+        },
+      }}
+    />,
+  );
+
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
+  await user.click(
+    screen.getByRole("button", {
+      name: "Jump to SQL for SQL parsing failed.",
+    }),
+  );
+
+  expect(editorView().state.selection.main.from).toBe(2);
+  expect(editorView().state.selection.main.to).toBe(3);
+  expect(editorView().state.sliceDoc(2, 3)).toBe("\0");
+});
+
 test("diagnostics without a source range or object remain static", async () => {
   const user = userEvent.setup();
   render(
@@ -484,7 +599,7 @@ test("selecting an object scrolls inside CodeMirror without document scrolling",
 
 test("workbench autosave coalesces pane changes and persists the final layout", () => {
   vi.useFakeTimers();
-  const onSaveWorkingBuffer = vi.fn();
+  const onSaveWorkingBuffer = vi.fn(async () => true);
   render(<WorkbenchHarness onSaveWorkingBuffer={onSaveWorkingBuffer} />);
   act(() => vi.advanceTimersByTime(150));
   onSaveWorkingBuffer.mockClear();
@@ -502,6 +617,142 @@ test("workbench autosave coalesces pane changes and persists the final layout", 
     }),
   );
   vi.useRealTimers();
+});
+
+test("workbench autosaves scroll-only editor state with fractional precision", () => {
+  vi.useFakeTimers();
+  try {
+    const onSaveWorkingBuffer = vi.fn(async () => true);
+    render(<WorkbenchHarness onSaveWorkingBuffer={onSaveWorkingBuffer} />);
+    act(() => vi.advanceTimersByTime(150));
+    onSaveWorkingBuffer.mockClear();
+
+    const view = editorView();
+    view.scrollDOM.scrollTop = 23.625;
+    fireEvent.scroll(view.scrollDOM);
+    act(() => vi.advanceTimersByTime(149));
+    expect(onSaveWorkingBuffer).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+
+    expect(onSaveWorkingBuffer).toHaveBeenCalledTimes(1);
+    expect(onSaveWorkingBuffer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        editorSelection: expect.objectContaining({ scrollTop: 23.625 }),
+      }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("equal-SQL branch switches reset branch-local editor, revision, message, and layout state", async () => {
+  const first = workbenchView();
+  const firstBranchId = branchId("branch_equal_first");
+  const secondBranchId = branchId("branch_equal_second");
+  const firstView: Workbench = {
+    ...first,
+    branchId: firstBranchId,
+    branchName: "first",
+    analysis: {
+      ...first.analysis,
+      buffer: {
+        ...first.analysis.buffer,
+        branchId: firstBranchId,
+        editorSelection: { from: 4, to: 8, scrollTop: 2.5 },
+        paneLayout: {
+          profile: "desktop",
+          explorerWidthPx: 176,
+          inspectorWidthPx: 264,
+          explorerCollapsed: false,
+          inspectorCollapsed: false,
+          mobileTab: "editor",
+        },
+      },
+    },
+  };
+  const secondView: Workbench = {
+    ...first,
+    branchId: secondBranchId,
+    branchName: "second",
+    analysis: {
+      ...first.analysis,
+      buffer: {
+        ...first.analysis.buffer,
+        branchId: secondBranchId,
+        editorSelection: { from: 15, to: 19, scrollTop: 9.75 },
+        paneLayout: {
+          profile: "desktop",
+          explorerWidthPx: 384,
+          inspectorWidthPx: 304,
+          explorerCollapsed: false,
+          inspectorCollapsed: false,
+          mobileTab: "inspector",
+        },
+      },
+    },
+  };
+  const { container, rerender } = render(<WorkbenchHarness view={firstView} />);
+  fireEvent.change(screen.getByLabelText("Revision message"), {
+    target: { value: "first branch draft" },
+  });
+  await userEvent.click(
+    screen.getByRole("button", { name: "Import schema" }),
+  );
+  expect(screen.getByText("Viewing revision Import schema")).toBeVisible();
+
+  rerender(<WorkbenchHarness view={secondView} />);
+
+  expect(screen.queryByText("Viewing revision Import schema")).toBeNull();
+  expect(screen.getByLabelText("Revision message")).toHaveValue("");
+  expect(editorView().state.selection.main.from).toBe(15);
+  expect(editorView().state.selection.main.to).toBe(19);
+  expect(editorView().scrollDOM.scrollTop).toBe(9.75);
+  expect(container.querySelector(".workbench-frame")).toHaveStyle({
+    gridTemplateColumns: "384px 4px minmax(0, 1fr) 4px 304px",
+  });
+});
+
+test("failed working-buffer save stops revision creation", async () => {
+  const commands: WorkspaceCommand[] = [];
+  const view = workbenchViewWithValidChanges();
+  const workspace = {
+    async execute(command: WorkspaceCommand): Promise<WorkspaceResult> {
+      commands.push(command);
+      if (command.kind === "save-working-buffer") {
+        return {
+          ok: false,
+          problems: [
+            {
+              kind: "persistence-problem",
+              operation: "save-working-buffer",
+              reason: "forced-save-failure",
+            },
+          ],
+        };
+      }
+      return { ok: true, view };
+    },
+  } satisfies ProjectWorkspace;
+  render(<App workspace={workspace} />);
+  fireEvent.click(screen.getByRole("button", { name: "Load demo project" }));
+  await screen.findByRole("button", { name: "Create revision" });
+  act(() => {
+    editorView().dispatch({ changes: { from: sql.length, insert: " " } });
+  });
+  fireEvent.change(screen.getByLabelText("Revision message"), {
+    target: { value: "Should not be created" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create revision" }));
+
+  await waitFor(() =>
+    expect(
+      commands.some((command) => command.kind === "save-working-buffer"),
+    ).toBe(true),
+  );
+  await screen.findByText("The action needs attention.");
+  expect(commands.some((command) => command.kind === "create-revision")).toBe(
+    false,
+  );
 });
 
 test("Escape closes the merge dialog and returns focus to its trigger", async () => {

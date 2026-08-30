@@ -288,8 +288,8 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
           creatingRevision={
             state.pending && state.lastCommand?.kind === "create-revision"
           }
-          onSaveWorkingBuffer={(input) =>
-            void state.run({
+          onSaveWorkingBuffer={async (input) => {
+            const result = await state.run({
               kind: "save-working-buffer",
               projectId: view.projectId,
               branchId: view.branchId,
@@ -298,8 +298,9 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
               editorSelection: input.editorSelection,
               paneLayout: input.paneLayout,
               updatedAt: runtime.now(),
-            })
-          }
+            });
+            return result?.ok === true;
+          }}
           onCreateRevision={(message) => {
             const timestamp = runtime.now();
             void state.run({

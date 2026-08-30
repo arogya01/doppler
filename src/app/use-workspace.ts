@@ -3,6 +3,7 @@ import type {
   ProjectWorkspace,
   WorkspaceCommand,
   WorkspaceProblem,
+  WorkspaceResult,
   WorkspaceView,
 } from "../project-workspace/commands";
 import {
@@ -21,7 +22,9 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
   const inFlight = useRef<WorkspaceCommand | null>(null);
   const queued = useRef<WorkspaceCommand | null>(null);
 
-  async function run(command: WorkspaceCommand) {
+  async function run(
+    command: WorkspaceCommand,
+  ): Promise<WorkspaceResult | undefined> {
     if (active.current) {
       const current = inFlight.current;
       if (
@@ -78,6 +81,7 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
         setProblems(result.problems);
         setAnnouncement("The action needs attention.");
       }
+      return result;
     } catch (error) {
       setFatal(safeDiagnosticFromError(error, command.kind));
       setAnnouncement("The workspace stopped unexpectedly.");

@@ -32,6 +32,19 @@ function samePaneLayout(
   );
 }
 
+function sameEditorSelection(
+  left: EditorSelection | null,
+  right: EditorSelection | null,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.from === right.from &&
+    left.to === right.to &&
+    left.scrollTop === right.scrollTop
+  );
+}
+
 export function useWorkbenchAutosave({
   buffer,
   branchId,
@@ -48,7 +61,9 @@ export function useWorkbenchAutosave({
   readonly pending: boolean;
   readonly creatingRevision: boolean;
   readonly selectedRevisionId: RevisionId | null;
-  readonly onSaveWorkingBuffer: (input: SaveWorkingBufferInput) => void;
+  readonly onSaveWorkingBuffer: (
+    input: SaveWorkingBufferInput,
+  ) => Promise<boolean>;
   readonly onExternalBufferChange: () => void;
 }) {
   const [sql, setSql] = useState(buffer.sql);
@@ -77,10 +92,16 @@ export function useWorkbenchAutosave({
 
   useEffect(() => {
     if (pending || creatingRevision || selectedRevisionId) return;
-    if (sql === buffer.sql && samePaneLayout(paneLayout, buffer.paneLayout)) return;
+    if (
+      sql === buffer.sql &&
+      sameEditorSelection(editorSelection, buffer.editorSelection) &&
+      samePaneLayout(paneLayout, buffer.paneLayout)
+    ) {
+      return;
+    }
     const timeout = window.setTimeout(() => {
       lastSavedSql.current = sql;
-      saveRef.current({
+      void saveRef.current({
         sql,
         identityDecisions: buffer.identityDecisions,
         editorSelection,
@@ -100,9 +121,9 @@ export function useWorkbenchAutosave({
     sql,
   ]);
 
-  const saveBeforeRevision = useCallback(() => {
-    if (sql === buffer.sql) return;
-    onSaveWorkingBuffer({
+  const saveBeforeRevision = useCallback(async () => {
+    if (sql === buffer.sql) return true;
+    return onSaveWorkingBuffer({
       sql,
       identityDecisions: buffer.identityDecisions,
       editorSelection,

@@ -775,7 +775,7 @@ test("clips generated index names to 63 UTF-8 bytes while preserving labels", as
 test.each([
   { sql: "\0CREATE TABLE t (a integer);", position: 0 },
   { sql: "CREATE TABLE t\0 (a integer);", position: 14 },
-  { sql: "😀\0CREATE TABLE t (a integer);", position: 1 },
+  { sql: "😀\0CREATE TABLE t (a integer);", position: 2 },
 ])("rejects an embedded NUL at position $position before parsing", async ({ sql, position }) => {
   let calls = 0;
   const result = await postgresSchema.importSql({

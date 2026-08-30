@@ -45,7 +45,9 @@ interface WorkbenchViewProps {
   readonly view: Workbench;
   readonly pending: boolean;
   readonly creatingRevision: boolean;
-  readonly onSaveWorkingBuffer: (input: SaveWorkingBufferInput) => void;
+  readonly onSaveWorkingBuffer: (
+    input: SaveWorkingBufferInput,
+  ) => Promise<boolean>;
   readonly onCreateRevision: (message: string) => void;
   readonly onOpenWorkbench: (branchId: BranchId) => void;
   readonly onApplySchemaAction: (operation: SchemaOperation) => void;
@@ -58,7 +60,16 @@ interface WorkbenchViewProps {
   readonly nextObjectId: () => ObjectId;
 }
 
-export function WorkbenchView({
+export function WorkbenchView(props: WorkbenchViewProps) {
+  return (
+    <WorkbenchController
+      key={`${props.view.projectId}:${props.view.branchId}`}
+      {...props}
+    />
+  );
+}
+
+function WorkbenchController({
   view,
   pending,
   creatingRevision,
@@ -420,8 +431,11 @@ export function WorkbenchView({
         message={message}
         onMessageChange={setMessage}
         onCreateRevision={() => {
-          saveBeforeRevision();
-          onCreateRevision(message);
+          void (async () => {
+            const saved = await saveBeforeRevision();
+            if (!saved) return;
+            onCreateRevision(message);
+          })();
         }}
         analysisBlockers={view.analysis.revisionBlockers}
         creatingRevision={creatingRevision}

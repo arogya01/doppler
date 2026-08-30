@@ -17,14 +17,8 @@ export type ParsedPostgresDocument = ParseResult17;
 let parser: PgParser<17> | undefined;
 
 function firstNulPosition(sql: string): number | undefined {
-  let position = 0;
-  for (const character of sql) {
-    if (character === "\0") {
-      return position;
-    }
-    position += 1;
-  }
-  return undefined;
+  const position = sql.indexOf("\0");
+  return position === -1 ? undefined : position;
 }
 
 function postgres17Parser(): PgParser<17> {

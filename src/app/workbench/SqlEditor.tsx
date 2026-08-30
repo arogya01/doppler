@@ -441,11 +441,23 @@ export function SqlEditor({
         openSearchPanel(view);
       }
     }
+    function onEditorScroll() {
+      if (applyingRef.current) return;
+      onChangeRef.current(
+        view.state.doc.toString(),
+        selectionFromView(view),
+      );
+    }
     window.addEventListener("keydown", onFindKey);
+    view.scrollDOM.addEventListener("scroll", onEditorScroll, {
+      passive: true,
+    });
     return () => {
       window.removeEventListener("keydown", onFindKey);
+      view.scrollDOM.removeEventListener("scroll", onEditorScroll);
       view.destroy();
       viewRef.current = null;
+      restoredInitialStateRef.current = false;
     };
     // Created once; sql/readOnly are synced through effects.
     // eslint-disable-next-line react-hooks/exhaustive-deps
