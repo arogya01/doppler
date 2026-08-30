@@ -6,6 +6,7 @@ import type {
 } from "../../project-workspace/working-buffer";
 import type {
   BranchId,
+  IdentityDecision,
   ObjectId,
   RevisionId,
   SchemaOperation,
@@ -13,6 +14,7 @@ import type {
 import { Explorer } from "./Explorer";
 import { Inspector, type InspectorTab } from "./Inspector";
 import { RevisionBar } from "./RevisionBar";
+import { changeObjectLabel, changeTypeLabel } from "./schema-tree";
 import { SqlEditor } from "./SqlEditor";
 
 type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
@@ -72,6 +74,9 @@ interface WorkbenchViewProps {
   readonly onOpenMergeRequest: (targetBranchId: BranchId) => void;
   readonly onExportSchema: (revisionId: RevisionId) => void;
   readonly onExportMigration: (fromRevisionId: RevisionId, toRevisionId: RevisionId) => void;
+  readonly onResolveIdentityQuestion: (decision: IdentityDecision) => void;
+  readonly onDiscardWorkingBuffer: () => void;
+  readonly onBranchFromWorkingBuffer: (name: string) => void;
   readonly nextObjectId: () => ObjectId;
 }
 
@@ -86,6 +91,9 @@ export function WorkbenchView({
   onOpenMergeRequest,
   onExportSchema,
   onExportMigration,
+  onResolveIdentityQuestion,
+  onDiscardWorkingBuffer,
+  onBranchFromWorkingBuffer,
   nextObjectId,
 }: WorkbenchViewProps) {
   const profile = useLayoutProfile();
@@ -98,6 +106,9 @@ export function WorkbenchView({
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("Changes");
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [branchFromOpen, setBranchFromOpen] = useState(false);
+  const [branchFromName, setBranchFromName] = useState("");
   const [mergeTargetId, setMergeTargetId] = useState<BranchId>(
     view.defaultTargetBranchId ?? view.branchId,
   );
@@ -364,6 +375,38 @@ export function WorkbenchView({
             Viewing revision {selectedRevision.message}
           </p>
         ) : null}
+        {view.analysis.outOfDate ? (
+          <div className="workbench-banner workbench-outdated">
+            <p>Out of date</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setCompareOpen(true)}
+              >
+                Compare with branch head
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={pending}
+                onClick={onDiscardWorkingBuffer}
+              >
+                Discard buffer
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setBranchFromName("");
+                  setBranchFromOpen(true);
+                }}
+              >
+                Create branch from buffer
+              </button>
+            </div>
+          </div>
+        ) : null}
         <SqlEditor
           sql={editorValue}
           readOnly={readOnly}
@@ -418,6 +461,7 @@ export function WorkbenchView({
           selectedRevision={selectedRevision}
           onExportSchema={onExportSchema}
           onExportMigration={onExportMigration}
+          onResolveIdentityQuestion={onResolveIdentityQuestion}
         />
       </aside>
 
@@ -441,6 +485,83 @@ export function WorkbenchView({
         creatingRevision={creatingRevision}
         pending={pending}
       />
+
+      {compareOpen ? (
+        <dialog className="new-branch-dialog" open aria-labelledby="compare-head-title">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              setCompareOpen(false);
+            }}
+          >
+            <h2 id="compare-head-title" className="section-title">
+              Compare with branch head
+            </h2>
+            <p className="muted-copy mt-2 text-sm">
+              Read-only comparison of the working buffer against the current branch head.
+            </p>
+            {view.headToBufferDiff ? (
+              <ul className="workbench-change-list mt-4">
+                {view.headToBufferDiff.changes.map((change, index) => (
+                  <li key={`${change.kind}:${change.objectId}:${index}`}>
+                    {changeObjectLabel(change, snapshot)} · {changeTypeLabel(change.kind)}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="workbench-empty mt-4">
+                The buffer cannot be compared until SQL parses into a snapshot.
+              </p>
+            )}
+            <div className="mt-5">
+              <button type="submit" className="secondary-button">
+                Close
+              </button>
+            </div>
+          </form>
+        </dialog>
+      ) : null}
+
+      {branchFromOpen ? (
+        <dialog className="new-branch-dialog" open aria-labelledby="branch-from-title">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!branchFromName.trim()) return;
+              onBranchFromWorkingBuffer(branchFromName.trim());
+              setBranchFromOpen(false);
+            }}
+          >
+            <h2 id="branch-from-title" className="section-title">
+              Create branch from buffer
+            </h2>
+            <label className="field-label mt-4 grid gap-2">
+              Branch name
+              <input
+                className="field"
+                value={branchFromName}
+                onChange={(event) => setBranchFromName(event.target.value)}
+              />
+            </label>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={pending || !branchFromName.trim()}
+              >
+                Create branch from buffer
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setBranchFromOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </dialog>
+      ) : null}
 
       {mergeOpen ? (
         <dialog className="new-branch-dialog" open aria-labelledby="open-merge-title">

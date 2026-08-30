@@ -156,6 +156,17 @@ export type WorkspaceCommand =
       readonly message: string;
       readonly createdAt: string;
       readonly updatedAt: string;
+    })
+  | (ProjectCommand & {
+      readonly kind: "discard-working-buffer";
+      readonly branchId: BranchId;
+    })
+  | (ProjectCommand & {
+      readonly kind: "branch-from-working-buffer";
+      readonly branchId: BranchId;
+      readonly newBranchId: BranchId;
+      readonly newBranchName: string;
+      readonly updatedAt: string;
     });
 
 export type WorkspaceView =
@@ -234,6 +245,7 @@ export type WorkspaceView =
       readonly validationLabel: "Schema valid" | "Needs attention";
       readonly baseSql: string;
       readonly branchHeadSql: string;
+      readonly headToBufferDiff: SemanticDiff | null;
       readonly recentRevisions: readonly {
         readonly id: RevisionId;
         readonly message: string;

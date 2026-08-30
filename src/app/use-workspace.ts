@@ -26,7 +26,9 @@ export function useWorkspace(workspace: ProjectWorkspace | undefined) {
       const current = inFlight.current;
       if (
         command.kind === "save-working-buffer" &&
-        current?.kind === "create-revision"
+        (current?.kind === "create-revision" ||
+          current?.kind === "discard-working-buffer" ||
+          current?.kind === "branch-from-working-buffer")
       ) {
         return;
       }

@@ -486,6 +486,16 @@ function workbenchView(
     branchHeadSql: headRevision
       ? renderSql(postgresAdapter, headRevision.snapshot)
       : "",
+    headToBufferDiff:
+      headRevision && analysis.candidateSnapshot
+        ? (() => {
+            const compared = semanticEngine.compareSnapshots({
+              base: headRevision.snapshot,
+              target: analysis.candidateSnapshot,
+            });
+            return compared.ok ? compared.value : null;
+          })()
+        : null,
     recentRevisions: recentRevisionsForBranch(
       document,
       branch.headRevisionId,
@@ -1741,6 +1751,109 @@ export function createProjectWorkspace(
         view: workbenchView(
           document,
           branch,
+          analysis,
+          semanticEngine,
+          postgresAdapter,
+        ),
+      };
+    }
+
+    if (command.kind === "discard-working-buffer") {
+      const branch = branchById(document, command.branchId);
+      if (isFailure(branch)) return branch;
+      try {
+        await repository.deleteWorkingBuffer(document.id, branch.id);
+      } catch (error) {
+        return persistenceFailure(error, "delete-working-buffer");
+      }
+      const clean = await synthesizeCleanBuffer(document, branch);
+      if (isFailure(clean)) return clean;
+      const analysis = await analyzeBuffer(document, branch, clean);
+      if (isFailure(analysis)) return analysis;
+      return {
+        ok: true,
+        view: workbenchView(
+          document,
+          branch,
+          analysis,
+          semanticEngine,
+          postgresAdapter,
+        ),
+      };
+    }
+
+    if (command.kind === "branch-from-working-buffer") {
+      if (command.newBranchName.trim().length === 0) {
+        return failure({ kind: "blank-name", field: "branch" });
+      }
+      const source = branchById(document, command.branchId);
+      if (isFailure(source)) return source;
+      if (ownValue(document.branches, command.newBranchId)) {
+        return failure({
+          kind: "duplicate-branch-id",
+          branchId: command.newBranchId,
+        });
+      }
+      if (
+        Object.values(document.branches).some(
+          (branch) => branch.name === command.newBranchName,
+        )
+      ) {
+        return failure({
+          kind: "duplicate-branch-name",
+          name: command.newBranchName,
+        });
+      }
+      const loaded = await loadOrSynthesizeBuffer(document, source);
+      if (isFailure(loaded)) return loaded;
+      if (!loaded.stored) {
+        return failure({
+          kind: "revision-blocked",
+          blockers: [{ kind: "no-working-changes" }],
+        });
+      }
+      const baseRevision = revisionById(document, loaded.buffer.baseRevisionId);
+      if (isFailure(baseRevision)) return baseRevision;
+      const newBranch: Branch = {
+        id: command.newBranchId,
+        name: command.newBranchName,
+        headRevisionId: loaded.buffer.baseRevisionId,
+      };
+      const next = {
+        ...document,
+        updatedAt: command.updatedAt,
+        branches: { ...document.branches, [newBranch.id]: newBranch },
+      };
+      const parsed = await validateProjectDocumentIntegrity(next);
+      if (!parsed.ok) {
+        return failure({
+          kind: "invalid-project-transition",
+          problems: parsed.problems,
+        });
+      }
+      try {
+        await repository.save(parsed.value);
+      } catch (error) {
+        return persistenceFailure(error, "save");
+      }
+      const moved: WorkingBufferRecord = {
+        ...loaded.buffer,
+        branchId: newBranch.id,
+        updatedAt: command.updatedAt,
+      };
+      try {
+        await repository.saveWorkingBuffer(moved);
+        await repository.deleteWorkingBuffer(parsed.value.id, source.id);
+      } catch (error) {
+        return persistenceFailure(error, "save-working-buffer");
+      }
+      const analysis = await analyzeBuffer(parsed.value, newBranch, moved);
+      if (isFailure(analysis)) return analysis;
+      return {
+        ok: true,
+        view: workbenchView(
+          parsed.value,
+          newBranch,
           analysis,
           semanticEngine,
           postgresAdapter,

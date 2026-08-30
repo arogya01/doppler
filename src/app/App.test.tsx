@@ -227,6 +227,7 @@ function workbenchView(): Extract<WorkspaceView, { kind: "workbench" }> {
     validationLabel: "Schema valid",
     baseSql: 'CREATE TABLE "public"."orders" ();',
     branchHeadSql: 'CREATE TABLE "public"."orders" ();',
+    headToBufferDiff: null,
     recentRevisions: [],
   };
 }
@@ -1414,7 +1415,7 @@ function schemaEditor() {
 }
 
 function schemaEditorView() {
-  const editor = schemaEditor().closest(".cm-editor") ?? schemaEditor();
+  const editor = (schemaEditor().closest(".cm-editor") ?? schemaEditor()) as HTMLElement;
   const view = EditorView.findFromDOM(editor);
   if (!view) throw new Error("Expected a CodeMirror editor view");
   return view;
@@ -1706,6 +1707,113 @@ test("structured actions are disabled when SQL is invalid", async () => {
     ),
   ).toBeVisible();
 });
+
+test("identity questions can be paired as rename or kept as delete and add", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  const original = schemaEditorView().state.doc.toString();
+  await setSchemaSql(original.replaceAll('"customers"', '"clients"'));
+  const pairButton = await screen.findByRole(
+    "button",
+    { name: "Pair as rename" },
+    { timeout: 8000 },
+  );
+  expect(pairButton).toBeVisible();
+  expect(screen.getByRole("button", { name: "Keep as delete and add" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create revision" })).toBeDisabled();
+  await user.click(pairButton);
+  const workingChanges = screen.getByRole("heading", { name: "Working Changes" }).closest("section");
+  expect(await within(workingChanges!).findByText("Renamed")).toBeVisible();
+  await user.type(screen.getByLabelText("Revision message"), "Rename customers");
+  expect(screen.getByRole("button", { name: "Create revision" })).toBeEnabled();
+}, 20000);
+
+test("keeping an identity question as delete and add does not report a rename", async () => {
+  const user = userEvent.setup();
+  render(<App workspace={demoWorkspace()} />);
+  await openCheckoutWorkbench(user);
+  const original = schemaEditorView().state.doc.toString();
+  await setSchemaSql(original.replaceAll('"customers"', '"clients"'));
+  expect(
+    await screen.findByRole("button", { name: "Keep as delete and add" }, { timeout: 8000 }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Keep as delete and add" }));
+  const workingChanges = screen.getByRole("heading", { name: "Working Changes" }).closest("section");
+  expect(await within(workingChanges!).findAllByText("Added")).not.toHaveLength(0);
+  expect(within(workingChanges!).getAllByText("Removed").length).toBeGreaterThan(0);
+  expect(within(workingChanges!).queryByText("Renamed")).not.toBeInTheDocument();
+}, 20000);
+
+test("out-of-date buffers can be compared, discarded, or moved to a new branch", async () => {
+  const user = userEvent.setup();
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  await repository.saveWorkingBuffer({
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    baseRevisionId: commerceProjectIds.baseRevision,
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T07:10:00.000Z",
+  });
+  const { workspace: recorded, commands } = recordingWorkspace(workspace);
+  render(<App workspace={recorded} />);
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  await user.click(screen.getByRole("button", { name: "Open Doppler Commerce Demo" }));
+  const checkoutRow = screen.getByRole("listitem", { name: /checkout:/ });
+  await user.click(within(checkoutRow).getByRole("button", { name: "Open workbench" }));
+  expect(await screen.findByText("Out of date")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create revision" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Compare with branch head" }));
+  expect(screen.getByRole("dialog", { name: "Compare with branch head" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  await user.click(screen.getByRole("button", { name: "Create branch from buffer" }));
+  const branchDialog = screen.getByRole("dialog", { name: "Create branch from buffer" });
+  await user.type(within(branchDialog).getByLabelText("Branch name"), "from-buffer");
+  await user.click(
+    within(branchDialog).getByRole("button", { name: "Create branch from buffer" }),
+  );
+  expect(commands.filter(({ kind }) => kind === "branch-from-working-buffer")).toEqual([
+    expect.objectContaining({
+      kind: "branch-from-working-buffer",
+      newBranchName: "from-buffer",
+    }),
+  ]);
+});
+
+test("discarding an out-of-date buffer reloads the branch head", async () => {
+  const user = userEvent.setup();
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  await repository.saveWorkingBuffer({
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    baseRevisionId: commerceProjectIds.baseRevision,
+    sql: "CREATE TABLE public.items (id uuid PRIMARY KEY);",
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T07:11:00.000Z",
+  });
+  const { workspace: recorded, commands } = recordingWorkspace(workspace);
+  render(<App workspace={recorded} />);
+  await user.click(screen.getByRole("button", { name: "Open saved projects" }));
+  await user.click(screen.getByRole("button", { name: "Open Doppler Commerce Demo" }));
+  const checkoutRow = screen.getByRole("listitem", { name: /checkout:/ });
+  await user.click(within(checkoutRow).getByRole("button", { name: "Open workbench" }));
+  expect(await screen.findByText("Out of date")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Discard buffer" }));
+  expect(commands.some(({ kind }) => kind === "discard-working-buffer")).toBe(true);
+  expect(await screen.findAllByText("No working changes.")).not.toHaveLength(0);
+});
+
 
 test("schema.sql editor highlights PostgreSQL and exposes line numbers", async () => {
   const user = userEvent.setup();

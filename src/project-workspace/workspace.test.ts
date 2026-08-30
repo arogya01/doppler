@@ -2648,3 +2648,115 @@ test("open-project lists directional merge requests with ui status", async () =>
   });
 });
 
+test("discard-working-buffer deletes the buffer and reloads the branch head", async () => {
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  const sql = `${await checkoutWorkingSql()}\nCREATE INDEX "orders_checkout_idx" ON "public"."orders" ("id");`;
+  await workspace.execute({
+    kind: "save-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T07:00:00.000Z",
+  });
+  const discarded = await workspace.execute({
+    kind: "discard-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+  });
+  expect(discarded).toMatchObject({
+    ok: true,
+    view: {
+      kind: "workbench",
+      analysis: { state: "clean", changeCount: 0 },
+    },
+  });
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toBeNull();
+  expect(discarded.ok && discarded.view.kind === "workbench" ? discarded.view.analysis.buffer.sql : "").toBe(
+    await checkoutWorkingSql(),
+  );
+});
+
+test("branch-from-working-buffer moves the buffer onto a new branch at the original base", async () => {
+  const repository = new InMemoryProjectRepository({
+    documents: [commerceProjectDocument],
+  });
+  const workspace = createProjectWorkspace({ repository });
+  const sql = `${await checkoutWorkingSql()}\nCREATE INDEX "orders_buffer_idx" ON "public"."orders" ("id");`;
+  await repository.saveWorkingBuffer({
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    baseRevisionId: commerceProjectIds.baseRevision,
+    sql,
+    identityDecisions: [],
+    editorSelection: null,
+    paneLayout: null,
+    updatedAt: "2026-08-29T07:01:00.000Z",
+  });
+  const opened = await workspace.execute({
+    kind: "open-workbench",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+  });
+  expect(opened).toMatchObject({
+    ok: true,
+    view: { kind: "workbench", analysis: { state: "out-of-date" } },
+  });
+
+  const moved = await workspace.execute({
+    kind: "branch-from-working-buffer",
+    projectId: commerceProjectIds.project,
+    branchId: commerceProjectIds.leftBranch,
+    newBranchId: branchId("branch_from_buffer"),
+    newBranchName: "from-buffer",
+    updatedAt: "2026-08-29T07:02:00.000Z",
+  });
+  expect(moved).toMatchObject({
+    ok: true,
+    view: {
+      kind: "workbench",
+      branchId: branchId("branch_from_buffer"),
+      branchName: "from-buffer",
+      analysis: {
+        buffer: {
+          sql,
+          baseRevisionId: commerceProjectIds.baseRevision,
+        },
+      },
+    },
+  });
+  const document = await repository.load(commerceProjectIds.project);
+  expect(document!.branches[branchId("branch_from_buffer")]!.headRevisionId).toBe(
+    commerceProjectIds.baseRevision,
+  );
+  expect(document!.branches[commerceProjectIds.leftBranch]!.headRevisionId).toBe(
+    commerceProjectIds.leftRevision,
+  );
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      commerceProjectIds.leftBranch,
+    ),
+  ).toBeNull();
+  expect(
+    await repository.loadWorkingBuffer(
+      commerceProjectIds.project,
+      branchId("branch_from_buffer"),
+    ),
+  ).toMatchObject({
+    sql,
+    baseRevisionId: commerceProjectIds.baseRevision,
+  });
+});
+
+

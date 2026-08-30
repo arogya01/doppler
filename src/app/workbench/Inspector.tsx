@@ -1,10 +1,12 @@
 import type { WorkspaceView } from "../../project-workspace/commands";
+import type { IdentityQuestion } from "../../project-workspace/identity-reconciliation";
 import {
   blockerSentence,
   type WorkingDiagnostic,
 } from "../../project-workspace/working-buffer";
 import type {
   DatabaseObject,
+  IdentityDecision,
   ObjectId,
   SchemaOperation,
   SemanticChange,
@@ -40,6 +42,7 @@ interface InspectorProps {
     fromRevisionId: Workbench["recentRevisions"][number]["id"],
     toRevisionId: Workbench["recentRevisions"][number]["id"],
   ) => void;
+  readonly onResolveIdentityQuestion: (decision: IdentityDecision) => void;
 }
 
 function diagnosticCopy(diagnostic: WorkingDiagnostic): {
@@ -103,6 +106,7 @@ export function Inspector({
   selectedRevision,
   onExportSchema,
   onExportMigration,
+  onResolveIdentityQuestion,
 }: InspectorProps) {
   const snapshot = view.analysis.candidateSnapshot;
   const table = selectedObject?.kind === "table" ? selectedObject : null;
@@ -121,6 +125,26 @@ export function Inspector({
 
   return (
     <>
+      {view.analysis.identityQuestions.length > 0 ? (
+        <div className="workbench-inspector-body border-b border-neutral-200">
+          {view.analysis.identityQuestions.map((question) => (
+            <div key={`${question.establishedObjectId}:${question.candidateAddress.join(".")}`}>
+              <p>
+                <strong>Unresolved identity question</strong>
+              </p>
+              <p className="muted-copy mt-1">
+                {question.establishedAddress.join(".")} → {question.candidateAddress.join(".")}
+              </p>
+              <IdentityActions
+                question={question}
+                pending={pending}
+                onResolve={onResolveIdentityQuestion}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <div className="workbench-tablist" role="tablist" aria-label="Inspector views">
         {inspectorTabs.map((item) => (
           <button
@@ -251,6 +275,7 @@ export function Inspector({
                     </p>
                     <p className="muted-copy mt-1">{copy.where}</p>
                     <p className="mt-1">{copy.next}</p>
+
                   </li>
                 );
               })}
@@ -268,5 +293,42 @@ export function Inspector({
         </div>
       ) : null}
     </>
+  );
+}
+
+function IdentityActions({
+  question,
+  pending,
+  onResolve,
+}: {
+  readonly question: IdentityQuestion;
+  readonly pending: boolean;
+  readonly onResolve: (decision: IdentityDecision) => void;
+}) {
+  const pair = {
+    establishedObjectId: question.establishedObjectId,
+    establishedAddress: question.establishedAddress,
+    candidateAddress: question.candidateAddress,
+    objectKind: question.objectKind,
+  };
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={pending}
+        onClick={() => onResolve({ kind: "keep-delete-and-add", ...pair })}
+      >
+        Keep as delete and add
+      </button>
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={pending}
+        onClick={() => onResolve({ kind: "pair-as-rename", ...pair })}
+      >
+        Pair as rename
+      </button>
+    </div>
   );
 }

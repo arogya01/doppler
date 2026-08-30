@@ -328,6 +328,32 @@ export function App({ workspace, runtime = defaultRuntime }: AppProps) {
               toRevisionId,
             })
           }
+          onResolveIdentityQuestion={(decision) =>
+            void state.run({
+              kind: "resolve-identity-question",
+              projectId: view.projectId,
+              branchId: view.branchId,
+              decision,
+              updatedAt: runtime.now(),
+            })
+          }
+          onDiscardWorkingBuffer={() =>
+            void state.run({
+              kind: "discard-working-buffer",
+              projectId: view.projectId,
+              branchId: view.branchId,
+            })
+          }
+          onBranchFromWorkingBuffer={(name) =>
+            void state.run({
+              kind: "branch-from-working-buffer",
+              projectId: view.projectId,
+              branchId: view.branchId,
+              newBranchId: runtime.branchId(),
+              newBranchName: name,
+              updatedAt: runtime.now(),
+            })
+          }
           nextObjectId={() => runtime.objectId()}
         />
       ) : null}
