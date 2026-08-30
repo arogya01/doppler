@@ -305,7 +305,16 @@ export function ProjectHomeView({
                         ? ` · ${request.conflictCount} conflict${request.conflictCount === 1 ? "" : "s"}`
                         : ""}
                       {" · "}
-                      {request.ageLabel}
+                      {request.ageKind === "known" ? (
+                        <time
+                          dateTime={request.createdAt}
+                          title={request.createdAt}
+                        >
+                          {request.ageLabel}
+                        </time>
+                      ) : (
+                        <span>{request.ageLabel}</span>
+                      )}
                     </p>
                   </div>
                   {request.status !== "merged" ? (
@@ -352,7 +361,12 @@ export function ProjectHomeView({
                   {" · "}
                   <span>{revision.authorLabel}</span>
                   {" · "}
-                  {revision.createdAt}
+                  <time
+                    dateTime={revision.createdAt}
+                    title={revision.createdAt}
+                  >
+                    {revision.relativeTimeLabel}
+                  </time>
                 </p>
                 <p className="mt-1 font-mono text-xs text-neutral-500" aria-hidden="true">
                   {revision.abbreviatedId}

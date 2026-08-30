@@ -1,5 +1,12 @@
-import { useCallback, useRef, useState } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
 import type { WorkspaceView } from "../../project-workspace/commands";
+import type { WorkbenchPaneLayout } from "../../project-workspace/working-buffer";
 import type {
   BranchId,
   IdentityDecision,
@@ -29,6 +36,25 @@ import {
 import { useWorkbenchOverlays } from "./use-workbench-overlays";
 
 type Workbench = Extract<WorkspaceView, { kind: "workbench" }>;
+
+interface WorkbenchFrameStyle extends CSSProperties {
+  readonly "--workbench-inspector-width": string;
+}
+
+const MIN_TABLET_INSPECTOR_WIDTH_PX = 160;
+const MIN_DESKTOP_INSPECTOR_WIDTH_PX = 240;
+const MAX_INSPECTOR_WIDTH_PX = 480;
+
+function boundedInspectorWidth(
+  width: number,
+  profile: WorkbenchPaneLayout["profile"],
+): number {
+  const minimum =
+    profile === "desktop"
+      ? MIN_DESKTOP_INSPECTOR_WIDTH_PX
+      : MIN_TABLET_INSPECTOR_WIDTH_PX;
+  return Math.min(MAX_INSPECTOR_WIDTH_PX, Math.max(minimum, width));
+}
 
 function relationText(ahead: number | null, behind: number | null): string {
   const parts: string[] = [];
@@ -92,6 +118,11 @@ function WorkbenchController({
   const [selectedRevisionId, setSelectedRevisionId] = useState<RevisionId | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("Changes");
   const sqlEditorRef = useRef<SqlEditorHandle>(null);
+  const inspectorResizeRef = useRef<{
+    readonly pointerId: number;
+    readonly startX: number;
+    readonly startWidthPx: number;
+  } | null>(null);
   const clearSelection = useCallback(() => {
     setSelectedObjectId(null);
     setSelectedNodeId(null);
@@ -102,6 +133,7 @@ function WorkbenchController({
     mobileTab,
     explorerOpen,
     inspectorOpen,
+    inspectorWidthPx,
     explorerCollapsed,
     inspectorCollapsed,
     paneLayout,
@@ -161,6 +193,39 @@ function WorkbenchController({
   const readOnly = selectedRevision !== null;
   const mergeEnabled = (view.aheadCount ?? 0) > 0;
   const explorerLandmark = profile === "tablet" ? "dialog" : "navigation";
+  const frameStyle: WorkbenchFrameStyle = {
+    "--workbench-inspector-width": `${inspectorWidthPx}px`,
+    ...(desktopColumns ? { gridTemplateColumns: desktopColumns } : {}),
+  };
+
+  function startInspectorResize(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    inspectorResizeRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidthPx: inspectorWidthPx,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+
+  function resizeInspector(event: PointerEvent<HTMLDivElement>) {
+    const resize = inspectorResizeRef.current;
+    if (!resize || resize.pointerId !== event.pointerId) return;
+    setInspectorWidthPx(
+      boundedInspectorWidth(
+        resize.startWidthPx + resize.startX - event.clientX,
+        profile,
+      ),
+    );
+  }
+
+  function finishInspectorResize(event: PointerEvent<HTMLDivElement>) {
+    const resize = inspectorResizeRef.current;
+    if (!resize || resize.pointerId !== event.pointerId) return;
+    inspectorResizeRef.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  }
 
   return (
     <div
@@ -170,7 +235,7 @@ function WorkbenchController({
       data-explorer-open={explorerOpen ? "true" : "false"}
       data-inspector-open={inspectorOpen ? "true" : "false"}
       aria-busy={creatingRevision || pending}
-      style={desktopColumns ? { gridTemplateColumns: desktopColumns } : undefined}
+      style={frameStyle}
     >
       <header className="workbench-header" role="banner" aria-label="Workbench header">
         <div className="workbench-header-title">
@@ -282,6 +347,7 @@ function WorkbenchController({
         aria-orientation="vertical"
         aria-label="Resize explorer"
         tabIndex={0}
+        hidden={profile !== "desktop"}
         className="workbench-separator"
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft") {
@@ -374,16 +440,38 @@ function WorkbenchController({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize inspector"
+        aria-valuemin={
+          profile === "desktop"
+            ? MIN_DESKTOP_INSPECTOR_WIDTH_PX
+            : MIN_TABLET_INSPECTOR_WIDTH_PX
+        }
+        aria-valuemax={MAX_INSPECTOR_WIDTH_PX}
+        aria-valuenow={inspectorWidthPx}
+        aria-valuetext={`${inspectorWidthPx} pixels`}
         tabIndex={0}
+        hidden={
+          profile === "mobile" ||
+          (profile === "tablet" && !inspectorOpen)
+        }
         className="workbench-separator"
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft") {
-            setInspectorWidthPx((width) => Math.min(480, width + 16));
+            event.preventDefault();
+            setInspectorWidthPx((width) =>
+              boundedInspectorWidth(width + 16, profile),
+            );
           }
           if (event.key === "ArrowRight") {
-            setInspectorWidthPx((width) => Math.max(240, width - 16));
+            event.preventDefault();
+            setInspectorWidthPx((width) =>
+              boundedInspectorWidth(width - 16, profile),
+            );
           }
         }}
+        onPointerDown={startInspectorResize}
+        onPointerMove={resizeInspector}
+        onPointerUp={finishInspectorResize}
+        onPointerCancel={finishInspectorResize}
       />
 
       <aside className="workbench-inspector workbench-pane" aria-label="Inspector">

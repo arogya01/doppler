@@ -34,6 +34,7 @@
   --motion-hover: 120ms;
   --motion-pane: 160ms;
   --motion-ease: cubic-bezier(0, 0, 0.2, 1);
+  --app-header-height: 52px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -105,13 +106,36 @@
 
 @layer components {
   .primary-button {
-    @apply bg-neutral-950 px-4 text-sm font-medium text-white hover:not-disabled:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:bg-neutral-300 disabled:text-neutral-500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: var(--row-dense-max);
+    padding: 0 var(--space-4);
+    border: 1px solid var(--text-primary);
     border-radius: var(--radius-control);
+    background-color: var(--text-primary);
+    color: var(--surface-raised);
+    font-size: 0.875rem;
+    font-weight: 500;
+    outline: none;
     transition:
       background-color var(--motion-hover) var(--motion-ease),
       border-color var(--motion-hover) var(--motion-ease),
       color var(--motion-hover) var(--motion-ease);
+  }
+
+  .primary-button:hover:not(:disabled) {
+    background-color: color-mix(
+      in srgb,
+      var(--text-primary) 88%,
+      var(--surface-raised)
+    );
+  }
+
+  .primary-button:disabled {
+    border-color: var(--border-default);
+    background-color: var(--border-default);
+    color: var(--text-secondary);
   }
 
   .primary-button:focus-visible,
@@ -178,7 +202,7 @@
 
 .app-header-inner {
   width: min(100% - var(--space-6), 1240px);
-  min-height: 52px;
+  min-height: var(--app-header-height);
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -898,13 +922,13 @@ button.app-project {
 
 .coverage-warning {
   padding: 0.75rem;
-  border-left: 2px solid var(--blue);
-  background: var(--blue-surface);
-  color: #164e82;
+  border-left: 2px solid var(--warning);
+  background: var(--amber-surface);
+  color: var(--warning);
 }
 
 .coverage-warning strong {
-  color: #0b4f91;
+  color: inherit;
 }
 
 .proof-toggle {
@@ -1489,13 +1513,18 @@ g[data-selected="true"] .schema-studio-row-fill {
 
 .workbench-main {
   padding: 0;
+  height: calc(100dvh - var(--app-header-height));
+  min-height: 0;
+  overflow: hidden;
 }
 
 .workbench-frame {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
-  min-height: calc(100dvh - 52px);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
   background: var(--surface-page);
 }
 
@@ -1588,6 +1617,7 @@ g[data-selected="true"] .schema-studio-row-fill {
   margin: 0 -2px;
   background: transparent;
   cursor: col-resize;
+  touch-action: none;
 }
 
 .workbench-frame[data-profile="desktop"] .workbench-separator {
@@ -1719,10 +1749,17 @@ g[data-selected="true"] .schema-studio-row-fill {
 .workbench-sql-mount {
   min-height: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .workbench-sql-mount .cm-editor {
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workbench-sql-mount .cm-scroller {
+  overflow: auto;
 }
 
 .cm-search-panel {
@@ -1747,6 +1784,8 @@ g[data-selected="true"] .schema-studio-row-fill {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .workbench-diagnostic {
@@ -1904,7 +1943,7 @@ g[data-selected="true"] .schema-studio-row-fill {
   .workbench-inspector {
     position: fixed;
     z-index: 40;
-    top: 52px;
+    top: var(--app-header-height);
     bottom: 0;
     overflow: auto;
     transition: transform var(--motion-pane) var(--motion-ease);
@@ -1923,9 +1962,22 @@ g[data-selected="true"] .schema-studio-row-fill {
 
   .workbench-inspector {
     right: 0;
-    width: min(360px, 80vw);
+    width: min(var(--workbench-inspector-width), 80vw);
     box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
     transform: translateX(100%);
+  }
+
+  .workbench-frame[data-inspector-open="true"]
+    .workbench-separator[aria-label="Resize inspector"] {
+    position: fixed;
+    z-index: 41;
+    top: var(--app-header-height);
+    right: min(var(--workbench-inspector-width), 80vw);
+    bottom: 0;
+    display: block;
+    width: 8px;
+    margin: 0 -4px 0 0;
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .workbench-frame[data-inspector-open="true"] .workbench-inspector {

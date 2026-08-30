@@ -619,6 +619,93 @@ test("workbench autosave coalesces pane changes and persists the final layout", 
   vi.useRealTimers();
 });
 
+test("tablet inspector resizes by pointer and persists the bounded width", () => {
+  vi.useFakeTimers();
+  const originalMatchMedia = window.matchMedia;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn((query: string) => ({
+      matches: query === "(min-width: 640px)",
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => true),
+    })),
+  });
+  try {
+    const onSaveWorkingBuffer = vi.fn(async () => true);
+    const { container } = render(
+      <WorkbenchHarness onSaveWorkingBuffer={onSaveWorkingBuffer} />,
+    );
+    act(() => vi.advanceTimersByTime(150));
+    onSaveWorkingBuffer.mockClear();
+
+    const frame = container.querySelector(".workbench-frame");
+    if (!(frame instanceof HTMLElement)) {
+      throw new Error("Expected workbench frame");
+    }
+    expect(frame).toHaveAttribute("data-profile", "tablet");
+    fireEvent.click(screen.getByRole("tab", { name: "Inspector" }));
+
+    const separator = container.querySelector(
+      '[role="separator"][aria-label="Resize inspector"]',
+    );
+    if (!(separator instanceof HTMLElement)) {
+      throw new Error("Expected inspector resize separator");
+    }
+    expect(separator).not.toHaveAttribute("hidden");
+    expect(separator).toHaveAttribute("aria-valuemin", "160");
+    expect(separator).toHaveAttribute("aria-valuemax", "480");
+    expect(separator).toHaveAttribute("aria-valuenow", "320");
+
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    Object.defineProperties(separator, {
+      setPointerCapture: { configurable: true, value: setPointerCapture },
+      releasePointerCapture: {
+        configurable: true,
+        value: releasePointerCapture,
+      },
+    });
+    fireEvent.pointerDown(separator, { pointerId: 7, clientX: 700 });
+    fireEvent.pointerMove(separator, { pointerId: 7, clientX: 650 });
+    fireEvent.pointerUp(separator, { pointerId: 7, clientX: 650 });
+
+    expect(separator).toHaveAttribute("aria-valuenow", "370");
+    expect(frame.style.getPropertyValue("--workbench-inspector-width")).toBe(
+      "370px",
+    );
+    fireEvent.keyDown(separator, { key: "ArrowLeft" });
+    expect(separator).toHaveAttribute("aria-valuenow", "386");
+    expect(frame.style.getPropertyValue("--workbench-inspector-width")).toBe(
+      "386px",
+    );
+    fireEvent.pointerDown(separator, { pointerId: 8, clientX: 650 });
+    fireEvent.pointerCancel(separator, { pointerId: 8, clientX: 650 });
+    fireEvent.pointerMove(separator, { pointerId: 8, clientX: 600 });
+    expect(releasePointerCapture).toHaveBeenCalledWith(8);
+    expect(separator).toHaveAttribute("aria-valuenow", "386");
+    act(() => vi.advanceTimersByTime(150));
+    expect(onSaveWorkingBuffer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paneLayout: expect.objectContaining({
+          profile: "tablet",
+          inspectorWidthPx: 386,
+        }),
+      }),
+    );
+  } finally {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: originalMatchMedia,
+    });
+    vi.useRealTimers();
+  }
+});
+
 test("workbench autosaves scroll-only editor state with fractional precision", () => {
   vi.useFakeTimers();
   try {

@@ -11,10 +11,8 @@ import { ProjectListView } from "./projects/ProjectListView";
 import { ProjectHomeView } from "./project-home/ProjectHomeView";
 import type { SaveState } from "./AppHeader";
 import { createBrowserRuntime, type WorkspaceRuntime } from "./runtime";
-import {
-  ProductShell,
-  surfaceForView,
-} from "./shell/ProductShell";
+import { ProductShell } from "./shell/ProductShell";
+import { surfaceForView } from "./shell/product-surface";
 import { useWorkspace } from "./use-workspace";
 import { WorkbenchView } from "./workbench/WorkbenchView";
 import "./styles.css";

@@ -1,15 +1,6 @@
 import type { ReactNode } from "react";
-import type { WorkspaceView } from "../../project-workspace/commands";
 import { AppHeader, type SaveState } from "../AppHeader";
-
-export type ProductSurface = "home" | "workbench" | "merge-request" | "supporting";
-
-export function surfaceForView(view: WorkspaceView | null): ProductSurface {
-  if (view?.kind === "project-home") return "home";
-  if (view?.kind === "workbench") return "workbench";
-  if (view?.kind === "merge-request") return "merge-request";
-  return "supporting";
-}
+import type { ProductSurface } from "./product-surface";
 
 interface ProductShellProps {
   readonly projectName: string | null;
