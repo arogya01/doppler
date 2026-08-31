@@ -13,7 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "check": "pnpm test && pnpm build"
+    "check": "tsc --noEmit && vitest run && vite build && playwright test"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.3",

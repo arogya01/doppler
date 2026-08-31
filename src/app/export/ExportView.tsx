@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { WorkspaceView } from "../../project-workspace/commands";
 
 type ExportWorkspaceView = Extract<WorkspaceView, { kind: "export" }>;
@@ -10,6 +11,17 @@ function exportTitle(view: ExportWorkspaceView): string {
   return `Migration from ${view.sourceBranchName} to ${view.targetBranchName}`;
 }
 
+function downloadFilename(view: ExportWorkspaceView): string {
+  if (view.format === "project-json") return "doppler-project.json";
+  if (view.format === "schema-sql") return "schema.sql";
+  return "migration.sql";
+}
+
+function downloadMimeType(view: ExportWorkspaceView): string {
+  if (view.format === "project-json") return "application/json";
+  return "text/sql";
+}
+
 export function ExportView({
   view,
   pending,
@@ -19,6 +31,27 @@ export function ExportView({
   readonly pending: boolean;
   readonly onBack: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
+
+  function handleCopy() {
+    void navigator.clipboard.writeText(view.value).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }
+
+  function handleDownload() {
+    const blob = new Blob([view.value], { type: downloadMimeType(view) });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = downloadFilename(view);
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <section aria-labelledby="export-heading" className="page-view page-view-narrow">
       <div className="page-band">
@@ -48,9 +81,17 @@ export function ExportView({
         {view.format === "project-json" ? "Project JSON" : view.format === "schema-sql" ? "Canonical schema SQL" : "Migration SQL"}
         <textarea className="field min-h-80 resize-y font-mono text-xs leading-6" readOnly value={view.value} />
       </label>
-      <button type="button" className="secondary-button mt-5" onClick={onBack} disabled={pending}>
-        Back to project
-      </button>
+      <div className="mt-5 flex flex-wrap gap-3">
+        <button type="button" className="primary-button" onClick={handleCopy}>
+          {copied ? "Copied" : "Copy to clipboard"}
+        </button>
+        <button type="button" className="secondary-button" onClick={handleDownload}>
+          Download file
+        </button>
+        <button type="button" className="secondary-button" onClick={onBack} disabled={pending}>
+          Back to project
+        </button>
+      </div>
     </section>
   );
 }

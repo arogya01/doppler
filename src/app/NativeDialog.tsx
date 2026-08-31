@@ -24,11 +24,23 @@ export function NativeDialog({
   readonly children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const openerRef = useRef<Element | null>(null);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!open || !dialog) return;
+    openerRef.current = document.activeElement;
     openModal(dialog);
+    const firstFocusable = dialog.querySelector<HTMLElement>(
+      "input, select, textarea, button, [tabindex]",
+    );
+    firstFocusable?.focus();
+    return () => {
+      if (openerRef.current instanceof HTMLElement) {
+        openerRef.current.focus();
+      }
+      openerRef.current = null;
+    };
   }, [open]);
 
   if (!open) return null;

@@ -1,8 +1,10 @@
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent,
 } from "react";
 import type { WorkspaceView } from "../../project-workspace/commands";
@@ -53,6 +55,106 @@ function relationText(ahead: number | null, behind: number | null): string {
     parts.push(`${behind} revision${behind === 1 ? "" : "s"} behind`);
   }
   return parts.length > 0 ? parts.join(", ") : "Up to date";
+}
+
+function BranchSelector({
+  branches,
+  currentBranchId,
+  branchName,
+  open,
+  onToggle,
+  onClose,
+  onSelect,
+}: {
+  readonly branches: Workbench["branches"];
+  readonly currentBranchId: BranchId;
+  readonly branchName: string;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  readonly onClose: () => void;
+  readonly onSelect: (branchId: BranchId) => void;
+}) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const currentIndex = branches.findIndex((b) => b.id === currentBranchId);
+    setActiveIndex(currentIndex >= 0 ? currentIndex : 0);
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (!list) return;
+      const items = list.querySelectorAll<HTMLLIElement>('[role="option"]');
+      items[currentIndex >= 0 ? currentIndex : 0]?.focus();
+    });
+  }, [open, branches, currentBranchId]);
+
+  function handleListKeyDown(event: ReactKeyboardEvent<HTMLUListElement>) {
+    const count = branches.length;
+    if (count === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const next = (activeIndex + 1) % count;
+      setActiveIndex(next);
+      listRef.current?.querySelectorAll<HTMLLIElement>('[role="option"]')[next]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const prev = (activeIndex - 1 + count) % count;
+      setActiveIndex(prev);
+      listRef.current?.querySelectorAll<HTMLLIElement>('[role="option"]')[prev]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActiveIndex(0);
+      listRef.current?.querySelectorAll<HTMLLIElement>('[role="option"]')[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActiveIndex(count - 1);
+      listRef.current?.querySelectorAll<HTMLLIElement>('[role="option"]')[count - 1]?.focus();
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      const branch = branches[activeIndex];
+      if (branch) onSelect(branch.id);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    }
+  }
+
+  return (
+    <div className="workbench-branch-selector">
+      <button
+        type="button"
+        className="workbench-branch-button"
+        aria-label="Source branch"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        {branchName}
+      </button>
+      {open ? (
+        <ul
+          ref={listRef}
+          className="workbench-branch-menu"
+          role="listbox"
+          id="source-branch-list"
+          onKeyDown={handleListKeyDown}
+        >
+          {branches.map((branch, index) => (
+            <li
+              key={branch.id}
+              role="option"
+              tabIndex={index === activeIndex ? 0 : -1}
+              aria-selected={branch.id === currentBranchId}
+              onClick={() => onSelect(branch.id)}
+            >
+              {branch.name}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
 }
 
 interface WorkbenchViewProps {
@@ -229,35 +331,18 @@ function WorkbenchController({
         <div className="workbench-header-title">
           {view.projectName} / {view.branchName}
         </div>
-        <div className="workbench-branch-selector">
-          <button
-            type="button"
-            className="workbench-branch-button"
-            aria-label="Source branch"
-            aria-haspopup="listbox"
-            aria-expanded={branchMenuOpen}
-            onClick={() => setBranchMenuOpen((open) => !open)}
-          >
-            {view.branchName}
-          </button>
-          {branchMenuOpen ? (
-            <ul className="workbench-branch-menu" role="listbox" id="source-branch-list">
-              {view.branches.map((branch) => (
-                <li
-                  key={branch.id}
-                  role="option"
-                  aria-selected={branch.id === view.branchId}
-                  onClick={() => {
-                    setBranchMenuOpen(false);
-                    if (branch.id !== view.branchId) onOpenWorkbench(branch.id);
-                  }}
-                >
-                  {branch.name}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
+        <BranchSelector
+          branches={view.branches}
+          currentBranchId={view.branchId}
+          branchName={view.branchName}
+          open={branchMenuOpen}
+          onToggle={() => setBranchMenuOpen((open) => !open)}
+          onClose={() => setBranchMenuOpen(false)}
+          onSelect={(branchId) => {
+            setBranchMenuOpen(false);
+            if (branchId !== view.branchId) onOpenWorkbench(branchId);
+          }}
+        />
         <span>{relationText(view.aheadCount, view.behindCount)}</span>
         <span>
           {view.analysis.changeCount} working change
@@ -279,7 +364,30 @@ function WorkbenchController({
       </header>
 
       <div className="workbench-tablist-wrap">
-        <div className="workbench-tablist" role="tablist" aria-label="Workbench panes">
+        <div
+          className="workbench-tablist"
+          role="tablist"
+          aria-label="Workbench panes"
+          onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+            const currentIndex = mobileTabs.indexOf(mobileTab);
+            if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+              event.preventDefault();
+              const nextIndex = (currentIndex + 1) % mobileTabs.length;
+              const next = mobileTabs[nextIndex];
+              if (!next) return;
+              selectMobileTab(next);
+              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus();
+            }
+            if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const prevIndex = (currentIndex - 1 + mobileTabs.length) % mobileTabs.length;
+              const prev = mobileTabs[prevIndex];
+              if (!prev) return;
+              selectMobileTab(prev);
+              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[prevIndex]?.focus();
+            }
+          }}
+        >
           {mobileTabs.map((tab) => (
             <button
               key={tab}
@@ -287,6 +395,7 @@ function WorkbenchController({
               className="workbench-tab"
               role="tab"
               aria-selected={mobileTab === tab}
+              tabIndex={mobileTab === tab ? 0 : -1}
               onClick={() => selectMobileTab(tab)}
             >
               {mobileTabLabel(tab)}

@@ -10,6 +10,23 @@ export default defineConfig({
         main: "index.html",
         architecture: "architecture.html",
       },
+      output: {
+        manualChunks(id) {
+          if (id.includes("@codemirror/") || id.includes("@lezer/")) {
+            return "vendor-codemirror";
+          }
+          if (id.includes("@supabase/pg-parser")) {
+            return "vendor-pg-parser";
+          }
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/") ||
+            id.includes("node_modules/scheduler/")
+          ) {
+            return "vendor-react";
+          }
+        },
+      },
     },
   },
 });

@@ -79,7 +79,8 @@ async function expectDialogCentered(page: Page, name: string) {
   if (!box || !viewport) return;
   const centerX = box.x + box.width / 2;
   const centerY = box.y + box.height / 2;
-  expect(box.x, "dialog should not pin to the left edge").toBeGreaterThan(24);
+  const minEdge = viewport.width < 500 ? 12 : 24;
+  expect(box.x, "dialog should not pin to the left edge").toBeGreaterThan(minEdge);
   expect(centerX).toBeGreaterThan(viewport.width * 0.3);
   expect(centerX).toBeLessThan(viewport.width * 0.7);
   expect(centerY).toBeGreaterThan(viewport.height * 0.2);

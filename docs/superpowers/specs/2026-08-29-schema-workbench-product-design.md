@@ -100,6 +100,10 @@ Doppler has three primary surfaces. Each surface has one job.
 
 History, arbitrary comparison, Schema Studio, generated migration SQL, and export are supporting views inside this structure. They are not parallel top-level products.
 
+## Zero-state landing
+
+When no project exists in IndexedDB, Doppler shows a zero-state landing view instead of an empty Project Home. The landing explains the four-step model (import, branch, review, export), shows a static merge schematic of the demo scenario, and provides immediate access to **Load demo project**, **Open saved projects**, SQL import, and Project JSON restore. The landing is the application's first impression for evaluators and new users, so it prioritizes comprehension and one-click entry over minimalism. The zero-state is not a marketing page. It uses the same Geist typography, color roles, and density as the rest of the application.
+
 ## Project Home
 
 The Project Home opens on the project's current work. It does not open on an import form.
