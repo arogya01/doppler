@@ -1736,10 +1736,14 @@ test("continue-working card shows invalid SQL and open workbench", async () => {
 
 test("empty workspace copy names the first import action", async () => {
   render(<App workspace={{ execute: async () => ({ ok: true, view: { kind: "project-list", projects: [] } }) }} />);
+  expect(screen.getByRole("heading", { name: "Start from SQL" })).toBeVisible();
   expect(
-    screen.getByText("Import a supported PostgreSQL schema to create a local project."),
+    screen.getByText(
+      "Supported PostgreSQL 17 statements are parsed locally. Unsupported input creates no project.",
+    ),
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "Import PostgreSQL schema" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Load demo project" })).toBeVisible();
 });
 
 test("importing a one-table schema lands on project home for main", async () => {

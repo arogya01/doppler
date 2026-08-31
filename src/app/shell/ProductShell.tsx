@@ -46,7 +46,9 @@ export function ProductShell({
         className={
           surface === "workbench"
             ? "app-main workbench-main"
-            : "app-main min-h-dvh px-4 py-10 sm:px-8 sm:py-14 lg:px-12"
+            : surface === "landing"
+              ? "app-main landing-main min-h-dvh"
+              : "app-main min-h-dvh px-4 py-10 sm:px-8 sm:py-14 lg:px-12"
         }
         data-surface={surface}
       >

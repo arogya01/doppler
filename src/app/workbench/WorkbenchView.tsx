@@ -13,6 +13,7 @@ import type {
   RevisionId,
   SchemaOperation,
 } from "../../semantic-engine";
+import { NativeDialog } from "../NativeDialog";
 import { Explorer } from "./Explorer";
 import { Inspector } from "./Inspector";
 import type { InspectorTab } from "./inspector-tabs";
@@ -513,131 +514,137 @@ function WorkbenchController({
         pending={pending}
       />
 
-      {compareOpen ? (
-        <dialog className="new-branch-dialog" open aria-labelledby="compare-head-title">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              setCompareOpen(false);
-            }}
-          >
-            <h2 id="compare-head-title" className="section-title">
-              Compare with branch head
-            </h2>
-            <p className="muted-copy mt-2 text-sm">
-              Read-only comparison of the working buffer against the current branch head.
+      <NativeDialog
+        open={compareOpen}
+        onClose={() => setCompareOpen(false)}
+        labelledBy="compare-head-title"
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            setCompareOpen(false);
+          }}
+        >
+          <h2 id="compare-head-title" className="section-title">
+            Compare with branch head
+          </h2>
+          <p className="muted-copy mt-2 text-sm">
+            Read-only comparison of the working buffer against the current branch head.
+          </p>
+          {view.headToBufferDiff ? (
+            <ul className="workbench-change-list mt-4">
+              {view.headToBufferDiff.changes.map((change, index) => (
+                <li key={`${change.kind}:${change.objectId}:${index}`}>
+                  {changeObjectLabel(change, snapshot)} · {changeTypeLabel(change.kind)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="workbench-empty mt-4">
+              The buffer cannot be compared until SQL parses into a snapshot.
             </p>
-            {view.headToBufferDiff ? (
-              <ul className="workbench-change-list mt-4">
-                {view.headToBufferDiff.changes.map((change, index) => (
-                  <li key={`${change.kind}:${change.objectId}:${index}`}>
-                    {changeObjectLabel(change, snapshot)} · {changeTypeLabel(change.kind)}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="workbench-empty mt-4">
-                The buffer cannot be compared until SQL parses into a snapshot.
-              </p>
-            )}
-            <div className="mt-5">
-              <button type="submit" className="secondary-button">
-                Close
-              </button>
-            </div>
-          </form>
-        </dialog>
-      ) : null}
+          )}
+          <div className="mt-5">
+            <button type="submit" className="secondary-button">
+              Close
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
 
-      {branchFromOpen ? (
-        <dialog className="new-branch-dialog" open aria-labelledby="branch-from-title">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!branchFromName.trim()) return;
-              onBranchFromWorkingBuffer(branchFromName.trim());
-              setBranchFromOpen(false);
-            }}
-          >
-            <h2 id="branch-from-title" className="section-title">
+      <NativeDialog
+        open={branchFromOpen}
+        onClose={() => setBranchFromOpen(false)}
+        labelledBy="branch-from-title"
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!branchFromName.trim()) return;
+            onBranchFromWorkingBuffer(branchFromName.trim());
+            setBranchFromOpen(false);
+          }}
+        >
+          <h2 id="branch-from-title" className="section-title">
+            Create branch from buffer
+          </h2>
+          <label className="field-label mt-4 grid gap-2">
+            Branch name
+            <input
+              className="field"
+              value={branchFromName}
+              onChange={(event) => setBranchFromName(event.target.value)}
+            />
+          </label>
+          <div className="mt-5 flex gap-3">
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={pending || !branchFromName.trim()}
+            >
               Create branch from buffer
-            </h2>
-            <label className="field-label mt-4 grid gap-2">
-              Branch name
-              <input
-                className="field"
-                value={branchFromName}
-                onChange={(event) => setBranchFromName(event.target.value)}
-              />
-            </label>
-            <div className="mt-5 flex gap-3">
-              <button
-                type="submit"
-                className="primary-button"
-                disabled={pending || !branchFromName.trim()}
-              >
-                Create branch from buffer
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setBranchFromOpen(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </dialog>
-      ) : null}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setBranchFromOpen(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
 
-      {mergeOpen ? (
-        <dialog className="new-branch-dialog" open aria-labelledby="open-merge-title">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              onOpenMergeRequest(mergeTargetId);
-              setMergeOpen(false);
-            }}
-          >
-            <h2 id="open-merge-title" className="section-title">
+      <NativeDialog
+        open={mergeOpen}
+        onClose={() => setMergeOpen(false)}
+        labelledBy="open-merge-title"
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            onOpenMergeRequest(mergeTargetId);
+            setMergeOpen(false);
+          }}
+        >
+          <h2 id="open-merge-title" className="section-title">
+            Open merge request
+          </h2>
+          <label className="field-label mt-4 grid gap-2">
+            Target branch
+            <select
+              className="field"
+              value={mergeTargetId}
+              onChange={(event) => {
+                const selectedBranch = view.branches.find(
+                  (branch) => branch.id === event.currentTarget.value,
+                );
+                if (selectedBranch) setMergeTargetId(selectedBranch.id);
+              }}
+            >
+              {view.branches
+                .filter((branch) => branch.id !== view.branchId)
+                .map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <div className="mt-5 flex gap-3">
+            <button type="submit" className="primary-button">
               Open merge request
-            </h2>
-            <label className="field-label mt-4 grid gap-2">
-              Target branch
-              <select
-                className="field"
-                value={mergeTargetId}
-                onChange={(event) => {
-                  const selectedBranch = view.branches.find(
-                    (branch) => branch.id === event.currentTarget.value,
-                  );
-                  if (selectedBranch) setMergeTargetId(selectedBranch.id);
-                }}
-              >
-                {view.branches
-                  .filter((branch) => branch.id !== view.branchId)
-                  .map((branch) => (
-                    <option key={branch.id} value={branch.id}>
-                      {branch.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <div className="mt-5 flex gap-3">
-              <button type="submit" className="primary-button">
-                Open merge request
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setMergeOpen(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </dialog>
-      ) : null}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setMergeOpen(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
     </div>
   );
 }

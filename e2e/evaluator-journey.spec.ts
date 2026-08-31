@@ -69,9 +69,27 @@ async function openReportingWorkbench(page: Page) {
   ).toBeVisible();
 }
 
+async function expectDialogCentered(page: Page, name: string) {
+  const dialog = page.getByRole("dialog", { name });
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box, "dialog should have a bounding box").toBeTruthy();
+  expect(viewport, "page should have a viewport").toBeTruthy();
+  if (!box || !viewport) return;
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+  expect(box.x, "dialog should not pin to the left edge").toBeGreaterThan(24);
+  expect(centerX).toBeGreaterThan(viewport.width * 0.3);
+  expect(centerX).toBeLessThan(viewport.width * 0.7);
+  expect(centerY).toBeGreaterThan(viewport.height * 0.2);
+  expect(centerY).toBeLessThan(viewport.height * 0.8);
+}
+
 async function openReportingIntoCheckout(page: Page) {
   await openReportingWorkbench(page);
   await page.getByRole("button", { name: "Open merge request" }).click();
+  await expectDialogCentered(page, "Open merge request");
   const dialog = page.getByRole("dialog", { name: "Open merge request" });
   await dialog.getByLabel("Target branch").selectOption({ label: "checkout" });
   await dialog.getByRole("button", { name: "Open merge request" }).click();
@@ -129,6 +147,7 @@ test("desktop evaluator completes the editor-first schema journey @desktop", asy
   await page.getByRole("button", { name: "Merge schema" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Merge schema" });
+  await expectDialogCentered(page, "Merge schema");
   await expect(dialog.getByText(/advance checkout/i)).toBeVisible();
   await expect(dialog.getByText(/leave reporting unchanged/i)).toBeVisible();
   await dialog.getByLabel("Revision message").fill("Merge reporting into checkout");

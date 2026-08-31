@@ -11,6 +11,7 @@ import { ProjectListView } from "./projects/ProjectListView";
 import { ProjectHomeView } from "./project-home/ProjectHomeView";
 import type { SaveState } from "./AppHeader";
 import { createBrowserRuntime, type WorkspaceRuntime } from "./runtime";
+import { NativeDialog } from "./NativeDialog";
 import { ProductShell } from "./shell/ProductShell";
 import { surfaceForView } from "./shell/product-surface";
 import { useWorkspace } from "./use-workspace";
@@ -74,23 +75,8 @@ function NewBranchDialog({
     branches.find((branch) => branch.id === fromBranchId) ??
     branches.find((branch) => branch.id === defaultBranchId) ??
     branches[0];
-  if (!open) return null;
   return (
-    <dialog
-      className="new-branch-dialog"
-      open
-      aria-labelledby="new-branch-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-    >
+    <NativeDialog open={open} onClose={onClose} labelledBy="new-branch-title">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -139,7 +125,7 @@ function NewBranchDialog({
           </button>
         </div>
       </form>
-    </dialog>
+    </NativeDialog>
   );
 }
 
