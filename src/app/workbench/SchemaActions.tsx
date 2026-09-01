@@ -30,10 +30,10 @@ export function SchemaActions({
 
   return (
     <div className="schema-actions">
-      <div className="flex flex-wrap gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          className="secondary-button"
+          className="secondary-button w-full justify-center"
           disabled={disabled}
           onClick={() => {
             if (!table) return;
@@ -45,7 +45,7 @@ export function SchemaActions({
         </button>
         <button
           type="button"
-          className="secondary-button"
+          className="secondary-button w-full justify-center"
           disabled={disabled}
           onClick={() => {
             setColumnName("");

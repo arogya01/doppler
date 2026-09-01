@@ -40,30 +40,36 @@ export function RevisionBar({
       aria-label="Revision bar"
       aria-busy={creatingRevision}
     >
-      <span>
-        {changeCount} working change{changeCount === 1 ? "" : "s"}
-      </span>
-      <span>{validationLabel}</span>
-      <label className="workbench-revision-message">
-        Revision message
-        <input
-          className="field"
-          value={message}
-          onChange={(event) => onMessageChange(event.target.value)}
-          disabled={creatingRevision}
-        />
-      </label>
-      <button
-        type="button"
-        className="primary-button"
-        disabled={disabled}
-        onClick={onCreateRevision}
-      >
-        {creatingRevision ? "Creating revision" : "Create revision"}
-      </button>
-      {blocker ? (
-        <span className="workbench-blocker-copy">{blockerSentence(blocker)}</span>
-      ) : null}
+      <div className="workbench-revision-meta">
+        <span>
+          {changeCount} working change{changeCount === 1 ? "" : "s"}
+        </span>
+        <span>{validationLabel}</span>
+        {blocker ? (
+          <span className="workbench-blocker-copy">{blockerSentence(blocker)}</span>
+        ) : null}
+      </div>
+      <div className="workbench-revision-action-group">
+        <label className="workbench-revision-message">
+          <span className="sr-only">Revision message</span>
+          <input
+            className="field"
+            placeholder="Revision message"
+            aria-label="Revision message"
+            value={message}
+            onChange={(event) => onMessageChange(event.target.value)}
+            disabled={creatingRevision}
+          />
+        </label>
+        <button
+          type="button"
+          className="primary-button"
+          disabled={disabled}
+          onClick={onCreateRevision}
+        >
+          {creatingRevision ? "Creating revision" : "Create revision"}
+        </button>
+      </div>
     </footer>
   );
 }

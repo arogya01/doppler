@@ -226,7 +226,7 @@ export function ProjectHomeView({
             <span>{workingStateLabel(continueCard.state)}</span>
           </p>
         ) : null}
-        <div className="mt-4 flex flex-wrap gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           {continueBranchId ? (
             <button
               type="button"

@@ -234,10 +234,10 @@ export function Inspector({
                   <p className="workbench-empty">This revision has no parent diff.</p>
                 </section>
               )}
-              <div className="mt-4 flex flex-wrap gap-2">
+              <div className="mt-4 grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  className="secondary-button"
+                  className="secondary-button w-full justify-center"
                   disabled={pending}
                   onClick={() => onExportSchema(selectedRevision.id)}
                 >
@@ -245,7 +245,7 @@ export function Inspector({
                 </button>
                 <button
                   type="button"
-                  className="secondary-button"
+                  className="secondary-button w-full justify-center"
                   disabled={pending || selectedRevision.parentRevisionId === null}
                   onClick={() => {
                     if (!selectedRevision.parentRevisionId) return;
@@ -394,10 +394,10 @@ function IdentityActions({
     objectKind: question.objectKind,
   };
   return (
-    <div className="mt-3 flex flex-wrap gap-2">
+    <div className="mt-3 grid grid-cols-1 gap-2">
       <button
         type="button"
-        className="secondary-button"
+        className="secondary-button w-full justify-center"
         disabled={pending}
         onClick={() => onResolve({ kind: "keep-delete-and-add", ...pair })}
       >
@@ -405,7 +405,7 @@ function IdentityActions({
       </button>
       <button
         type="button"
-        className="secondary-button"
+        className="secondary-button w-full justify-center"
         disabled={pending}
         onClick={() => onResolve({ kind: "pair-as-rename", ...pair })}
       >

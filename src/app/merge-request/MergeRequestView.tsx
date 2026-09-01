@@ -458,7 +458,7 @@ export function MergeRequestView({
             </span>
           </div>
           {status === "merged" && view.finalizedRevisionId ? (
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               {onExportSchema ? (
                 <button
                   type="button"

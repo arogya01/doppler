@@ -81,7 +81,7 @@ export function ExportView({
         {view.format === "project-json" ? "Project JSON" : view.format === "schema-sql" ? "Canonical schema SQL" : "Migration SQL"}
         <textarea className="field min-h-80 resize-y font-mono text-xs leading-6" readOnly value={view.value} />
       </label>
-      <div className="mt-5 flex flex-wrap gap-3">
+      <div className="mt-5 flex flex-wrap items-center gap-3">
         <button type="button" className="primary-button" onClick={handleCopy}>
           {copied ? "Copied" : "Copy to clipboard"}
         </button>

@@ -349,18 +349,20 @@ function WorkbenchController({
           {view.analysis.changeCount === 1 ? "" : "s"}
         </span>
         <span>{view.validationLabel}</span>
-        <button
-          ref={mergeButtonRef}
-          type="button"
-          className="secondary-button"
-          disabled={!mergeEnabled || pending}
-          onClick={() => {
-            setMergeTargetId(view.defaultTargetBranchId ?? view.branchId);
-            setMergeOpen(true);
-          }}
-        >
-          Open merge request
-        </button>
+        <div className="workbench-header-actions">
+          <button
+            ref={mergeButtonRef}
+            type="button"
+            className="secondary-button"
+            disabled={!mergeEnabled || pending}
+            onClick={() => {
+              setMergeTargetId(view.defaultTargetBranchId ?? view.branchId);
+              setMergeOpen(true);
+            }}
+          >
+            Open merge request
+          </button>
+        </div>
       </header>
 
       <div className="workbench-tablist-wrap">

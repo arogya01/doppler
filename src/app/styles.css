@@ -146,6 +146,9 @@
     color: var(--surface-raised);
     font-size: 0.875rem;
     font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    vertical-align: middle;
     outline: none;
     box-shadow:
       var(--shadow-flat),
@@ -193,8 +196,14 @@
 
   .secondary-button {
     @apply border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-800 hover:not-disabled:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:text-neutral-400;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: var(--row-dense-max);
     border-radius: var(--radius-control);
+    line-height: 1;
+    white-space: nowrap;
+    vertical-align: middle;
     box-shadow: var(--shadow-flat);
     transition:
       background-color var(--motion-hover) var(--motion-ease),
@@ -221,6 +230,11 @@
   .filter-button,
   .filter-button-active {
     @apply rounded-md px-2.5 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    white-space: nowrap;
   }
 
   .filter-button {
@@ -1561,6 +1575,7 @@ button.app-project {
 
 .dialog-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 0.5rem;
   padding-top: 0.25rem;
@@ -1993,7 +2008,10 @@ g[data-selected="true"] .schema-studio-row-fill {
 }
 
 .workbench-branch-button {
-  height: var(--row-dense);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--row-dense-max);
   padding: 0 var(--space-3);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
@@ -2001,6 +2019,15 @@ g[data-selected="true"] .schema-studio-row-fill {
   color: var(--text-primary);
   font-family: "Geist Mono", ui-monospace, monospace;
   font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.workbench-header-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .workbench-branch-menu {
@@ -2338,7 +2365,8 @@ g[data-selected="true"] .schema-studio-row-fill {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  justify-content: space-between;
+  gap: var(--space-4);
   min-height: var(--row-dense-max);
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--border-default);
@@ -2347,13 +2375,34 @@ g[data-selected="true"] .schema-studio-row-fill {
   font-size: 13px;
 }
 
-.workbench-revision-message {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 12rem;
+.workbench-revision-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.workbench-revision-action-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   flex: 1;
-  color: var(--text-secondary);
-  font-size: 12px;
+  max-width: 32rem;
+  min-width: 14rem;
+  margin-left: auto;
+}
+
+.workbench-revision-message {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.workbench-revision-message input {
+  height: var(--row-dense-max);
 }
 
 @media (max-width: 639px) {
@@ -2722,15 +2771,21 @@ g[data-selected="true"] .schema-studio-row-fill {
 .landing-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-3);
   margin-top: clamp(1.5rem, 3vw, 2.25rem);
 }
 
 .landing-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 46px;
   padding-inline: 1.375rem;
   border-radius: 10px;
   font-size: 0.9375rem;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .primary-button.landing-cta {
