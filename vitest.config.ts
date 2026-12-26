@@ -5,10 +5,26 @@ export default defineConfig({
   plugins: [react()],
   test: {
     css: true,
-    environment: "jsdom",
     globals: true,
-    include: ["src/**/*.test.{ts,tsx}"],
     restoreMocks: true,
-    setupFiles: ["./src/test/setup.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["src/**/*.test.ts"],
+          environment: "node",
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "ui",
+          include: ["src/**/*.test.tsx"],
+          environment: "jsdom",
+          setupFiles: ["./src/test/setup.ts"],
+        },
+      },
+    ],
   },
 });
